@@ -1,0 +1,549 @@
+name: Cloud Projects CI
+
+on:
+  pull_request:
+    branches:
+      - cloud-projects
+  push:
+    branches:
+      - cloud-projects
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-projects-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: Client Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Typecheck client
+        run: pnpm run typecheck-client
+
+  layers:
+    name: Valid Layers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Check layers
+        run: pnpm run valid-layers-check
+
+  lint:
+    name: Changed-File Hygiene and Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Check hygiene and changed TypeScript files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          pnpm run gulp hygiene --changed-since "$BASE_SHA"
+
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$GITHUB_SHA" -- '*.ts' '*.tsx')
+          if ((${#files[@]})); then
+            pnpm exec eslint "${files[@]}"
+            pnpm run oxlint "${files[@]}"
+          else
+            echo "No changed TypeScript files need ESLint or Oxlint."
+          fi
+
+  unit-tests:
+    name: Cloud Projects Electron Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev xvfb
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Download Electron
+        run: pnpm exec npm-run-all2 -l 'electron x64'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Transpile sources
+        run: pnpm run transpile-client
+      - name: Run Cloud Projects unit tests
+        run: |
+          xvfb-run -a ./scripts/test.sh --reporter dot \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/browser/cloudProjectsConfiguration.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjects.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsAutomations.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsChat.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsChatVisibility.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsDataClient.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsInboxWorkers.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsManagement.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsOverviewLibrary.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsSettingsModel.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsActivity.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsPolish.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsPresentation.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsRepositoryRules.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsSharedAndCreate.test.ts \
+            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsToolCards.test.ts
+
+  ui:
+    name: Cloud Projects Sessions Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Transpile sources
+        run: pnpm run transpile-client
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+      - name: Exercise Cloud Projects in Sessions Web
+        run: |
+          mkdir -p .build/cloud-projects-ui
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { spawn } from 'node:child_process';
+          import { createServer } from 'node:net';
+          import { mkdir } from 'node:fs/promises';
+          import { join } from 'node:path';
+          import { chromium } from 'playwright';
+
+          const output = join(process.cwd(), '.build/cloud-projects-ui');
+          await mkdir(output, { recursive: true });
+
+          function getPort() {
+            return new Promise((resolve, reject) => {
+              const server = createServer();
+              server.once('error', reject);
+              server.listen(0, '127.0.0.1', () => {
+                const address = server.address();
+                server.close(error => error ? reject(error) : resolve(address.port));
+              });
+            });
+          }
+
+          async function waitForServer(url, timeoutMs = 30_000) {
+            const deadline = Date.now() + timeoutMs;
+            while (Date.now() < deadline) {
+              try {
+                const response = await fetch(url);
+                if (response.ok) {
+                  return;
+                }
+              } catch {
+                await new Promise(resolve => setTimeout(resolve, 250));
+              }
+            }
+            throw new Error(`Sessions Web did not start at ${url}.`);
+          }
+
+          const port = await getPort();
+          const server = spawn(process.execPath, ['scripts/code-sessions-web.js', '--no-open', '--mock', '--port', String(port)], {
+            stdio: ['ignore', 'inherit', 'inherit'],
+          });
+          let browser;
+          let context;
+          let page;
+          const serviceRequests = [];
+          const failures = [];
+          try {
+            const baseUrl = `http://localhost:${port}/`;
+            await waitForServer(baseUrl);
+            browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+            context = await browser.newContext({
+              viewport: { width: 1440, height: 1000 },
+              recordVideo: { dir: output, size: { width: 1440, height: 1000 } },
+            });
+            page = await context.newPage();
+            page.on('request', request => {
+              if (request.url().includes('/takeoff/api/v1')) {
+                serviceRequests.push(request.url());
+              }
+            });
+            const baseOrigin = new URL(baseUrl).origin;
+            await page.route(url => url.origin !== baseOrigin, route => route.abort());
+            await page.route(url => url.pathname.endsWith('/sessions-e2e-mock/extension.js'), async route => {
+              const response = await route.fetch();
+              const source = await response.text();
+              const activationMarker = 'function activate(context) {';
+              const vscodeMarker = "const vscode = require('vscode');";
+              assert.ok(source.includes(activationMarker) && source.includes(vscodeMarker), 'Could not enable mock Cloud Projects settings in the Sessions E2E extension.');
+              const body = source
+                .replace(activationMarker, 'async function activate(context) {')
+                .replace(vscodeMarker, `${vscodeMarker}
+            await vscode.workspace.getConfiguration().update('sessions.cloudProjects.enabled', true, vscode.ConfigurationTarget.Global);
+            await vscode.workspace.getConfiguration().update('sessions.cloudProjects.useMockProvider', true, vscode.ConfigurationTarget.Global);`);
+              await route.fulfill({ response, body });
+            });
+            await page.route(url => url.origin === baseOrigin && url.pathname === '/', async route => {
+              const response = await route.fetch();
+              let html = await response.text();
+              const marker = 'productConfiguration: {';
+              assert.ok(html.includes(marker), 'Could not set mock Cloud Projects defaults in Sessions Web.');
+              html = html.replace(marker, `configurationDefaults: ${JSON.stringify({
+                'sessions.cloudProjects.enabled': true,
+                'sessions.cloudProjects.useMockProvider': true,
+              })}, productConfiguration: {`);
+              await route.fulfill({ response, body: html });
+            });
+            await page.goto(`${baseUrl}?skip-sessions-welcome`, { waitUntil: 'domcontentloaded' });
+            await page.getByText('What are we building?', { exact: true }).waitFor({ state: 'visible', timeout: 30_000 });
+            const projectTree = page.getByRole('tree', { name: 'Cloud Projects' });
+            if (!(await projectTree.isVisible().catch(() => false))) {
+              await page.keyboard.press('Control+Shift+P');
+              const input = page.locator('.quick-input-widget input').last();
+              await input.fill('View: Open View');
+              await page.keyboard.press('Enter');
+              await page.locator('.quick-input-widget input').last().fill('Projects');
+              await page.keyboard.press('Enter');
+            }
+            await projectTree.waitFor({ state: 'visible', timeout: 30_000 });
+
+            const capture = async name => {
+              await page.waitForTimeout(500);
+              await page.screenshot({ path: join(output, `${name}.png`) });
+              console.log(`Captured ${name}.png`);
+            };
+            const openTreeItem = async label => {
+              const item = projectTree.getByRole('treeitem', { name: label, exact: true });
+              await item.waitFor({ state: 'visible', timeout: 15_000 });
+              await item.dblclick();
+              return item;
+            };
+            const closeQuickInput = async () => {
+              await page.keyboard.press('Escape');
+              await page.locator('.quick-input-widget').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => undefined);
+            };
+            const visitSection = async (label, screenshot, selector) => {
+              try {
+                await openTreeItem(label);
+                await selector.waitFor({ state: 'visible', timeout: 10_000 });
+              } catch (error) {
+                failures.push(`${label} did not open: ${error.message}`);
+              }
+              await capture(screenshot);
+            };
+
+            const myProjects = projectTree.getByRole('treeitem', { name: 'My Projects', exact: true });
+            await myProjects.waitFor({ state: 'visible' });
+            if (await myProjects.getAttribute('aria-expanded') !== 'true') {
+              await myProjects.click();
+            }
+            const project = projectTree.getByRole('treeitem', { name: 'Aster editor', exact: true });
+            await project.waitFor({ state: 'visible' });
+
+            if (await project.getAttribute('aria-expanded') !== 'true') {
+              await project.click();
+            }
+            await projectTree.getByRole('treeitem', { name: 'Inbox', exact: true }).waitFor({ state: 'visible' });
+            await capture('project-tree');
+            await project.dblclick();
+            try {
+              await page.getByText('Please review keyboard navigation in the editor.', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 });
+            } catch {
+              failures.push('Coordinator chat did not open from the project row.');
+            }
+            await capture('coordinator-chat');
+
+            await visitSection('Inbox', 'inbox', page.getByPlaceholder('Inbox for Aster editor'));
+            await closeQuickInput();
+
+            await visitSection('Manage Workers', 'workers', page.getByPlaceholder('Workers for Aster editor'));
+            await closeQuickInput();
+
+            await visitSection('Overview', 'overview', page.getByRole('region', { name: 'Overview of Aster editor' }));
+
+            await visitSection('Library', 'library', page.getByRole('region', { name: 'Library of Aster editor' }));
+
+            await visitSection('Automations', 'automations', page.getByRole('heading', { name: 'Automations', exact: true }));
+            await closeQuickInput();
+
+            await visitSection('Settings', 'settings', page.getByRole('heading', { name: 'Aster editor Settings', exact: true }));
+
+            assert.deepEqual(serviceRequests, [], 'The mock-only UI requested the real Cloud Projects service.');
+            if (failures.length > 0) {
+              console.warn(`Sessions Web does not host some Cloud Projects surfaces; the desktop job will verify them:\n${failures.join('\n')}`);
+            } else {
+              console.log('Project tree, coordinator chat, Inbox, Workers, Overview, Library, Automations, and Settings opened with mock data.');
+            }
+          } catch (error) {
+            if (page) {
+              await page.screenshot({ path: join(output, 'failure.png') }).catch(() => undefined);
+            }
+            throw error;
+          } finally {
+            await browser?.close();
+            server.kill('SIGTERM');
+          }
+          NODE
+      - name: Upload UI screenshots and recording
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-projects-ui-${{ github.run_number }}
+          path: |
+            .build/cloud-projects-ui/*.png
+            .build/cloud-projects-ui/*.webm
+          if-no-files-found: warn
+          retention-days: 7
+
+  desktop-ui:
+    name: Cloud Projects Agents Window UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev xvfb
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Download Electron
+        run: pnpm exec npm-run-all2 -l 'electron x64'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Compile the desktop workbench
+        run: pnpm run compile
+      - name: Run desktop UI scenario with mock data
+        run: |
+          mkdir -p "$RUNNER_TEMP/cloud-projects-profile/User" .build/cloud-projects-ui-desktop
+          cat > "$RUNNER_TEMP/cloud-projects-profile/User/settings.json" <<'JSON'
+          {
+            "sessions.cloudProjects.enabled": true,
+            "sessions.cloudProjects.useMockProvider": true
+          }
+          JSON
+          xvfb-run -a node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { spawn } from 'node:child_process';
+          import { mkdir } from 'node:fs/promises';
+          import { chromium } from 'playwright';
+
+          const output = '.build/cloud-projects-ui-desktop';
+          const profile = `${process.env.RUNNER_TEMP}/cloud-projects-profile`;
+          await mkdir(output, { recursive: true });
+
+          const launcher = spawn(process.execPath, [
+            'scripts/code-oss-launcher/launch.ts',
+            '--repo', process.cwd(),
+            '--agents',
+            '--session-title', 'Cloud Projects CI',
+            '--source-user-data-dir', profile,
+            '--fresh',
+            '--skip-prelaunch',
+            '--disable-workspace-trust',
+            '--wait',
+            '--',
+            '--no-sandbox',
+          ], { stdio: ['ignore', 'pipe', 'inherit'] });
+
+          let browser;
+          let page;
+          const serviceRequests = [];
+          try {
+            const readiness = await new Promise((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error('Agents Window did not publish CDP readiness within 120 seconds.')), 120_000);
+              let pending = '';
+              launcher.stdout.setEncoding('utf8');
+              launcher.stdout.on('data', chunk => {
+                pending += chunk;
+                const newline = pending.indexOf('\n');
+                if (newline < 0) {
+                  return;
+                }
+                clearTimeout(timeout);
+                try {
+                  resolve(JSON.parse(pending.slice(0, newline)));
+                } catch (error) {
+                  reject(error);
+                }
+              });
+              launcher.once('exit', code => {
+                clearTimeout(timeout);
+                reject(new Error(`Agents Window exited before readiness (code ${code}).`));
+              });
+            });
+            browser = await chromium.connectOverCDP(`http://127.0.0.1:${readiness.cdpPort}`);
+            const pages = browser.contexts().flatMap(context => context.pages());
+            assert.ok(pages.length > 0, 'Agents Window did not expose a page.');
+            page = pages[0];
+            page.on('request', request => {
+              if (request.url().includes('/takeoff/api/v1')) {
+                serviceRequests.push(request.url());
+              }
+            });
+            await page.route('**/takeoff/api/v1/**', route => route.abort());
+            const projectTree = page.getByRole('tree', { name: 'Cloud Projects' });
+            await projectTree.waitFor({ state: 'visible', timeout: 60_000 });
+
+            const capture = async name => {
+              await page.waitForTimeout(500);
+              await page.screenshot({ path: `${output}/${name}.png` });
+            };
+            const item = name => projectTree.getByRole('treeitem', { name, exact: true });
+            const project = item('Aster editor');
+            await project.waitFor({ state: 'visible', timeout: 30_000 });
+            if (await project.getAttribute('aria-expanded') !== 'true') {
+              await project.click();
+            }
+            await capture('project-tree');
+
+            const checks = [
+              ['coordinator-chat', async () => {
+                await project.dblclick();
+                await page.getByText('Please review keyboard navigation in the editor.', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+              ['inbox', async () => {
+                await item('Inbox').dblclick();
+                await page.getByPlaceholder('Inbox for Aster editor').waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+              ['workers', async () => {
+                await item('Manage Workers').dblclick();
+                await page.getByPlaceholder('Workers for Aster editor').waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+              ['overview', async () => {
+                await item('Overview').dblclick();
+                await page.getByRole('region', { name: 'Overview of Aster editor' }).waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+              ['library', async () => {
+                await item('Library').dblclick();
+                await page.getByRole('region', { name: 'Library of Aster editor' }).waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+              ['automations', async () => {
+                await item('Automations').dblclick();
+                await page.getByRole('heading', { name: 'Automations', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+              ['settings', async () => {
+                await item('Settings').dblclick();
+                await page.getByRole('heading', { name: 'Aster editor Settings', exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+              }],
+            ];
+            const failures = [];
+            for (const [name, open] of checks) {
+              try {
+                await open();
+              } catch (error) {
+                failures.push(`${name} did not open: ${error.message}`);
+              }
+              await capture(name);
+            }
+            assert.deepEqual(serviceRequests, [], 'The mock-only desktop UI requested the real Cloud Projects service.');
+            assert.deepEqual(failures, [], failures.join('\n'));
+          } catch (error) {
+            if (page) {
+              await page.screenshot({ path: `${output}/failure.png` }).catch(() => undefined);
+            }
+            throw error;
+          } finally {
+            await browser?.close().catch(() => undefined);
+            if (launcher.exitCode === null) {
+              launcher.kill('SIGTERM');
+            }
+          }
+          NODE
+      - name: Upload desktop screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-projects-agents-window-${{ github.run_number }}
+          path: .build/cloud-projects-ui-desktop/*.png
+          if-no-files-found: warn
+          retention-days: 7
