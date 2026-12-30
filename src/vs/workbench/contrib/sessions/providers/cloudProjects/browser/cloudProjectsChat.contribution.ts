@@ -28,6 +28,7 @@ import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsCha
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession } from './cloudProjectsChatSession.js';
+import { ICloudProjectsService } from './cloudProjectsService.js';
 
 const outboxStorageKey = 'cloudProjects.outbox';
 
@@ -51,6 +52,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		@IQuickInputService private readonly _quickInputService: IQuickInputService,
 		@IStorageService private readonly _storageService: IStorageService,
 		@ILogService private readonly _logService: ILogService,
+		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@IInstantiationService _instantiationService: IInstantiationService,
 	) {
 		super();
@@ -99,6 +101,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					participant: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
 					backend,
 					outbox,
+					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),
 					pickRecovery: recovery => this._pickRecovery(recovery),
 					logService: this._logService,
 				});

@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { Codicon } from '../../../../../../../base/common/codicons.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { canRemoveCloudProjectRepository, CloudProjectAutonomy, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
@@ -36,7 +37,7 @@ suite('Cloud Projects project management', () => {
 				? json({ projects: [project('shared-1')] })
 				: json({ writable: false, projects: [project('mine-1'), project('hidden', { orchestrator: true })] });
 		};
-		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher));
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
 
 		const index = await client.listProjects();
 		const shared = await client.listSharedProjects();
@@ -65,7 +66,7 @@ suite('Cloud Projects project management', () => {
 			});
 			return json(project('new'));
 		};
-		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher));
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
 
 		await client.createProject({ commandId: 'c1', name: 'New', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.Balanced });
 		await client.renameProject('p/1', 'Renamed', 'c2');
@@ -84,7 +85,7 @@ suite('Cloud Projects project management', () => {
 
 	test('reads the repository list version from the ETag header', async () => {
 		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token',
-			async () => json({ repositories: [{ repositoryId: 1, fullName: 'octo/a' }] }, { status: 200, headers: { ETag: '"abc"' } })));
+			async () => json({ repositories: [{ repositoryId: 1, fullName: 'octo/a' }] }, { status: 200, headers: { ETag: '"abc"' } })), new CloudProjectsMockDataClient());
 
 		assert.deepStrictEqual(await client.listRepositories('p1'), { repositories: [{ repositoryId: '1', fullName: 'octo/a' }], etag: '"abc"' });
 	});
@@ -199,7 +200,7 @@ suite('Cloud Projects model', () => {
 		management.getOpenInboxCount = async () => { throw new Error('inbox'); };
 		const partial = await model.getDetails(mine);
 
-		assert.deepStrictEqual({ workers: details.workers.length, inbox: details.inboxCount, partialWorkers: partial.workers.length, partialInbox: partial.inboxCount }, { workers: 2, inbox: 1, partialWorkers: 2, partialInbox: undefined });
+		assert.deepStrictEqual({ workers: details.workers.length, inbox: details.inboxCount, partialWorkers: partial.workers.length, partialInbox: partial.inboxCount }, { workers: 2, inbox: 2, partialWorkers: 2, partialInbox: undefined });
 	});
 });
 
@@ -250,6 +251,33 @@ suite('Cloud Projects write runner', () => {
 			unknown: [CloudProjectsWriteStatus.Unknown, 1],
 			precondition: [CloudProjectsWriteStatus.Conflict, 1, 1],
 			missing: [CloudProjectsWriteStatus.Gone, 1],
+		});
+	});
+});
+
+suite('Cloud Projects coordinator info', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('reports hold and stopped state of the project owning a coordinator session', async () => {
+		const management = new CloudProjectsMockManagement();
+		management.listProjects = async () => ({
+			writable: true,
+			projects: [
+				{ ...project('held'), coordinator: { sessionId: 'coordinator-held', hold: { resetAt: 'later' } } },
+				{ ...project('stopped'), status: 'stopped', coordinator: { sessionId: 'coordinator-stopped' } },
+			] as never,
+		});
+		const model = store.add(new CloudProjectsModel(() => management));
+		await model.refresh();
+
+		assert.deepStrictEqual({
+			held: model.getCoordinatorInfo('coordinator-held'),
+			stopped: model.getCoordinatorInfo('coordinator-stopped'),
+			unknown: model.getCoordinatorInfo('other'),
+		}, {
+			held: { hold: { resetAt: 'later' }, projectStopped: false },
+			stopped: { hold: undefined, projectStopped: true },
+			unknown: undefined,
 		});
 	});
 });

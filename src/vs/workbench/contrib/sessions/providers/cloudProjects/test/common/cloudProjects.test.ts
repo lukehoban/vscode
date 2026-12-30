@@ -52,6 +52,7 @@ suite('Cloud Projects foundation', () => {
 			color: undefined,
 			icon: undefined,
 			orchestrator: undefined,
+			status: undefined,
 			repositories: {
 				mode: 'selected',
 				repositories: [{ repositoryId: '123', fullName: 'octo/example' }],

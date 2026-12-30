@@ -14,6 +14,7 @@ import { IAuthenticationService } from '../../../../../services/authentication/c
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { ICloudProject } from '../common/cloudProjects.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
+import { CloudProjectsDataClient } from '../common/cloudProjectsDataClient.js';
 import { CloudProjectsManagementClient, CloudProjectsMockManagement, ICloudProjectsManagement } from '../common/cloudProjectsManagement.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
 
@@ -118,9 +119,11 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 		if (this._useMock) {
 			return this._mock ??= new CloudProjectsMockManagement();
 		}
-		return this._client ??= new CloudProjectsManagementClient(new CloudProjectsApiClient(
-			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
-		));
+		if (!this._client) {
+			const api = new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService));
+			this._client = new CloudProjectsManagementClient(api, new CloudProjectsDataClient(api));
+		}
+		return this._client;
 	}
 
 	registerSection(section: ICloudProjectSection): IDisposable {

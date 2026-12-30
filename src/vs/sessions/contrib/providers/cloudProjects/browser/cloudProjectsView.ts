@@ -353,6 +353,13 @@ export class CloudProjectsViewPane extends ViewPane {
 			case 'message':
 				element.action?.run();
 				break;
+			case 'project': {
+				const coordinatorSessionId = element.project.coordinator?.sessionId;
+				if (coordinatorSessionId) {
+					this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: coordinatorSessionId });
+				}
+				break;
+			}
 			case 'worker':
 				this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.worker.sessionId });
 				break;
