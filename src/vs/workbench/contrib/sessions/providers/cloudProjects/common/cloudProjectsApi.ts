@@ -26,6 +26,8 @@ export interface ICloudProjectsWriteOptions {
 	readonly refusalCodes?: readonly string[];
 	/** Number of additional attempts after an unknown outcome. Each attempt reuses the same serialized body. */
 	readonly retries?: number;
+	/** How long one attempt may take before it is given up as an unknown outcome and sent again. There is no limit when omitted. */
+	readonly timeoutMs?: number;
 }
 
 function getErrorEnvelope(value: unknown): { code: string; message: string } | undefined {
@@ -386,15 +388,18 @@ export class CloudProjectsApiClient {
 		for (let attempt = 0; ; attempt++) {
 			let response: Response;
 			let parsedBody: { body: unknown; invalid: boolean };
+			const controller = options.timeoutMs ? new AbortController() : undefined;
+			const timer = controller ? setTimeout(() => controller.abort(), options.timeoutMs) : undefined;
 			try {
 				response = await this.fetcher(this._url(path), {
 					method,
 					headers,
 					body: serializedBody,
+					signal: controller?.signal,
 				});
 				parsedBody = await parseResponseBody(response);
 			} catch (error) {
-				if (!(error instanceof TypeError)) {
+				if (!(error instanceof TypeError) && !controller?.signal.aborted) {
 					throw error;
 				}
 				if (await waitToResend(attempt, undefined)) {
@@ -406,6 +411,8 @@ export class CloudProjectsApiClient {
 					undefined,
 					true,
 				);
+			} finally {
+				clearTimeout(timer);
 			}
 
 			const responseBody = parsedBody.body;

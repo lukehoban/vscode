@@ -217,7 +217,9 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 					const projects = state.shared.map<IProjectElement>(project => ({ type: 'project', id: `shared/${project.projectId}`, project, shared: true }));
 					return state.sharedUnavailable
 						? [...projects, { type: 'message', id: 'shared/unavailable', icon: Codicon.warning, text: localize('cloudProjects.sharedUnavailable', "Shared projects couldn't be loaded."), action: { id: 'retry', label: localize('cloudProjects.retry', "Retry"), run: this.retry } }]
-						: projects;
+						: state.sharedTruncated
+							? [...projects, { type: 'message', id: 'shared/truncated', icon: Codicon.info, text: localize('cloudProjects.sharedTruncated', "Some projects shared with you may not be listed. Links to them still open.") }]
+							: projects;
 				}
 				if (element.id === 'recent') {
 					return getRecentCloudProjects(state.projects, this.getPins().recent).map<IProjectElement>(project => ({ type: 'project', id: `recent/${project.projectId}`, project, shared: false }));
@@ -282,7 +284,7 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 						action: state.writable ? { id: 'createProject', label: localize('cloudProjects.create', "Create Project"), run: this.createProject } : undefined,
 					});
 				}
-				if (state.shared.length || state.sharedUnavailable) {
+				if (state.shared.length || state.sharedUnavailable || state.sharedTruncated) {
 					elements.push({ type: 'group', id: 'shared', label: localize('cloudProjects.sharedWithMe', "Shared with Me"), shared: true });
 				}
 				return elements;

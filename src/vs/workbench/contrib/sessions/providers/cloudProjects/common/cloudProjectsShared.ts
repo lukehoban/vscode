@@ -359,10 +359,24 @@ export class CloudProjectsSharedChatBackend implements ICloudProjectsChatBackend
 
 	private readonly _state = new Map<string, { messages: ICloudProjectMessage[]; cursor: string | undefined; olderCursor: string | undefined; busy: boolean }>();
 
-	constructor(private readonly _client: ICloudProjectsSharedClient) { }
+	private readonly _metadata = new Map<string, { readonly readAt: number; readonly value: ICloudProjectsSharedChatMetadata }>();
+
+	constructor(private readonly _client: ICloudProjectsSharedClient, private readonly _now: () => number = () => Date.now()) { }
+
+	/** The conversation's metadata changes slowly, so events are read often and the metadata only every `CLOUD_PROJECTS_SHARED_METADATA_POLL_MS`. */
+	private async _getMetadata(projectId: string): Promise<ICloudProjectsSharedChatMetadata> {
+		const cached = this._metadata.get(projectId);
+		if (cached && this._now() - cached.readAt < CLOUD_PROJECTS_SHARED_METADATA_POLL_MS) {
+			return cached.value;
+		}
+		const readAt = this._now();
+		const value = await this._client.getChat(projectId);
+		this._metadata.set(projectId, { readAt, value });
+		return value;
+	}
 
 	async getSnapshot(projectId: string): Promise<ICloudProjectChatSnapshot | undefined> {
-		const [metadata] = await Promise.all([this._client.getChat(projectId), this._readEvents(projectId)]);
+		const [metadata] = await Promise.all([this._getMetadata(projectId), this._readEvents(projectId)]);
 		const state = this._state.get(projectId)!;
 		return {
 			session: {
@@ -444,6 +458,7 @@ export class CloudProjectsSharedChatBackend implements ICloudProjectsChatBackend
 
 	async sendCommand(projectId: string, command: ICloudProjectsCommand): Promise<void> {
 		if (command.kind === CloudProjectsCommandKind.Cancel) {
+			this._metadata.delete(projectId);
 			await this._client.abort(projectId, command.commandId);
 			return;
 		}
@@ -457,6 +472,7 @@ export class CloudProjectsSharedChatBackend implements ICloudProjectsChatBackend
 				? localize('cloudProjects.shared.empty', "Enter a message to send.")
 				: localize('cloudProjects.shared.tooLong', "A message can be at most {0} bytes long.", CLOUD_PROJECTS_SHARED_MAX_MESSAGE_BYTES), 'invalid_message', undefined, false);
 		}
+		this._metadata.delete(projectId);
 		await this._client.sendMessage(projectId, command.commandId, text);
 	}
 

@@ -175,3 +175,49 @@ export function validateCloudProjectName(name: string, maxLength: number): strin
 	}
 	return undefined;
 }
+
+/** What a refused creation means in plain words, or `undefined` when the service's own text is the best there is. */
+export function describeCloudProjectCreateError(error: unknown): string | undefined {
+	if (!(error instanceof CloudProjectsApiError)) {
+		return undefined;
+	}
+	switch (error.code) {
+		case 'project_exists':
+			return localize('cloudProjects.create.error.exists', "A project with this name already exists. Choose another name.");
+		case 'command_conflict':
+			return localize('cloudProjects.create.error.commandConflict', "This request conflicts with an earlier one that had different details. Start again.");
+		case 'project_deleted':
+			return localize('cloudProjects.create.error.deleted', "This project was deleted.");
+		case 'kit_already_applied':
+			return localize('cloudProjects.create.error.kitApplied', "The starter set was already applied to this project.");
+		case 'projects_disabled':
+			return localize('cloudProjects.create.error.disabled', "Projects are turned off for your account.");
+		case 'project_limit':
+			return localize('cloudProjects.create.error.limit', "You have reached the number of projects you can have. Delete one to create another.");
+		case 'github_quota_reserved':
+			return localize('cloudProjects.create.error.quota', "GitHub's request limit is reserved for work already running. Try again in a few minutes.");
+		case 'project_repository_not_connected':
+			return error.status === 409
+				? localize('cloudProjects.create.error.connectFailed', "Connecting a repository failed. Try again.")
+				: localize('cloudProjects.create.error.notReadable', "Your GitHub access can't read one of the repositories, so nothing was created.");
+		default:
+			return undefined;
+	}
+}
+
+/** What a refused repository search means in plain words, or `undefined` when the service's own text is the best there is. */
+export function describeCloudProjectRepositorySearchError(error: unknown): string | undefined {
+	if (!(error instanceof CloudProjectsApiError)) {
+		return undefined;
+	}
+	switch (error.code) {
+		case 'invalid_repository_search':
+			return localize('cloudProjects.repositories.search.invalid', "That search text can't be used. Change it and try again.");
+		case 'github_search_unavailable':
+			return localize('cloudProjects.repositories.search.githubUnavailable', "GitHub's search isn't available right now. Try again in a moment.");
+		case 'repository_search_unavailable':
+			return localize('cloudProjects.repositories.search.unavailable', "Repository search isn't available right now. Try again in a moment.");
+		default:
+			return undefined;
+	}
+}

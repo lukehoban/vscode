@@ -11,9 +11,10 @@ import { getRecentCloudProjects, parseCloudProjectIdList, recordOpenedCloudProje
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
-import { CloudProjectAutonomy, canRemoveCloudProjectRepository, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
+import { CloudProjectAutonomy, canRemoveCloudProjectRepository, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, parseCloudProjectRepositorySearchPage, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
 import { getCloudProjectDefaultAutonomy } from '../../common/cloudProjectsAutonomy.js';
-import { parseCloudProjectsSharedProject } from '../../common/cloudProjectsShared.js';
+import { CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, parseCloudProjectsSharedProject } from '../../common/cloudProjectsShared.js';
+import { describeCloudProjectCreateError } from '../../common/cloudProjectsCreateFlow.js';
 import { CloudProjectCondition, CloudProjectsModel, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, runCloudProjectsWrite, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -49,7 +50,7 @@ suite('Cloud Projects project management', () => {
 		assert.deepStrictEqual({
 			mine: index.projects.map(p => p.projectId),
 			writable: index.writable,
-			shared: shared.map(p => p.projectId),
+			shared: shared.projects.map(p => p.projectId),
 			paths: requests.map(request => new URL(request).pathname.replace(/^.*\/v1/, '')),
 		}, {
 			mine: ['mine-1'],
@@ -435,5 +436,129 @@ suite('Cloud Projects list details', () => {
 			ordinary: getCloudProjectActionAvailability(true, false).delete,
 			orchestrator: getCloudProjectActionAvailability(true, false, true).delete,
 		}, { defaultAutonomy: CloudProjectAutonomy.L1, ordinary: true, orchestrator: false });
+	});
+});
+
+suite('Cloud Projects repository search, creation and shared projects', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	const pathOf = (input: RequestInfo | URL) => new URL(String(input)).pathname.replace(/^.*\/v1/, '') + new URL(String(input)).search;
+
+	test('reads search results by their id, puts the exact match first and pages only by nextPage', () => {
+		const page = parseCloudProjectRepositorySearchPage({
+			exactMatch: { id: 7, fullName: 'octo/exact', defaultBranch: 'main', private: false, ownerIsOrg: true },
+			preferredItems: [{ id: 8, fullName: 'octo/preferred' }],
+			items: [{ id: 8, fullName: 'octo/preferred' }, { id: 9, fullName: 'octo/other' }, { fullName: 'no-id' }],
+			nextPage: 2,
+			incomplete: true,
+			windowLimited: false,
+		});
+		const many = parseCloudProjectRepositorySearchPage({ items: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, fullName: `octo/r${index}` })) });
+		const beyond = parseCloudProjectRepositorySearchPage({ items: [], nextPage: 51, windowLimited: true });
+		assert.deepStrictEqual({
+			names: page?.repositories.map(repository => `${repository.repositoryId}:${repository.fullName}`),
+			nextPage: page?.nextPage, incomplete: page?.incomplete, windowLimited: page?.windowLimited,
+			fullPageHasNext: many?.nextPage, beyond,
+			notASearchAnswer: parseCloudProjectRepositorySearchPage({ nothing: true }),
+		}, {
+			names: ['7:octo/exact', '8:octo/preferred', '9:octo/other'],
+			nextPage: 2, incomplete: true, windowLimited: false,
+			fullPageHasNext: undefined,
+			beyond: { repositories: [], nextPage: undefined, incomplete: false, windowLimited: true },
+			notASearchAnswer: undefined,
+		});
+	});
+
+	test('a search asks for a page between 1 and 50 and never sends a text over 256 bytes', async () => {
+		const urls: string[] = [];
+		const fetcher: CloudProjectsFetch = async input => { urls.push(pathOf(input)); return json({ items: [{ id: 1, fullName: 'octo/a' }], nextPage: 3 }); };
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
+		const first = await client.searchRepositoryPage('https://github.com/octo/a', 99);
+		const tooLong = await client.searchRepositoryPage('é'.repeat(129)).catch(error => error instanceof CloudProjectsApiError ? error.code : 'other');
+		assert.deepStrictEqual({ urls, next: first.nextPage, tooLong }, { urls: ['/repositories/search?q=https%3A%2F%2Fgithub.com%2Focto%2Fa&page=50'], next: 3, tooLong: 'invalid_repository_search' });
+	});
+
+	test('creating a project gives up one attempt after its own limit, and other writes have none', async () => {
+		const signals: boolean[] = [];
+		const fetcher: CloudProjectsFetch = async (_input, init) => {
+			signals.push(!!init?.signal);
+			return json({ projectId: 'p', name: 'n', createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-01T00:00:00Z', repositories: { mode: 'selected', repositories: [] } });
+		};
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
+		await client.createProject({ commandId: 'c1', name: 'n', mode: 'selected', repositoryIds: [] });
+		await client.renameProject('p', 'm', 'c2');
+
+		const hung: CloudProjectsFetch = (_input, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+		const api = new CloudProjectsApiClient(async () => 'token', hung);
+		const error = await api.write('projects', { commandId: 'c3' }, { timeoutMs: 5, retries: 0 }).catch(reason => reason);
+		assert.deepStrictEqual({ signals, hung: error instanceof CloudProjectsApiError ? [error.code, error.outcomeUnknown] : 'other' }, { signals: [true, false], hung: ['unknown_outcome', true] });
+	});
+
+	test('a refused creation is described in plain words', () => {
+		const refuse = (status: number, code: string) => describeCloudProjectCreateError(new CloudProjectsApiError('server text', code, status, false));
+		const described = Object.fromEntries([
+			[409, 'project_exists'], [409, 'command_conflict'], [409, 'project_deleted'], [409, 'kit_already_applied'], [409, 'projects_disabled'],
+			[422, 'project_limit'], [422, 'project_repository_not_connected'], [409, 'project_repository_not_connected'], [429, 'github_quota_reserved'],
+		].map(([status, code]) => [`${status} ${code}`, !!refuse(status as number, code as string)]));
+		assert.deepStrictEqual({ described, unknown: refuse(400, 'something_else'), notAnApiError: describeCloudProjectCreateError(new Error('x')) }, {
+			described: Object.fromEntries(Object.keys(described).map(key => [key, true])),
+			unknown: undefined,
+			notAnApiError: undefined,
+		});
+		assert.notStrictEqual(refuse(422, 'project_repository_not_connected'), refuse(409, 'project_repository_not_connected'));
+	});
+
+	test('the chosen autonomy is written after the service reads its own value from the nested settings, with the version it gave', async () => {
+		const writes: { path: string; ifMatch: string | null; body: unknown }[] = [];
+		let settings: unknown;
+		const fetcher: CloudProjectsFetch = async (input, init) => {
+			if (init?.method === 'PUT') {
+				writes.push({ path: pathOf(input), ifMatch: new Headers(init.headers).get('If-Match'), body: JSON.parse(String(init.body)) });
+				return json({});
+			}
+			return json(settings);
+		};
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
+		settings = { project: { autonomy: 'l3', effective: { autonomy: 'l3' }, etag: 'v1' } };
+		await client.ensureProjectAutonomy('p', 'l3', 'c1');
+		settings = { project: { effective: { autonomy: 'l1' } } };
+		await client.ensureProjectAutonomy('p', 'l3', 'c2');
+		settings = { project: { autonomy: 'l1', effective: { autonomy: 'l1' }, etag: 'v2' } };
+		await client.ensureProjectAutonomy('p', 'l3', 'c3');
+		assert.deepStrictEqual(writes, [
+			{ path: '/projects/p/settings', ifMatch: null, body: { commandId: 'c2', autonomy: 'l3' } },
+			{ path: '/projects/p/settings', ifMatch: '"v2"', body: { commandId: 'c3', autonomy: 'l3' } },
+		]);
+	});
+
+	test('a cut-short list of shared projects is reported, and an answer without the flag is complete', async () => {
+		const answer = (extra: Record<string, unknown>): CloudProjectsFetch => async () => json({ projects: [{ id: 's', name: 'S', owner: { id: 1, login: 'ann' }, repositories: [], createdAt: '2025-01-01T00:00:00Z' }], ...extra });
+		const read = async (extra: Record<string, unknown>) => (await new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', answer(extra)), new CloudProjectsMockDataClient()).listSharedProjects()).truncated;
+		assert.deepStrictEqual({ cut: await read({ truncated: true }), whole: await read({}) }, { cut: true, whole: false });
+
+		const management = new CloudProjectsMockManagement();
+		management.listSharedProjects = async () => ({ projects: [], truncated: true });
+		const model = store.add(new CloudProjectsModel(() => management));
+		await model.refresh();
+		assert.strictEqual(model.state.kind === 'ready' ? model.state.sharedTruncated : undefined, true);
+	});
+
+	test('a shared conversation reads its metadata every 10 seconds while its events are read each time, and a send reads it again', async () => {
+		let now = 0;
+		const client = new CloudProjectsMockSharedClient();
+		let metadataReads = 0;
+		const getChat = client.getChat.bind(client);
+		client.getChat = async () => { metadataReads++; return getChat(); };
+		const backend = new CloudProjectsSharedChatBackend(client, () => now);
+		const counts: number[] = [];
+		for (const time of [0, 3000, 6000, 9000, 10000, 13000]) {
+			now = time;
+			await backend.getSnapshot('p');
+			counts.push(metadataReads);
+		}
+		await backend.sendCommand('p', { commandId: 'c', kind: 'send' as never, payload: { text: 'hi' } });
+		await backend.getSnapshot('p');
+		counts.push(metadataReads);
+		assert.deepStrictEqual(counts, [1, 1, 1, 1, 2, 2, 3]);
 	});
 });

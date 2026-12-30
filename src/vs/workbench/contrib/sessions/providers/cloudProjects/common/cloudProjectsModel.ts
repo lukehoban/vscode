@@ -40,6 +40,8 @@ export type CloudProjectsViewState =
 		readonly shared: readonly ICloudProject[];
 		/** Whether the shared projects could not be read, which leaves the rest usable. */
 		readonly sharedUnavailable: boolean;
+		/** Whether the list of shared projects was cut short, so some may be missing. */
+		readonly sharedTruncated: boolean;
 		/** Whether the service allows the signed-in user to change projects. */
 		readonly writable: boolean;
 	};
@@ -195,8 +197,9 @@ export class CloudProjectsModel extends Disposable {
 		this._setState({
 			kind: 'ready',
 			projects: index.value.projects,
-			shared: shared.status === 'fulfilled' ? shared.value : [],
+			shared: shared.status === 'fulfilled' ? shared.value.projects : [],
 			sharedUnavailable: shared.status === 'rejected',
+			sharedTruncated: shared.status === 'fulfilled' && shared.value.truncated,
 			writable: index.value.writable,
 		});
 	}

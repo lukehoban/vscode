@@ -110,6 +110,8 @@ export interface ICloudProjectsChatSessionOptions {
 	/** Counts what waits on the person in this project; shown as an entry when nothing more urgent is. */
 	readonly needsYou?: CloudProjectsNeedsYou;
 	readonly logService: ILogService;
+	/** How often to read while a turn runs and while idle; a conversation with its own cadence sets both. */
+	readonly pollIntervalsMs?: { readonly active: number; readonly idle: number };
 }
 
 function describeImageProblem(problem: CloudProjectsImageProblem): string {
@@ -142,6 +144,28 @@ function rejectionReason(code: string): string | undefined {
 			return localize('cloudProjects.chat.queueFull', "Too many messages are waiting for the coordinator. Try again once it has caught up.");
 		case 'rate_limited':
 			return localize('cloudProjects.chat.rateLimited', "You are sending too fast. Try again in a moment.");
+		case 'chat_starting':
+			return localize('cloudProjects.chat.chatStarting', "The conversation is still starting. Try again in a few seconds.");
+		case 'chat_ended':
+			return localize('cloudProjects.chat.chatEnded', "This conversation has ended.");
+		case 'chat_repositories_changed':
+			return localize('cloudProjects.chat.chatRepositoriesChanged', "This conversation closed because the project's repositories changed.");
+		case 'thread_not_active':
+			return localize('cloudProjects.chat.threadNotActive', "The conversation isn't active, so the message wasn't sent.");
+		case 'thread_full':
+			return localize('cloudProjects.chat.threadFull', "This conversation is full and can't take more messages.");
+		case 'thread_busy':
+			return localize('cloudProjects.chat.threadBusy', "The conversation is busy. Try again in a moment.");
+		case 'session_unavailable':
+			return localize('cloudProjects.chat.sessionUnavailable', "The conversation isn't available right now. Try again in a moment.");
+		case 'multiplayer_not_enabled':
+			return localize('cloudProjects.chat.multiplayerNotEnabled', "Sharing isn't turned on for this project.");
+		case 'write_access_required':
+			return localize('cloudProjects.chat.writeAccessRequired', "You need write access to the project's repositories to send messages.");
+		case 'creator_only':
+			return localize('cloudProjects.chat.creatorOnly', "Only the person who started this conversation can do that.");
+		case 'shared_projects_unavailable':
+			return localize('cloudProjects.chat.sharedUnavailable', "Shared projects aren't available.");
 		default:
 			return undefined;
 	}
@@ -683,7 +707,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			// An idle conversation in an unfocused window has nothing to catch up on until the window is focused again.
 			return;
 		}
-		const base = isWorking ? activePollIntervalMs : idlePollIntervalMs;
+		const base = isWorking ? this._options.pollIntervalsMs?.active ?? activePollIntervalMs : this._options.pollIntervalsMs?.idle ?? idlePollIntervalMs;
 		const backedOff = Math.min(base * 2 ** Math.min(this._pollFailures, 10), maxPollIntervalMs);
 		this._poller.schedule(Math.max(backedOff, this._retryAfterMs ?? 0));
 	}
