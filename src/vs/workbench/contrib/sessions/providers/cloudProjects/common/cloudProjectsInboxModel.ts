@@ -175,15 +175,18 @@ export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 		});
 	}
 
-	private _carriedItem = false;
-
 	/** Maps inbox refusals; a refusal can carry the current item, which replaces the stale one. */
-	private _toOutcome(error: unknown): CloudProjectsWriteOutcome {
-		this._carriedItem = false;
+	private _toOutcome(error: unknown): { readonly outcome: CloudProjectsWriteOutcome; readonly carriedItem: boolean } {
+		let carriedItem = false;
+		const outcome = this._mapRefusal(error, () => { carriedItem = true; });
+		return { outcome, carriedItem };
+	}
+
+	private _mapRefusal(error: unknown, onCarriedItem: () => void): CloudProjectsWriteOutcome {
 		if (error instanceof CloudProjectsApiError) {
 			const latest = parseCloudProjectInboxEntryEnvelope(error.body);
 			if (latest) {
-				this._carriedItem = true;
+				onCarriedItem();
 				this._items = this._items.map(item => item.itemId === latest.itemId ? latest : item);
 			}
 			switch (error.code) {
@@ -205,9 +208,9 @@ export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 
 	private async _write(key: string, write: (commandId: string) => Promise<CloudProjectsWriteOutcome>): Promise<CloudProjectsWriteOutcome> {
 		const result = await this._pendingWrites.run(key, write);
-		const outcome = 'error' in result ? this._toOutcome(result.error) : result.value;
+		const { outcome, carriedItem } = 'error' in result ? this._toOutcome(result.error) : { outcome: result.value, carriedItem: false };
 		// A stale refusal carries the latest item, which is kept as it is instead of being re-read.
-		if (outcome.kind !== 'unknown' && !(outcome.kind === 'stale' && this._carriedItem)) {
+		if (outcome.kind !== 'unknown' && !(outcome.kind === 'stale' && carriedItem)) {
 			await this.refresh();
 		}
 		return outcome;

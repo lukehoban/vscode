@@ -18,7 +18,7 @@ import { ChatViewPaneTarget, IChatWidgetService } from '../../../../../workbench
 import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
-import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsInboxWorkers.contribution.js';
+import './cloudProjectInboxWorkers.contribution.js';
 import './cloudProjectSettings.contribution.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import './cloudProjectAutomations.contribution.js';

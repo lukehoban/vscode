@@ -12,6 +12,7 @@ import {
 	filterCoordinatorWorkers,
 	isCloudProjectsInboxDeliveryFailed,
 	isCloudProjectsPreconditionFailed,
+	isCloudProjectsSessionEtagConflict,
 	canReplyToCloudProjectInboxEntry,
 	createCloudProjectInboxSelectedAnswer,
 	getCloudProjectInboxResponses,
@@ -24,6 +25,7 @@ import {
 } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
+import { toCloudProjectsWriteOutcome } from '../../common/cloudProjectsViewModelBase.js';
 
 interface IRecordedRequest {
 	readonly method: string;
@@ -160,7 +162,7 @@ suite('Cloud Projects data layer', () => {
 	});
 
 	test('archiving a running session cancels it first', async () => {
-		const { client, requests } = createClient(() => json({ status: 'accepted' }));
+		const { client, requests } = createClient(() => json({ status: 'applied' }));
 		await client.archiveSession({ sessionId: 's', activeTurnId: 't' });
 		await client.archiveSession({ sessionId: 'idle', status: 'completed' });
 		assert.deepStrictEqual(requests.map(request => request.url), ['sessions/s/commands', 'sessions/s/archive', 'sessions/idle/archive']);
@@ -301,6 +303,25 @@ suite('Cloud Projects data layer', () => {
 			? json({ sessions: [{ id: 'w1', navigation: { parentSessionId: 'c' } }] })
 			: json({ sessions: [{ id: 'o', navigation: { parentSessionId: 'other' } }], nextCursor: 'n' }));
 		assert.deepStrictEqual((await client.listCoordinatorWorkers('c')).map(session => session.sessionId), ['w1']);
+	});
+
+	test('an accepted cancel is only queued: archiving waits for its receipt and skips the archive when it stays unknown', async () => {
+		const receipts = [json({ status: 'accepted' }), json({ status: 'delivered' })];
+		const queued = createClient(request => request.url.endsWith('/commands') ? json({ status: 'accepted' }) : request.url.startsWith('commands/') ? receipts.shift()! : json({}));
+		await queued.client.archiveSession({ sessionId: 's', activeTurnId: 't' });
+		const stuck = createClient(request => request.url.endsWith('/commands') ? json({ status: 'accepted' }) : request.url.startsWith('commands/') ? json({ status: 'accepted' }) : json({}));
+		const outcome = await stuck.client.archiveSession({ sessionId: 's', activeTurnId: 't' }).then(() => 'archived', (error: CloudProjectsApiError) => error.code);
+		assert.deepStrictEqual({
+			archivedAfterDelivery: queued.requests.some(request => request.url === 'sessions/s/archive'),
+			outcome,
+			archivedWhenUnknown: stuck.requests.some(request => request.url === 'sessions/s/archive'),
+		}, { archivedAfterDelivery: true, outcome: 'cancel_unconfirmed', archivedWhenUnknown: false });
+	});
+
+	test('only a 409 without a code or session_etag_conflict is a stale session', () => {
+		const error = (code: string) => new CloudProjectsApiError('x', code, 409, false);
+		assert.deepStrictEqual([error('session_etag_conflict'), error(''), error('session_archived'), error('session_stopped')].map(isCloudProjectsSessionEtagConflict), [true, true, false, false]);
+		assert.deepStrictEqual(['session_archived', 'session_stopped', 'other'].map(code => toCloudProjectsWriteOutcome(error(code)).kind), ['failed', 'failed', 'failed']);
 	});
 
 	test('archiving cancels a running turn first, then sends archived: true; rename validates the title', async () => {
