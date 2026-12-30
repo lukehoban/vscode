@@ -14,7 +14,8 @@ import { IAuthenticationService } from '../../../../../services/authentication/c
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { ICloudProject } from '../common/cloudProjects.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
-import { CloudProjectsDataClient } from '../common/cloudProjectsDataClient.js';
+import { CloudProjectsDataClient, ICloudProjectsDataProvider } from '../common/cloudProjectsDataClient.js';
+import { CloudProjectsMockDataClient } from '../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsManagementClient, CloudProjectsMockManagement, ICloudProjectsManagement } from '../common/cloudProjectsManagement.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
 
@@ -49,6 +50,8 @@ export interface ICloudProjectsService {
 	readonly model: CloudProjectsModel;
 	/** The operations on projects, reading from the service or the local sample data. */
 	readonly management: ICloudProjectsManagement;
+	/** The workers, inbox, library, automations, settings and account data, reading from the service or the local sample data. */
+	readonly data: ICloudProjectsDataProvider;
 
 	readonly sections: readonly ICloudProjectSection[];
 	readonly onDidChangeSections: Event<void>;
@@ -79,6 +82,8 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 	private _useMock: boolean;
 	private _client: ICloudProjectsManagement | undefined;
 	private _mock: ICloudProjectsManagement | undefined;
+	private _dataClient: ICloudProjectsDataProvider | undefined;
+	private _mockData: ICloudProjectsDataProvider | undefined;
 
 	constructor(
 		@IConfigurationService private readonly configurationService: IConfigurationService,
@@ -124,6 +129,15 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 			this._client = new CloudProjectsManagementClient(api, new CloudProjectsDataClient(api));
 		}
 		return this._client;
+	}
+
+	get data(): ICloudProjectsDataProvider {
+		if (this._useMock) {
+			return this._mockData ??= new CloudProjectsMockDataClient();
+		}
+		return this._dataClient ??= new CloudProjectsDataClient(new CloudProjectsApiClient(
+			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
+		));
 	}
 
 	registerSection(section: ICloudProjectSection): IDisposable {
