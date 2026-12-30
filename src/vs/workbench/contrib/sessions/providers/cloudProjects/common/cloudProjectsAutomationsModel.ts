@@ -76,6 +76,17 @@ export function validateCloudProjectCredential(name: string, input: CloudProject
 	return undefined;
 }
 
+/**
+ * The conclusions filter of a completed-check trigger. Only a completed workflow run requires one; for other events a
+ * choice is optional and, when empty, the filter is left out. Returns `undefined` when a required one is missing.
+ */
+export function buildCloudProjectConclusionsFilter(event: string, values: readonly string[]): { readonly conclusions?: readonly string[] } | undefined {
+	if (values.length) {
+		return { conclusions: values };
+	}
+	return event === 'workflow_run.completed' ? undefined : {};
+}
+
 /** What went wrong with a credential write, in words that never repeat what the service sent, which could echo a value. */
 function describeCredentialFailure(error: unknown): string {
 	switch (classifyCloudProjectsError(error)) {

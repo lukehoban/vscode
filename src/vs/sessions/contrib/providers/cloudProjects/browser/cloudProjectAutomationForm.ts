@@ -15,7 +15,7 @@ import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } fro
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation, withCloudProjectScheduleCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
-import { describeCloudProjectCron, describeCloudProjectTrigger, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, describeCloudProjectTrigger, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 
 const keepModel = '\u0000keep';
 
@@ -313,11 +313,12 @@ export class CloudProjectAutomationForm extends Disposable {
 				const values = conclusionChoices.style.display === 'none'
 					? conclusions.value.split(',').map(value => value.trim()).filter(value => value)
 					: [...conclusionChoices.selectedOptions].map(option => option.value);
-				if (!values.length) {
+				const built = buildCloudProjectConclusionsFilter(event, values);
+				if (!built) {
 					(conclusionChoices.style.display === 'none' ? conclusions : conclusionChoices).focus();
 					return;
 				}
-				filters.conclusions = values;
+				Object.assign(filters, built);
 			}
 			if (labels.element.style.display !== 'none') {
 				const values = labels.value.split(',').map(value => value.trim()).filter(value => value);

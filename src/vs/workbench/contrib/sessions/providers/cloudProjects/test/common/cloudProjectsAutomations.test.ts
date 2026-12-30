@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
 import { parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -140,6 +140,15 @@ suite('Cloud Projects automations', () => {
 		});
 		const detail = await client.getProposal({ proposalId: 'p', repositoryId: '7', automationId: 'a1', state: 'pending', etag: '"e"', isNew: false });
 		assert.deepStrictEqual({ truncated: detail.truncated, changes: detail.changes.map(c => [c.field, c.before, c.after]), pages }, { truncated: true, changes: [['prompt', undefined, 'ok'], ['name', 'old', 'new']], pages: 2 });
+	});
+
+	test('conclusions are required only for workflow_run.completed', () => {
+		assert.deepStrictEqual({
+			workflowEmpty: buildCloudProjectConclusionsFilter('workflow_run.completed', []),
+			suiteEmpty: buildCloudProjectConclusionsFilter('check_suite.completed', []),
+			requiredChecksEmpty: buildCloudProjectConclusionsFilter('pull_request.required_checks_completed', []),
+			suiteChosen: buildCloudProjectConclusionsFilter('check_suite.completed', ['failure']),
+		}, { workflowEmpty: undefined, suiteEmpty: {}, requiredChecksEmpty: {}, suiteChosen: { conclusions: ['failure'] } });
 	});
 
 	test('the catalog offers conclusions for every event and action that has them', () => {
@@ -558,14 +567,19 @@ suite('Cloud Projects automations', () => {
 			await calls.client.credentials!.remove(automation, 'tok', 'c2');
 			const failing = createClient(() => json({}, 503));
 			await assert.rejects(failing.client.credentials!.save(automation, 'tok', { kind: 'secret', value: secret }, 'c3'));
+			let noAnswer = 0;
+			const silent = new CloudProjectAutomationsClient(new CloudProjectsApiClient(async () => 'token', async () => { noAnswer++; throw new TypeError('network'); }));
+			await assert.rejects(silent.credentials!.save(automation, 'tok', { kind: 'secret', value: secret }, 'c4'));
 			assert.deepStrictEqual({
 				requests: calls.requests.map(request => `${request.method} ${request.url.replace(/^repositories\/[^/]+\/automations\/[^/]+/, '')}`),
 				bodies: calls.requests.map(request => request.body),
 				attempts: failing.requests.length,
+				noAnswer,
 			}, {
 				requests: ['PUT /credentials/tok', 'DELETE /credentials/tok'],
 				bodies: [{ commandId: 'c1', kind: 'secret', value: secret }, { commandId: 'c2' }],
 				attempts: 1,
+				noAnswer: 1,
 			});
 		});
 
