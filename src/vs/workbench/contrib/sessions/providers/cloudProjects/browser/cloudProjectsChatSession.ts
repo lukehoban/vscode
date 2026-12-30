@@ -6,8 +6,10 @@
 import { timeout, RunOnceScheduler } from '../../../../../../base/common/async.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
-import { Disposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { IObservable, observableValue } from '../../../../../../base/common/observable.js';
+import { addDisposableListener } from '../../../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../../../base/browser/window.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { ILogService } from '../../../../../../platform/log/common/log.js';
@@ -17,9 +19,14 @@ import { IChatAgentRequest, IChatAgentResult } from '../../../../chat/common/par
 import { IChatProgress } from '../../../../chat/common/chatService/chatService.js';
 import { IChatSession, IChatSessionHistoryItem } from '../../../../chat/common/chatSessionsService.js';
 import { ICloudProjectMessage } from '../common/cloudProjects.js';
+import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
 import { CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
+import { presentCloudProjectsMessages } from '../common/cloudProjectsChatVisibility.js';
 import {
+	canChangeCloudProjectsModel,
 	canSendInCloudProjectsChatState,
+	CLOUD_PROJECTS_MAX_MESSAGE_BYTES,
+	isCloudProjectsMessageTooLong,
 	classifyCloudProjectsSendFailure,
 	CloudProjectsChatState,
 	CloudProjectsCommandKind,
@@ -42,11 +49,15 @@ import {
 	createCloudProjectsMarkdown,
 	getCloudProjectsToolProgress,
 	isCloudProjectsPermissionConfirmationData,
+	isCloudProjectsQuestionConfirmationData,
 } from '../common/cloudProjectsChatHistory.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
 
-const pollIntervalMs = 2000;
-const streamPollIntervalMs = 1500;
+/** Reads come every 3 seconds while a turn runs and every 4 seconds otherwise, backing off to 120 seconds when they fail. */
+const activePollIntervalMs = 3000;
+const idlePollIntervalMs = 4000;
+const maxPollIntervalMs = 120_000;
+const streamPollIntervalMs = 3000;
 /** How long a send waits for the coordinator to show any activity before it leaves the rest to ordinary polling. */
 const noActivityTimeoutMs = 90_000;
 
@@ -62,10 +73,34 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly participant: string;
 	readonly backend: ICloudProjectsChatBackend;
 	readonly outbox: CloudProjectsOutbox;
+	/** Called when the service replaced the coordinator, so the project should be read again for the new one. */
+	readonly onCoordinatorReplaced?: () => void;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
 	/** Lets the user choose how a failed coordinator recovers; `undefined` when they decline. */
 	readonly pickRecovery: (recovery: ICloudProjectRecovery) => Promise<CloudProjectsRecoveryAction | undefined>;
 	readonly logService: ILogService;
+}
+
+/** What a refusal code means for the user; codes not listed fall back to the service's own text. */
+function rejectionReason(code: string): string | undefined {
+	switch (code) {
+		case 'no_active_turn':
+			return localize('cloudProjects.chat.noActiveTurn', "There is no turn running to stop.");
+		case 'command_conflict':
+			return localize('cloudProjects.chat.commandConflict', "That request conflicts with an earlier one. Reload the conversation and try again.");
+		case 'session_superseded':
+			return localize('cloudProjects.chat.sessionSuperseded', "This coordinator was replaced by a new one. Reopen the project to continue.");
+		case 'agent_stopped':
+			return localize('cloudProjects.chat.agentStopped', "The coordinator has stopped. Recover it to continue.");
+		case 'project_stopped':
+			return localize('cloudProjects.chat.projectStoppedFailure', "This project is stopped. Resume it to send messages.");
+		case 'queue_full':
+			return localize('cloudProjects.chat.queueFull', "Too many messages are waiting for the coordinator. Try again once it has caught up.");
+		case 'rate_limited':
+			return localize('cloudProjects.chat.rateLimited', "You are sending too fast. Try again in a moment.");
+		default:
+			return undefined;
+	}
 }
 
 export function describeFailure(failure: CloudProjectsSendFailure): string {
@@ -75,7 +110,7 @@ export function describeFailure(failure: CloudProjectsSendFailure): string {
 		case 'turnActive':
 			return localize('cloudProjects.chat.turnActive', "The coordinator is busy with a turn. Try again in a moment.");
 		case 'sessionNotReady':
-			return localize('cloudProjects.chat.sessionNotReady', "The coordinator isn't ready yet. Try again in a moment.");
+			return localize('cloudProjects.chat.sessionNotReady', "The coordinator isn't ready yet, so your message has not been sent. It is sent again automatically for a few minutes; after that you can retry or edit it.");
 		case 'notAuthorized':
 			return localize('cloudProjects.chat.notAuthorized', "Your GitHub account is not authorized to use this conversation.");
 		case 'signedOut':
@@ -89,7 +124,7 @@ export function describeFailure(failure: CloudProjectsSendFailure): string {
 		case 'sessionStopped':
 			return localize('cloudProjects.chat.sessionStopped', "The coordinator has stopped. It needs a new worker before it can continue.");
 		case 'rejected':
-			return failure.message || localize('cloudProjects.chat.rejected', "The message was not accepted.");
+			return rejectionReason(failure.code) ?? (failure.message || localize('cloudProjects.chat.rejected', "The message was not accepted."));
 	}
 }
 
@@ -142,10 +177,19 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _refreshing: Promise<void> | undefined;
 	private _isDisposed = false;
 
-	private readonly _poller = this._register(new RunOnceScheduler(() => void this._refresh(), pollIntervalMs));
+	private _pollFailures = 0;
+	private _retryAfterMs: number | undefined;
+	private readonly _poller = this._register(new RunOnceScheduler(() => void this._refresh(), activePollIntervalMs));
 
 	constructor(private readonly _options: ICloudProjectsChatSessionOptions) {
 		super();
+		// Polling stops while the window is hidden and picks up again, with a read, when it is shown.
+		this._register(addDisposableListener(mainWindow.document, 'visibilitychange', () => {
+			if (!mainWindow.document.hidden) {
+				void this._refresh();
+			}
+		}));
+		this._register(toDisposable(() => this._poller.cancel()));
 		this._register(this._options.outbox.onDidChange(sessionId => {
 			if (sessionId === this._options.sessionId) {
 				this._updateStatus();
@@ -194,11 +238,19 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		try {
 			const snapshot = await this._options.backend.getSnapshot(this._options.sessionId);
 			this._loadError = undefined;
+			this._pollFailures = 0;
+			this._retryAfterMs = undefined;
 			if (snapshot) {
 				await this._applySnapshot(snapshot);
 			}
 		} catch (error) {
 			this._loadError = error;
+			this._pollFailures++;
+			this._retryAfterMs = error instanceof CloudProjectsApiError ? error.retryAfterMs : undefined;
+			if (error instanceof CloudProjectsApiError && error.code === 'invalid_history_cursor') {
+				// A cursor that is no longer valid means the loaded older pages can't be continued; start from the newest window.
+				this._resetHistory();
+			}
 			this._options.logService.warn(`[CloudProjects] Could not read conversation ${this._options.sessionId}`, error);
 		}
 		if (this._isDisposed) {
@@ -208,13 +260,17 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		this._ensurePolling();
 	}
 
+	private _resetHistory(): void {
+		this._older = [];
+		this._restoredMessages.clear();
+		this._visitedPredecessors.clear();
+		this._before = undefined;
+		this._historyInfo = undefined;
+	}
+
 	private async _applySnapshot(snapshot: ICloudProjectChatSnapshot): Promise<void> {
 		if (didCloudProjectHistoryReset(this._historyInfo, snapshot.history)) {
-			this._older = [];
-			this._restoredMessages.clear();
-			this._visitedPredecessors.clear();
-			this._before = undefined;
-			this._historyInfo = undefined;
+			this._resetHistory();
 		}
 		if (!this._historyInfo || this._older.length === 0) {
 			this._before = snapshot.history.before;
@@ -274,14 +330,19 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			}
 			this._olderHistoryUnavailable.set(false, undefined);
 		} catch (error) {
+			if (error instanceof CloudProjectsApiError && error.code === 'invalid_history_cursor') {
+				this._resetHistory();
+				void this._refresh();
+			}
 			this._options.logService.warn(`[CloudProjects] Could not read older history of ${sessionId}`, error);
 			this._olderHistoryUnavailable.set(true, undefined);
 		}
 		this._recompute();
 	}
 
+	/** The transcript as the person should see it: what they didn't write is left out. */
 	private _messages(): readonly ICloudProjectMessage[] {
-		return mergeCloudProjectMessages(this._older, this._recent);
+		return presentCloudProjectsMessages(mergeCloudProjectMessages(this._older, this._recent), { isStartOfHistory: !this._before && !this._predecessor });
 	}
 
 	private _recompute(): void {
@@ -317,12 +378,31 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	}
 
 	private _updateStatus(): void {
-		const unsettled = this._options.outbox.getEntries(this._options.sessionId).find(entry => entry.status === 'unknownOutcome');
+		const entries = this._options.outbox.getEntries(this._options.sessionId);
+		const unsettled = entries.find(entry => entry.status === 'unknownOutcome');
 		if (unsettled) {
 			this._historyStatus.set({
 				kind: 'live',
-				message: localize('cloudProjects.chat.status.unknownOutcome', "Your message may not have been sent: its outcome is unknown."),
+				message: localize('cloudProjects.chat.status.unknownOutcome', "Your message may not have been sent: its outcome is unknown. Checking with the service…"),
 				action: { label: localize('cloudProjects.chat.retry', "Retry"), run: () => this._retry(unsettled) },
+			}, undefined);
+			return;
+		}
+		const abandoned = entries.find(entry => entry.status === 'abandoned');
+		if (abandoned) {
+			this._historyStatus.set({
+				kind: 'live',
+				message: localize('cloudProjects.chat.status.abandoned', "Your message may not have been sent, and its outcome could not be confirmed."),
+				action: { label: localize('cloudProjects.chat.dismiss', "Dismiss"), run: async () => this._options.outbox.discard(abandoned.commandId) },
+			}, undefined);
+			return;
+		}
+		const failed = entries.find(entry => entry.status === 'failed' && entry.failure && entry.kind === CloudProjectsCommandKind.Send);
+		if (failed?.failure) {
+			this._historyStatus.set({
+				kind: 'live',
+				message: localize('cloudProjects.chat.status.sendFailed', "Your message was not sent. {0}", describeFailure(failed.failure)),
+				action: { label: localize('cloudProjects.chat.retry', "Retry"), run: () => this._retry(failed) },
 			}, undefined);
 			return;
 		}
@@ -344,6 +424,8 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 					message: localize('cloudProjects.chat.status.archived', "This conversation is archived. Restore it to send a message."),
 					action: { label: localize('cloudProjects.chat.restore', "Restore"), run: () => this._restore() },
 				};
+			case 'connecting':
+				return { kind: 'live', isLoading: true, message: localize('cloudProjects.chat.status.connecting', "The coordinator is starting. Messages are held until it is ready.") };
 			case 'notStarted':
 				return { kind: 'live', message: localize('cloudProjects.chat.status.notStarted', "The coordinator hasn't started yet. Sending a message starts it.") };
 			case 'held':
@@ -388,6 +470,14 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			return;
 		}
 		await this._options.backend.runRecovery(this._options.sessionId, action);
+		try {
+			const ready = await this._options.backend.ensureReady(this._options.sessionId);
+			if (ready.replaced) {
+				this._options.onCoordinatorReplaced?.();
+			}
+		} catch (error) {
+			this._options.logService.warn(`[CloudProjects] Could not confirm that ${this._options.sessionId} is ready`, error);
+		}
 		await this._refresh();
 	}
 
@@ -397,12 +487,12 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	}
 
 	private _ensurePolling(): void {
-		if (this._isDisposed || this._poller.isScheduled()) {
+		if (this._isDisposed || this._poller.isScheduled() || mainWindow.document.hidden) {
 			return;
 		}
-		if (this._state.kind === 'working' || this._streamingSends > 0) {
-			this._poller.schedule();
-		}
+		const base = this._state.kind === 'working' || this._streamingSends > 0 ? activePollIntervalMs : idlePollIntervalMs;
+		const backedOff = Math.min(base * 2 ** Math.min(this._pollFailures, 10), maxPollIntervalMs);
+		this._poller.schedule(Math.max(backedOff, this._retryAfterMs ?? 0));
 	}
 
 	/**
@@ -415,27 +505,40 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			return { errorDetails: { message: this._describeState()?.message ?? localize('cloudProjects.chat.cannotSend', "This conversation can't receive messages right now."), isExpectedError: true } };
 		}
 
-		const permissionAnswer = this._getPermissionAnswer(request);
+		const response = this._getConfirmationAnswer(request);
 		let kind: CloudProjectsCommandKind;
 		let payload: Record<string, unknown>;
-		if (permissionAnswer) {
-			kind = CloudProjectsCommandKind.PermissionResponse;
-			payload = { permissionId: permissionAnswer.permissionId, allow: permissionAnswer.allow };
+		if (response?.kind === 'permission') {
+			const pending = this._snapshot?.pendingPermission;
+			if (response.approved && pending?.id === response.requestId && pending.descriptionShortened) {
+				return { errorDetails: { message: localize('cloudProjects.chat.permissionShortenedRefusal', "This request was shortened, so it can't be allowed here. You can still deny it."), isExpectedError: true } };
+			}
+			kind = CloudProjectsCommandKind.Permission;
+			payload = { requestId: response.requestId, approved: response.approved };
+		} else if (response?.kind === 'decline') {
+			kind = CloudProjectsCommandKind.InputDecline;
+			payload = { requestId: response.requestId };
 		} else if (this._state.kind === 'waitingForAnswer') {
 			const input = this._state.input;
 			const answer = request.message.trim();
+			if (!answer) {
+				return { errorDetails: { message: localize('cloudProjects.chat.typeAnAnswer', "Type your answer, or decline the question."), isExpectedError: true } };
+			}
 			if (!input.allowFreeform && !input.choices.includes(answer)) {
 				return { errorDetails: { message: localize('cloudProjects.chat.chooseAnAnswer', "Reply with one of the choices: {0}", input.choices.join(', ')), isExpectedError: true } };
 			}
-			kind = CloudProjectsCommandKind.AnswerQuestion;
-			payload = { inputId: input.id, answer };
+			kind = CloudProjectsCommandKind.Input;
+			payload = { requestId: input.id, answer };
 		} else {
+			if (isCloudProjectsMessageTooLong(request.message)) {
+				return { errorDetails: { message: localize('cloudProjects.chat.messageTooLong', "A message can be at most {0} KiB of text.", CLOUD_PROJECTS_MAX_MESSAGE_BYTES / 1024), isExpectedError: true } };
+			}
 			const attachments = await this._uploadAttachments(request);
 			if (typeof attachments === 'string') {
 				return { errorDetails: { message: attachments, isExpectedError: true } };
 			}
 			kind = CloudProjectsCommandKind.Send;
-			payload = { text: request.message, ...(attachments.length ? { attachments } : {}) };
+			payload = { text: request.message, attachments: attachments.map(id => ({ id })) };
 		}
 
 		const baseline = new Set(this._messages().map(message => message.id));
@@ -446,13 +549,17 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		return this._follow(baseline, progress, token);
 	}
 
-	private _getPermissionAnswer(request: IChatAgentRequest): { permissionId: string; allow: boolean } | undefined {
-		const accepted = request.acceptedConfirmationData?.find(isCloudProjectsPermissionConfirmationData);
-		if (accepted) {
-			return { permissionId: accepted.permissionId, allow: true };
+	private _getConfirmationAnswer(request: IChatAgentRequest): { kind: 'permission'; requestId: string; approved: boolean } | { kind: 'decline'; requestId: string } | undefined {
+		const accepted = request.acceptedConfirmationData?.find(data => isCloudProjectsPermissionConfirmationData(data) || isCloudProjectsQuestionConfirmationData(data));
+		if (isCloudProjectsPermissionConfirmationData(accepted)) {
+			return { kind: 'permission', requestId: accepted.permissionId, approved: true };
 		}
+		if (isCloudProjectsQuestionConfirmationData(accepted)) {
+			return { kind: 'decline', requestId: accepted.requestId };
+		}
+		// Choosing "Reply Instead" on a question leaves the typed text to be sent as the answer.
 		const rejected = request.rejectedConfirmationData?.find(isCloudProjectsPermissionConfirmationData);
-		return rejected ? { permissionId: rejected.permissionId, allow: false } : undefined;
+		return rejected ? { kind: 'permission', requestId: rejected.permissionId, approved: false } : undefined;
 	}
 
 	/** Uploads pasted images; returns their identifiers, or the reason they can't be sent. */
@@ -523,7 +630,10 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 		if (token.isCancellationRequested && !this._isDisposed) {
 			// Stopping a turn is a command like any other; whether it took effect shows in the next read.
-			await this._options.outbox.submit(this._options.sessionId, CloudProjectsCommandKind.Cancel, {});
+			const turnId = this._snapshot?.session.activeTurnId;
+			if (turnId) {
+				await this._options.outbox.submit(this._options.sessionId, CloudProjectsCommandKind.Cancel, { turnId });
+			}
 		}
 		// Whatever was streamed is replaced by the recorded transcript.
 		await this._refresh();
@@ -532,6 +642,9 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	/** Chooses the model for later turns. The service refuses while a turn runs. */
 	async setModel(modelId: string, settings: { readonly reasoningEffort?: string; readonly autoTier?: string } = {}): Promise<CloudProjectsSendFailure | undefined> {
+		if (!canChangeCloudProjectsModel(this._snapshot?.session.status)) {
+			return { kind: 'rejected', code: 'session_not_ready', message: localize('cloudProjects.chat.modelChangeNotNow', "The model can only be changed while the coordinator is ready, idle or running.") };
+		}
 		const entry = await this._options.outbox.submit(this._options.sessionId, CloudProjectsCommandKind.SetModel, createCloudProjectsModelPayload(modelId, settings));
 		return entry.failure;
 	}

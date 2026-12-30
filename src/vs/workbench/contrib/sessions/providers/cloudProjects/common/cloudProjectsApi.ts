@@ -55,6 +55,19 @@ async function parseResponseBody(response: Response): Promise<{ body: unknown; i
 	}
 }
 
+/** `Retry-After` is either a number of seconds or an HTTP date. */
+function parseRetryAfterMs(value: string | null): number | undefined {
+	if (!value) {
+		return undefined;
+	}
+	const seconds = Number(value);
+	if (Number.isFinite(seconds) && seconds >= 0) {
+		return seconds * 1000;
+	}
+	const date = Date.parse(value);
+	return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+}
+
 function createHttpError(response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
 	if (response.status === 401 || response.status === 403) {
 		return new CloudProjectsApiError(
@@ -81,6 +94,7 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 		envelope?.code ?? `http_${response.status}`,
 		response.status,
 		outcomeUnknown,
+		parseRetryAfterMs(response.headers.get('Retry-After')),
 	);
 }
 

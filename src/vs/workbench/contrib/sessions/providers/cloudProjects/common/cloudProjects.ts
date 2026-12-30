@@ -57,6 +57,7 @@ export interface ICloudProjectMessage {
 	readonly createdAt?: string;
 	readonly streaming?: boolean;
 	readonly quiet?: boolean;
+	readonly automationRunId?: string;
 	readonly tools: readonly ICloudProjectToolCall[];
 	readonly parts: readonly { readonly kind: string; readonly text?: string; readonly toolId?: string }[];
 	readonly images: readonly { readonly contentType?: string; readonly data?: string; readonly expired?: boolean }[];
@@ -241,6 +242,7 @@ export function parseCloudProjectMessage(value: unknown): ICloudProjectMessage |
 		createdAt: asString(record.createdAt),
 		streaming: typeof record.streaming === 'boolean' ? record.streaming : undefined,
 		quiet: typeof record.quiet === 'boolean' ? record.quiet : undefined,
+		automationRunId: asString(record.automationRunId),
 		tools: Array.isArray(record.tools) ? record.tools.map(parseToolCall).filter((tool): tool is ICloudProjectToolCall => !!tool) : [],
 		parts: Array.isArray(record.parts) ? record.parts.flatMap(part => {
 			const partRecord = asRecord(part);
@@ -291,6 +293,9 @@ export interface ICloudProjectsHistorySlice {
 	readonly nextCursor?: string;
 }
 
+const maxHistorySlices = 512;
+const maxHistoryBytes = 8 * 1024 * 1024;
+
 /** Rebuilds a shortened message only after every history slice matches its declared byte count and digest. */
 export async function restoreShortenedCloudProjectMessage(
 	content: NonNullable<ICloudProjectMessage['content']>,
@@ -299,7 +304,14 @@ export async function restoreShortenedCloudProjectMessage(
 	const slices: VSBuffer[] = [];
 	const seenCursors = new Set<string>();
 	let cursor: string | undefined = content.cursor;
+	let total = 0;
+	if (content.bytes > maxHistoryBytes) {
+		throw new Error('Cloud Projects history content is too large.');
+	}
 	while (cursor) {
+		if (seenCursors.size >= maxHistorySlices) {
+			throw new Error('Cloud Projects history content has too many slices.');
+		}
 		if (seenCursors.has(cursor)) {
 			throw new Error('Cloud Projects history contains a repeated cursor.');
 		}
@@ -308,7 +320,12 @@ export async function restoreShortenedCloudProjectMessage(
 		if (slice.cursor !== cursor) {
 			throw new Error('Cloud Projects history returned an unexpected cursor.');
 		}
-		slices.push(decodeBase64(slice.data));
+		const decoded = decodeBase64(slice.data);
+		total += decoded.byteLength;
+		if (total > maxHistoryBytes) {
+			throw new Error('Cloud Projects history content is too large.');
+		}
+		slices.push(decoded);
 		cursor = slice.nextCursor;
 	}
 

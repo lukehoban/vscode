@@ -13,7 +13,7 @@ import { CloudProjectsPendingWrites } from '../../common/cloudProjectsViewModelB
 import { CloudProjectsWorkersModel } from '../../common/cloudProjectsWorkersModel.js';
 
 /** Fails the first `failures` calls of the named method with the given error, recording each command identifier. */
-function failing(provider: CloudProjectsMockDataClient, method: 'respondToInboxEntry' | 'startWorker', error: Error, failures: number, ids: (string | undefined)[]): ICloudProjectsDataProvider {
+function failing(provider: CloudProjectsMockDataClient, method: 'respondToInboxEntry', error: Error, failures: number, ids: (string | undefined)[]): ICloudProjectsDataProvider {
 	let remaining = failures;
 	return new Proxy(provider, {
 		get(target, property, receiver) {
@@ -22,7 +22,7 @@ function failing(provider: CloudProjectsMockDataClient, method: 'respondToInboxE
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 			return async (...args: unknown[]) => {
-				const options = args[method === 'startWorker' ? 3 : 2] as { commandId?: string } | undefined;
+				const options = args[2] as { commandId?: string } | undefined;
 				ids.push(options?.commandId);
 				if (remaining-- > 0) {
 					throw error;
@@ -106,15 +106,6 @@ suite('Cloud Projects inbox and workers', () => {
 		const running = model.workers.find(worker => worker.sessionId === 'session-review')!;
 		const outcome = await model.archive(running);
 		assert.deepStrictEqual({ outcome, wasRunning: model.isRunning(running), active: model.workers.map(worker => worker.sessionId) }, { outcome: { kind: 'done' }, wasRunning: true, active: ['session-tests'] });
-	});
-
-	test('starting a worker adds it and retains the id when the outcome is unknown', async () => {
-		const ids: (string | undefined)[] = [];
-		const provider = failing(new CloudProjectsMockDataClient(), 'startWorker', new TypeError('network'), 1, ids);
-		const model = store.add(new CloudProjectsWorkersModel(provider, 'session-coordinator'));
-		const first = await model.startWorker('Fix the build');
-		const second = await model.startWorker('Fix the build');
-		assert.deepStrictEqual({ first, second, sameId: ids[0] === ids[1], count: model.workers.length }, { first: { kind: 'unknown' }, second: { kind: 'done' }, sameId: true, count: 3 });
 	});
 
 	test('opening a worker targets its chat without sending anything', () => {

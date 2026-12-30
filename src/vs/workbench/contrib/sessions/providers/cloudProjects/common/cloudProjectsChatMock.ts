@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { CloudProjectsMockProvider, ICloudProjectMessage } from './cloudProjects.js';
-import { CloudProjectsRecoveryAction, ICloudProjectsChatBackend, ICloudProjectsCommand, ICloudProjectsCommandReceipt } from './cloudProjectsChatApi.js';
+import { CloudProjectsRecoveryAction, ICloudProjectsChatBackend, ICloudProjectsCommand, ICloudProjectsCommandReceipt, ICloudProjectsEnsureReady } from './cloudProjectsChatApi.js';
 import { ICloudProjectChatSnapshot, ICloudProjectHistoryPage, ICloudProjectRecovery } from './cloudProjectsChat.js';
 
 /** Serves the sample coordinator conversation without a service connection. Sending is accepted and goes nowhere. */
@@ -49,6 +49,10 @@ export class CloudProjectsMockChatBackend implements ICloudProjectsChatBackend {
 	async restore(): Promise<void> { }
 
 	async sendCommand(_sessionId: string, _command: ICloudProjectsCommand): Promise<void> { }
+
+	async ensureReady(): Promise<ICloudProjectsEnsureReady> {
+		return { state: 'ready', replaced: false };
+	}
 
 	async getCommandReceipt(commandId: string): Promise<ICloudProjectsCommandReceipt> {
 		return { commandId, status: 'delivered' };

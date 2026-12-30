@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { runWithFakedTimers } from '../../../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectMessage, ICloudProjectSession } from '../../common/cloudProjects.js';
 import { CloudProjectsApiClient } from '../../common/cloudProjectsApi.js';
@@ -201,7 +202,7 @@ suite('Cloud Projects chat', () => {
 		class Backend implements Partial<ICloudProjectsChatBackend> {
 			readonly sent: ICloudProjectsCommand[] = [];
 			failures: Error[] = [];
-			receipt: 'accepted' | 'delivered' | 'rejected' | 'unknown' = 'delivered';
+			receipt: 'accepted' | 'delivered' | 'rejected' | 'unknown' | 'notFound' = 'delivered';
 			async sendCommand(_sessionId: string, command: ICloudProjectsCommand): Promise<void> {
 				this.sent.push(command);
 				const failure = this.failures.shift();
@@ -243,6 +244,91 @@ suite('Cloud Projects chat', () => {
 		test('a command that was in flight at shutdown has an unknown outcome on load', () => {
 			const outbox = create(new Backend(), [], [{ sessionId: 's', commandId: 'c', kind: CloudProjectsCommandKind.Send, payload: { text: 'x' }, createdAt: 1, status: 'sending' }]);
 			assert.deepStrictEqual(outbox.getEntries('s').map(e => e.status), ['unknownOutcome']);
+		});
+
+		test('an unknown outcome is resent with the same id only when the receipt says it never arrived, and is abandoned after 10 minutes', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const backend = new Backend();
+			backend.failures = [new CloudProjectsApiError('x', 'unknown_outcome', 503, true)];
+			backend.receipt = 'unknown';
+			let now = 0;
+			const outbox = store.add(new CloudProjectsOutbox(backend as unknown as ICloudProjectsChatBackend, { load: () => [], save: () => { } }, () => now));
+			const entry = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
+			now = 11 * 60 * 1000;
+			await new Promise<void>(resolve => setTimeout(resolve, 5_000));
+			assert.deepStrictEqual({ status: outbox.getEntries('s')[0].status, sent: backend.sent.length }, { status: 'abandoned', sent: 1 });
+
+			const second = new Backend();
+			second.failures = [new CloudProjectsApiError('x', 'unknown_outcome', 503, true)];
+			second.receipt = 'notFound';
+			const other = store.add(new CloudProjectsOutbox(second as unknown as ICloudProjectsChatBackend, { load: () => [], save: () => { } }));
+			const sent = await other.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
+			await new Promise<void>(resolve => setTimeout(resolve, 5_000));
+			assert.deepStrictEqual({ resent: second.sent.length, sameId: second.sent[1]?.commandId === sent.commandId, sameBody: JSON.stringify(second.sent[1]) === JSON.stringify(second.sent[0]), first: entry.commandId.length > 0 }, { resent: 2, sameId: true, sameBody: true, first: true });
+		}));
+
+		test('an accepted command is followed up on until its receipt says delivered', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const backend = new Backend();
+			backend.receipt = 'accepted';
+			const outbox = create(backend);
+			await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
+			await new Promise<void>(resolve => setTimeout(resolve, 5_000));
+			const afterFirst = outbox.getEntries('s')[0].status;
+			backend.receipt = 'delivered';
+			await new Promise<void>(resolve => setTimeout(resolve, 10_000));
+			assert.deepStrictEqual({ afterFirst, status: outbox.getEntries('s')[0].status }, { afterFirst: 'accepted', status: 'delivered' });
+		}));
+
+		test('session_not_ready is resent under a new id with backoff and fails after 5 minutes, but a cancel or model change is not repeated', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const backend = new Backend();
+			backend.failures = [new CloudProjectsApiError('x', 'session_not_ready', 409, false)];
+			let now = 0;
+			const outbox = store.add(new CloudProjectsOutbox(backend as unknown as ICloudProjectsChatBackend, { load: () => [], save: () => { } }, () => now));
+			const first = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
+			await new Promise<void>(resolve => setTimeout(resolve, 3_000));
+			const resent = backend.sent[1];
+
+			const stuck = new Backend();
+			stuck.failures = Array.from({ length: 20 }, () => new CloudProjectsApiError('x', 'session_not_ready', 409, false));
+			let later = 0;
+			const stuckOutbox = store.add(new CloudProjectsOutbox(stuck as unknown as ICloudProjectsChatBackend, { load: () => [], save: () => { } }, () => later));
+			await stuckOutbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
+			later = 5 * 60 * 1000;
+			await new Promise<void>(resolve => setTimeout(resolve, 130_000));
+
+			const model = new Backend();
+			model.failures = [new CloudProjectsApiError('x', 'session_not_ready', 409, false), new CloudProjectsApiError('x', 'session_not_ready', 409, false)];
+			const modelOutbox = store.add(new CloudProjectsOutbox(model as unknown as ICloudProjectsChatBackend, { load: () => [], save: () => { } }));
+			await modelOutbox.submit('s', CloudProjectsCommandKind.SetModel, { modelId: 'm' });
+			await modelOutbox.submit('c', CloudProjectsCommandKind.Cancel, { turnId: 't' });
+			await new Promise<void>(resolve => setTimeout(resolve, 130_000));
+			now = 0;
+			assert.deepStrictEqual({
+				newId: resent?.commandId !== first.commandId && !!resent,
+				sameBody: JSON.stringify(resent?.payload) === JSON.stringify(first.payload),
+				stuck: stuckOutbox.getEntries('s')[0].status,
+				modelStatuses: [modelOutbox.getEntries('s')[0].status, modelOutbox.getEntries('c')[0].status],
+				modelSends: model.sent.length,
+			}, { newId: true, sameBody: true, stuck: 'failed', modelStatuses: ['failed', 'failed'], modelSends: 2 });
+		}));
+
+		test('messages go out one at a time in order, while answers and cancels pass a waiting message', async () => {
+			const backend = new Backend();
+			backend.failures = [new CloudProjectsApiError('x', 'unknown_outcome', 503, true)];
+			backend.receipt = 'unknown';
+			const outbox = create(backend);
+			await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'one' });
+			const queued = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'two' });
+			await outbox.submit('s', CloudProjectsCommandKind.Input, { requestId: 'q', answer: 'a' });
+			await outbox.submit('s', CloudProjectsCommandKind.Cancel, { turnId: 't' });
+			assert.deepStrictEqual({ queued: queued.status, kinds: backend.sent.map(c => c.kind) }, { queued: 'queued', kinds: ['send', 'input', 'cancel'] });
+		});
+
+		test('a rejection reported with a receipt is not retried', async () => {
+			const backend = new Backend();
+			backend.failures = [new CloudProjectsApiError('Too many', 'queue_full', 200, false)];
+			const outbox = create(backend);
+			const entry = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
+			assert.deepStrictEqual({ status: entry.status, sent: backend.sent.length }, { status: 'failed', sent: 1 });
 		});
 	});
 });

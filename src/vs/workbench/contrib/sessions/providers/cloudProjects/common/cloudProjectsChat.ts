@@ -30,15 +30,20 @@ export function parseCloudProjectsCoordinatorResource(resource: URI): string | u
 }
 
 /**
- * The command kinds sent to `POST /sessions/:id/commands`. `send`, `cancel` and `model` follow the service contract;
- * a message typed while a turn runs is also a `send`. The answer and permission kinds are not covered by it and are unverified.
+ * The command kinds sent to `POST /sessions/:id/commands`. They follow what the shipping mobile client is
+ * known to send; the server contract itself has not been checked, so parsing of replies stays lenient.
  */
 export const CloudProjectsCommandKind = {
 	Send: 'send',
+	/** Answers a question: `{requestId, answer}`. */
+	Input: 'input',
+	/** Declines a question: `{requestId}`. */
+	InputDecline: 'input_decline',
+	/** Allows or denies a permission request: `{requestId, approved}`. */
+	Permission: 'permission',
+	/** Cancels a turn: `{turnId}`. */
 	Cancel: 'cancel',
 	SetModel: 'model',
-	AnswerQuestion: 'answer_question',
-	PermissionResponse: 'permission_response',
 } as const;
 export type CloudProjectsCommandKind = typeof CloudProjectsCommandKind[keyof typeof CloudProjectsCommandKind];
 
@@ -53,6 +58,10 @@ export interface ICloudProjectPendingPermission {
 	readonly id: string;
 	readonly title: string;
 	readonly description?: string;
+	/** The service's reason the request could not be applied, if it reports one. */
+	readonly error?: string;
+	/** Whether the description was cut short, so the whole request must be seen before it is allowed. */
+	readonly descriptionShortened?: boolean;
 }
 
 export interface ICloudProjectModelChoice {
@@ -222,6 +231,8 @@ export function parseCloudProjectChatSnapshot(value: unknown): ICloudProjectChat
 			id: permissionId,
 			title: typeof permission.title === 'string' ? permission.title : '',
 			description: typeof permission.description === 'string' ? permission.description : undefined,
+			error: typeof permission.error === 'string' ? permission.error : undefined,
+			descriptionShortened: permission.descriptionShortened === true || permission.truncated === true || permission.descriptionTruncated === true || !!asRecord(permission.description)?.cursor,
 		} : undefined,
 		modelSelection: parseCloudProjectModelSelection(record.modelSelection),
 		modelConfig: parseCloudProjectModelConfig(record.modelConfig),
@@ -265,10 +276,14 @@ export function mergeCloudProjectMessages(older: readonly ICloudProjectMessage[]
 
 /** Whether a changed generation or lineage means the transcript read so far no longer belongs to the session. */
 export function didCloudProjectHistoryReset(previous: ICloudProjectHistoryInfo | undefined, next: ICloudProjectHistoryInfo): boolean {
-	return !!previous && (
-		previous.generation !== undefined && next.generation !== undefined && previous.generation !== next.generation
-		|| previous.lineage !== undefined && next.lineage !== undefined && previous.lineage !== next.lineage
-	);
+	if (!previous) {
+		return false;
+	}
+	const lineageChanged = previous.lineage !== undefined && next.lineage !== undefined && previous.lineage !== next.lineage;
+	const generationChanged = previous.generation !== undefined && next.generation !== undefined && previous.generation !== next.generation;
+	// A new generation of the same lineage still continues the older messages already loaded.
+	const sameLineage = previous.lineage !== undefined && previous.lineage === next.lineage;
+	return lineageChanged || generationChanged && !sameLineage;
 }
 
 export type CloudProjectsChatState =
@@ -277,6 +292,7 @@ export type CloudProjectsChatState =
 	| { readonly kind: 'projectStopped' }
 	| { readonly kind: 'archived' }
 	| { readonly kind: 'notStarted' }
+	| { readonly kind: 'connecting' }
 	| { readonly kind: 'held'; readonly resetAt?: string }
 	| { readonly kind: 'failed'; readonly error?: string }
 	| { readonly kind: 'waitingForAnswer'; readonly input: ICloudProjectPendingInput }
@@ -292,6 +308,14 @@ export interface ICloudProjectsChatStateInput {
 	readonly projectStopped?: boolean;
 	readonly snapshot?: ICloudProjectChatSnapshot;
 	readonly loadError?: unknown;
+}
+
+const connectingStatuses = new Set(['provisioning', 'connecting', 'reconnecting']);
+const modelChangeStatuses = new Set(['ready', 'idle', 'running']);
+
+/** Model changes are only accepted while the session is ready, idle or running; an unreported status isn't held back. */
+export function canChangeCloudProjectsModel(status: string | undefined): boolean {
+	return !status || modelChangeStatuses.has(status.toLowerCase());
 }
 
 /** Derives the one state the chat presents from what the service last reported. */
@@ -329,6 +353,9 @@ export function deriveCloudProjectsChatState(input: ICloudProjectsChatStateInput
 	}
 	if (status === 'stopped') {
 		return { kind: 'projectStopped' };
+	}
+	if (status && connectingStatuses.has(status)) {
+		return { kind: 'connecting' };
 	}
 	if (status === 'failed' || status === 'error') {
 		return { kind: 'failed', error: session.error };
@@ -392,6 +419,8 @@ export type CloudProjectsSendFailure =
 	| { readonly kind: 'signedOut' }
 	| { readonly kind: 'rejected'; readonly code: string; readonly message: string };
 
+const authCodes = new Set(['auth_required', 'authorization_required', 'credential_expired', 'sso_required', 'organization_sso_required']);
+
 export function classifyCloudProjectsSendFailure(error: unknown): CloudProjectsSendFailure {
 	if (error instanceof CloudProjectsApiError) {
 		if (error.code === 'not_signed_in') {
@@ -399,6 +428,9 @@ export function classifyCloudProjectsSendFailure(error: unknown): CloudProjectsS
 		}
 		if (error.code === 'not_authorized') {
 			return { kind: 'notAuthorized' };
+		}
+		if (authCodes.has(error.code)) {
+			return { kind: 'signedOut' };
 		}
 		switch (error.code) {
 			case 'turn_active': return { kind: 'turnActive' };
@@ -417,6 +449,13 @@ export function classifyCloudProjectsSendFailure(error: unknown): CloudProjectsS
 		return { kind: 'unknownOutcome' };
 	}
 	return { kind: 'rejected', code: 'unknown', message: error instanceof Error ? error.message : String(error) };
+}
+
+/** The longest message text the service takes, in UTF-8 bytes. */
+export const CLOUD_PROJECTS_MAX_MESSAGE_BYTES = 64 * 1024;
+
+export function isCloudProjectsMessageTooLong(text: string): boolean {
+	return new TextEncoder().encode(text).byteLength > CLOUD_PROJECTS_MAX_MESSAGE_BYTES;
 }
 
 /** Images a message may carry: at most four, five MiB in total. */

@@ -47,6 +47,11 @@ export interface ICloudProjectsWriteRequestOptions {
 	readonly commandId?: string;
 }
 
+export interface ICloudProjectsCancelOptions extends ICloudProjectsWriteRequestOptions {
+	/** The turn to cancel; read from the session when not given. */
+	readonly turnId?: string;
+}
+
 /** Writes guarded by a version read earlier; a 412 response means the data must be re-read. */
 export interface ICloudProjectsVersionedWriteOptions extends ICloudProjectsWriteRequestOptions {
 	readonly version?: string;
@@ -74,8 +79,8 @@ export interface ICloudProjectsDataProvider {
 	listCoordinatorWorkers(coordinatorSessionId: string, view?: 'active' | 'archived'): Promise<readonly ICloudProjectSessionSummary[]>;
 	listSessionSummaries(view: 'active' | 'archived'): Promise<readonly ICloudProjectSessionSummary[]>;
 	sendSessionMessage(sessionId: string, message: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult>;
-	startWorker(coordinatorSessionId: string, prompt: string, repositoryId?: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult>;
-	cancelSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult>;
+	/** Cancels the running turn; nothing is sent (and `status` is `no_active_turn`) when the session has none. */
+	cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult>;
 	renameSession(sessionId: string, title: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	closeSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
@@ -158,12 +163,26 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		return this._command(sessionId, 'send', { text: message }, options);
 	}
 
-	startWorker(coordinatorSessionId: string, prompt: string, repositoryId?: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		return this._command(coordinatorSessionId, 'start_worker', { text: prompt, repositoryId }, options);
+	async cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult> {
+		const turnId = options?.turnId ?? await this._readActiveTurnId(sessionId);
+		if (!turnId) {
+			return { commandId: options?.commandId ?? '', status: 'no_active_turn', sessionId };
+		}
+		try {
+			return await this._command(sessionId, 'cancel', { turnId }, options);
+		} catch (error) {
+			// The turn ended in the meantime, which is what cancelling was after.
+			if (error instanceof CloudProjectsApiError && error.code === 'no_active_turn') {
+				return { commandId: options?.commandId ?? '', status: 'no_active_turn', sessionId };
+			}
+			throw error;
+		}
 	}
 
-	cancelSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		return this._command(sessionId, 'cancel', {}, options);
+	private async _readActiveTurnId(sessionId: string): Promise<string | undefined> {
+		const record = await this._api.get<{ session?: { activeTurnId?: unknown } } | undefined>(cloudProjectsPaths.session(sessionId));
+		const turnId = record?.session?.activeTurnId;
+		return typeof turnId === 'string' && turnId ? turnId : undefined;
 	}
 
 	async renameSession(sessionId: string, title: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
@@ -173,7 +192,7 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	/** Archiving does not stop a running turn, so a running session is cancelled first. */
 	async archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
 		if (isCloudProjectSessionRunning(session)) {
-			await this.cancelSession(session.sessionId);
+			await this.cancelSession(session.sessionId, { turnId: session.activeTurnId });
 		}
 		await this._api.write(cloudProjectsPaths.sessionArchive(session.sessionId), { commandId: this._commandId(options) });
 	}

@@ -58,10 +58,6 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		return isCloudProjectSessionRunning(worker);
 	}
 
-	startWorker(prompt: string, repositoryId?: string): Promise<CloudProjectsWriteOutcome> {
-		return this._write(`start:${repositoryId ?? ''}:${prompt}`, commandId => this._provider.startWorker(this.coordinatorSessionId, prompt, repositoryId, { commandId }));
-	}
-
 	message(sessionId: string, text: string): Promise<CloudProjectsWriteOutcome> {
 		return this._write(`message:${sessionId}:${text}`, commandId => this._provider.sendSessionMessage(sessionId, text, { commandId }));
 	}
