@@ -70,8 +70,6 @@ export interface ICloudProjectSession {
 	readonly status?: string;
 	readonly activeTurnId?: string;
 	readonly error?: string;
-	/** The coordinator session that started this session, when it is a worker session. */
-	readonly parentSessionId?: string;
 	readonly messages: readonly ICloudProjectMessage[];
 }
 
@@ -283,7 +281,6 @@ export function parseCloudProjectSession(value: unknown): ICloudProjectSession |
 		status: asString(sessionRecord.status),
 		activeTurnId: asString(sessionRecord.activeTurnId),
 		error: asString(sessionRecord.error),
-		parentSessionId: asString(asRecord(sessionRecord.navigation)?.parentSessionId),
 		messages,
 	};
 }

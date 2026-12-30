@@ -7,12 +7,15 @@ import { localize } from '../../../../../../nls.js';
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
+import { ICloudProjectSessionSummary } from './cloudProjectsDataModels.js';
+import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
+import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { CloudProjectsMockProvider, filterVisibleCloudProjects, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectSession, parseCloudProjectsIndex } from './cloudProjects.js';
+import { CloudProjectsMockProvider, filterVisibleCloudProjects, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectsIndex } from './cloudProjects.js';
 
 /** How much a coordinator may do without asking. The service decides which values it accepts. */
 export const enum CloudProjectAutonomy {
-	Supervised = 'supervised',
+	Review = 'review',
 	Balanced = 'balanced',
 	Autonomous = 'autonomous',
 }
@@ -92,10 +95,31 @@ function parseRepositoryList(value: unknown): readonly ICloudProjectRepository[]
 	return list?.map(parseCloudProjectRepository).filter((repository): repository is ICloudProjectRepository => !!repository);
 }
 
+function toWorkerSessions(sessions: readonly ICloudProjectSessionSummary[]): readonly ICloudProjectWorkerSession[] {
+	return sessions.map(session => ({ sessionId: session.sessionId, title: session.title ?? session.sessionId, status: session.status }));
+}
+
+/** Counts the open entries across every page of a project's inbox. */
+async function countOpenInboxEntries(data: ICloudProjectsDataProvider, projectId: string): Promise<number> {
+	let count = 0;
+	let cursor: string | undefined;
+	const seen = new Set<string>();
+	for (let pages = 0; pages < 20; pages++) {
+		const page = await data.listInboxEntries(projectId, 'open', { cursor });
+		count += page.items.length;
+		if (!page.nextCursor || seen.has(page.nextCursor)) {
+			break;
+		}
+		seen.add(page.nextCursor);
+		cursor = page.nextCursor;
+	}
+	return count;
+}
+
 /** Reads and writes projects over the Cloud Projects HTTP service. */
 export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 
-	constructor(private readonly api: CloudProjectsApiClient) { }
+	constructor(private readonly api: CloudProjectsApiClient, private readonly data: ICloudProjectsDataProvider) { }
 
 	async listProjects(): Promise<ICloudProjectsIndex> {
 		const index = parseCloudProjectsIndex(await this.api.get<unknown>('projects'));
@@ -114,30 +138,11 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]> {
-		const body = await this.api.get<unknown>('sessions?view=active');
-		const record = asRecord(body);
-		const list = Array.isArray(body) ? body : record && Array.isArray(record.sessions) ? record.sessions : undefined;
-		if (!list) {
-			throw invalidResponse();
-		}
-		const workers: ICloudProjectWorkerSession[] = [];
-		for (const item of list) {
-			const session = parseCloudProjectSession(item);
-			if (session?.parentSessionId === coordinatorSessionId) {
-				workers.push({ sessionId: session.sessionId, title: session.title ?? session.sessionId, status: session.status });
-			}
-		}
-		return workers;
+		return toWorkerSessions(await this.data.listCoordinatorWorkers(coordinatorSessionId));
 	}
 
 	async getOpenInboxCount(projectId: string): Promise<number> {
-		const body = asRecord(await this.api.get<unknown>(`inbox?projectId=${pathSegment(projectId)}&state=open`));
-		const items = body && Array.isArray(body.items) ? body.items : undefined;
-		const count = typeof body?.openCount === 'number' ? body.openCount : items?.length;
-		if (count === undefined || !Number.isSafeInteger(count) || count < 0) {
-			throw invalidResponse();
-		}
-		return count;
+		return countOpenInboxEntries(this.data, projectId);
 	}
 
 	async searchRepositories(query: string): Promise<readonly ICloudProjectRepository[]> {
@@ -203,6 +208,7 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 	constructor(
 		private readonly mock = new CloudProjectsMockProvider(),
 		private readonly sharedProjects: readonly ICloudProject[] = [],
+		private readonly data: ICloudProjectsDataProvider = new CloudProjectsMockDataClient(),
 	) { }
 
 	private async _getProjects(): Promise<ICloudProject[]> {
@@ -218,13 +224,11 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 	}
 
 	async listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]> {
-		const projects = await this._getProjects();
-		const project = projects.find(candidate => candidate.coordinator?.sessionId === coordinatorSessionId);
-		return project ? (await this.mock.listWorkers(project.projectId)).flatMap(worker => worker.sessionId ? [{ sessionId: worker.sessionId, title: worker.name, status: worker.state }] : []) : [];
+		return toWorkerSessions(await this.data.listCoordinatorWorkers(coordinatorSessionId));
 	}
 
 	async getOpenInboxCount(projectId: string): Promise<number> {
-		return (await this.mock.listInbox(projectId, 'open')).length;
+		return countOpenInboxEntries(this.data, projectId);
 	}
 
 	async searchRepositories(query: string): Promise<readonly ICloudProjectRepository[]> {

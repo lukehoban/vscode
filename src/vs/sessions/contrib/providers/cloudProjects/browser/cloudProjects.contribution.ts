@@ -12,6 +12,10 @@ import { SyncDescriptor } from '../../../../../platform/instantiation/common/des
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { IViewContainersRegistry, IViewsRegistry, Extensions as ViewContainerExtensions, WindowEnablement } from '../../../../../workbench/common/views.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
+import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
+import { ChatViewPaneTarget, IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
+import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
@@ -73,3 +77,24 @@ registerAction2(class RefreshCloudProjectsAction extends Action2 {
 		return accessor.get(ICloudProjectsService).model.refresh({ showLoading: true });
 	}
 });
+
+/** Shows a project's coordinator conversation when the tree asks for it. Reading a conversation never starts a sandbox. */
+class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchContribution {
+
+	static readonly ID = 'sessions.contrib.cloudProjectsCoordinatorOpener';
+
+	constructor(
+		@ICloudProjectsService cloudProjectsService: ICloudProjectsService,
+		@IChatWidgetService chatWidgetService: IChatWidgetService,
+	) {
+		super();
+		this._register(cloudProjectsService.onDidRequestOpenSession(request => {
+			if (request.project.coordinator?.sessionId === request.sessionId) {
+				void chatWidgetService.openSession(getCloudProjectsCoordinatorResource(request.sessionId), ChatViewPaneTarget);
+			}
+			// Worker sessions are opened by the worker sessions slice through the same request.
+		}));
+	}
+}
+
+registerWorkbenchContribution2(CloudProjectsCoordinatorOpener.ID, CloudProjectsCoordinatorOpener, WorkbenchPhase.AfterRestored);
