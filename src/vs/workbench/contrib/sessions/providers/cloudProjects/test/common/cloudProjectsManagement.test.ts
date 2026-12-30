@@ -165,7 +165,7 @@ suite('Cloud Projects model', () => {
 		const model = createModel(management);
 		await model.refresh();
 		const project = model.state.kind === 'ready' ? model.state.projects.find(p => p.coordinator?.sessionId) : undefined;
-		const sessionId = project!.coordinator!.sessionId;
+		const sessionId = project!.coordinator!.sessionId!;
 		const results = [model.isCoordinatorGone(sessionId), model.isCoordinatorGone('never-listed')];
 		const list = management.listProjects.bind(management);
 		management.listProjects = async () => { throw new Error('boom'); };
