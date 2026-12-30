@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { localize } from '../../../../../../nls.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
@@ -27,7 +28,7 @@ export type CloudProjectsWriteOutcome =
 	| { readonly kind: 'alreadyResolved' }
 	/** An answer for the item is already being sent. */
 	| { readonly kind: 'answering' }
-	| { readonly kind: 'failed'; readonly message: string };
+	| { readonly kind: 'failed'; readonly message: string; /** The service's error code, when there was one. */ readonly code?: string };
 
 /**
  * Keeps the identifier of a write whose outcome is unknown so that repeating
@@ -56,6 +57,18 @@ export class CloudProjectsPendingWrites {
 	}
 }
 
+/** The text for a 409 that is not a stale session. The service's own text is not shown. */
+export function describeCloudProjectsSessionConflict(code: string): string {
+	switch (code) {
+		case 'session_archived':
+			return localize('cloudProjects.conflict.archived', "This session is archived. Unarchive it first.");
+		case 'session_stopped':
+			return localize('cloudProjects.conflict.stopped', "This session has stopped and can't take this action.");
+		default:
+			return localize('cloudProjects.conflict.other', "The service refused this because the item is in a different state now. Refresh and try again.");
+	}
+}
+
 /** Maps a write failure to the outcome a view presents. */
 export function toCloudProjectsWriteOutcome(error: unknown): CloudProjectsWriteOutcome {
 	if (isCloudProjectsPreconditionFailed(error) || isCloudProjectsSessionEtagConflict(error)) {
@@ -65,7 +78,10 @@ export function toCloudProjectsWriteOutcome(error: unknown): CloudProjectsWriteO
 		if (error.outcomeUnknown) {
 			return { kind: 'unknown' };
 		}
-		return isCloudProjectsInboxDeliveryFailed(error) ? { kind: 'refused', message: error.message } : { kind: 'failed', message: error.message };
+		if (error.status === 409 && error.code) {
+			return { kind: 'failed', code: error.code, message: describeCloudProjectsSessionConflict(error.code) };
+		}
+		return isCloudProjectsInboxDeliveryFailed(error) ? { kind: 'refused', message: error.message } : { kind: 'failed', message: error.message, code: error.code };
 	}
 	return error instanceof TypeError ? { kind: 'unknown' } : { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
 }

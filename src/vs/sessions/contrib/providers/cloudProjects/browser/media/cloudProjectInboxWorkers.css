@@ -1,0 +1,221 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-inbox-editor,
+.cloud-project-workers-editor {
+	height: 100%;
+	overflow: auto;
+}
+
+.cloud-project-inbox,
+.cloud-project-workers {
+	padding: 16px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.cloud-project-inbox .cp-header,
+.cloud-project-workers .cp-header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-inbox .cp-title,
+.cloud-project-workers .cp-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+
+.cloud-project-inbox .cp-project,
+.cloud-project-workers .cp-project,
+.cloud-project-inbox .cp-item-meta,
+.cloud-project-workers .cp-item-meta {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-inbox .cp-header-actions,
+.cloud-project-workers .cp-header-actions {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.cloud-project-inbox .cp-select {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.cloud-project-inbox select,
+.cloud-project-inbox .cp-input,
+.cloud-project-workers .cp-input {
+	background: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
+	border: 1px solid var(--vscode-input-border, transparent);
+	padding: 3px 6px;
+	font-family: inherit;
+}
+
+.cloud-project-inbox .cp-reply .cp-input,
+.cloud-project-workers .cp-reply .cp-input {
+	flex: 1;
+}
+
+.cloud-project-inbox select:focus,
+.cloud-project-inbox .cp-input:focus,
+.cloud-project-workers .cp-input:focus,
+.cloud-project-inbox .cp-tab:focus,
+.cloud-project-workers .cp-tab:focus,
+.cloud-project-workers .cp-section-toggle:focus,
+.cloud-project-inbox .cp-request:focus,
+.cloud-project-inbox input:focus {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.cloud-project-inbox .cp-tabs,
+.cloud-project-workers .cp-tabs {
+	display: flex;
+	gap: 4px;
+	border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.cloud-project-inbox .cp-tab,
+.cloud-project-workers .cp-tab {
+	background: none;
+	border: none;
+	border-bottom: 2px solid transparent;
+	color: var(--vscode-foreground);
+	padding: 4px 10px;
+	cursor: pointer;
+}
+
+.cloud-project-inbox .cp-tab[aria-selected="true"],
+.cloud-project-workers .cp-tab[aria-selected="true"] {
+	border-bottom-color: var(--vscode-focusBorder);
+}
+
+.cloud-project-inbox .cp-content,
+.cloud-project-workers .cp-content {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.cloud-project-inbox .cp-section > h2,
+.cloud-project-workers .cp-section > h2 {
+	margin: 0 0 6px;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.cloud-project-workers .cp-section-toggle {
+	background: none;
+	border: none;
+	color: inherit;
+	font: inherit;
+	padding: 2px 0;
+	cursor: pointer;
+}
+
+.cloud-project-inbox .cp-list,
+.cloud-project-workers .cp-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.cloud-project-inbox .cp-item,
+.cloud-project-workers .cp-item {
+	border: 1px solid var(--vscode-panel-border);
+	border-radius: 4px;
+	padding: 10px 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.cloud-project-inbox .cp-item-head,
+.cloud-project-workers .cp-item-head {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.cloud-project-inbox .cp-kind,
+.cloud-project-workers .cp-kind {
+	background: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+	border-radius: 8px;
+	padding: 0 8px;
+	font-size: 11px;
+}
+
+.cloud-project-inbox .cp-item-title,
+.cloud-project-workers .cp-item-title {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-inbox .cp-item-body,
+.cloud-project-inbox .cp-request {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-inbox .cp-request {
+	max-height: 240px;
+	overflow: auto;
+	margin: 0;
+	padding: 6px 8px;
+	background: var(--vscode-textCodeBlock-background);
+	font-family: var(--vscode-editor-font-family);
+}
+
+.cloud-project-inbox .cp-question {
+	border: 1px solid var(--vscode-panel-border);
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.cloud-project-inbox .cp-choice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cloud-project-inbox .cp-actions,
+.cloud-project-workers .cp-actions,
+.cloud-project-inbox .cp-reply,
+.cloud-project-workers .cp-reply {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+
+.cloud-project-inbox .cp-actions .monaco-button,
+.cloud-project-workers .cp-actions .monaco-button,
+.cloud-project-inbox .cp-reply .monaco-button,
+.cloud-project-workers .cp-reply .monaco-button {
+	width: auto;
+	padding: 3px 10px;
+}
+
+.cloud-project-inbox .cp-message.error,
+.cloud-project-workers .cp-message.error {
+	color: var(--vscode-errorForeground);
+}

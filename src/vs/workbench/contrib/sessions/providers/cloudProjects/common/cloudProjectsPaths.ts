@@ -54,8 +54,6 @@ export const cloudProjectsPaths = {
 	projectArtifacts: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/artifacts`, { ...page }),
 	/** Downloads are not scoped to a project. */
 	artifact: (tag: string, name: string, etag?: string) => withQuery('artifacts', { tag, name, etag }),
-	activity: (projectId: string, scope: 'current' | 'all' | 'done', page: ICloudProjectsPageParams = {}) =>
-		withQuery(`projects/${segment(projectId)}/activity`, { scope, ...page }),
 
 	// Automations are scoped to a repository; a project lists them for each of its repositories.
 	automations: (repositoryId: string, params: { readonly state?: 'live' | 'deleted'; readonly limit?: number; readonly cursor?: string } = {}) =>

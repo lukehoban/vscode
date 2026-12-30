@@ -8,6 +8,7 @@ import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
 import { CloudProjectsCommandKind } from './cloudProjectsChat.js';
+import { ICloudProjectsCommandReceipt, parseCloudProjectsCommandReceipt } from './cloudProjectsChatApi.js';
 import {
 	CloudProjectInboxAnswers,
 	CloudProjectInboxResponse,
@@ -88,8 +89,11 @@ export interface ICloudProjectsCancelOptions extends ICloudProjectsWriteRequestO
 
 /** A cancel counts once it was applied or there was nothing to cancel; refused or pending outcomes do not. */
 export function isCloudProjectsCancelApplied(result: ICloudProjectCommandResult): boolean {
-	return result.status === 'applied' || result.status === 'accepted' || result.status === 'no_active_turn' || result.status === 'completed' || result.status === 'ok';
+	return result.status === 'applied' || result.status === 'no_active_turn' || result.status === 'completed' || result.status === 'ok';
 }
+
+/** Delays, in milliseconds, between reads of a command receipt while a cancel is only queued. */
+export const CLOUD_PROJECTS_CANCEL_POLL_DELAYS = [500, 1000, 2000, 4000] as const;
 
 export interface ICloudProjectsStopOptions extends ICloudProjectsWriteRequestOptions {
 	/** Sessions with a running turn; stopping a project does not cancel them. */
@@ -225,11 +229,32 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	async archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
 		if (isCloudProjectSessionRunning(session)) {
 			const cancelled = await this.cancelSession(session.sessionId, { turnId: session.activeTurnId });
-			if (!isCloudProjectsCancelApplied(cancelled)) {
-				throw new CloudProjectsApiError('The running turn was not cancelled, so the session was not archived.', 'cancel_not_applied', undefined, false);
+			if (!isCloudProjectsCancelApplied(cancelled) && !(cancelled.status === 'accepted' && await this._waitForCancel(cancelled.commandId))) {
+				const queued = cancelled.status === 'accepted';
+				throw new CloudProjectsApiError(queued ? 'The cancel is still queued, so the session was not archived.' : 'The running turn was not cancelled, so the session was not archived.', queued ? 'cancel_unconfirmed' : 'cancel_not_applied', undefined, false);
 			}
 		}
 		await this._api.write(cloudProjectsPaths.sessionArchive(session.sessionId), { commandId: this._commandId(options), archived: true });
+	}
+
+	/** An accepted cancel is only queued: reads its receipt, within a bound, until it is applied. Anything else is not confirmation. */
+	private async _waitForCancel(commandId: string): Promise<boolean> {
+		for (const delay of CLOUD_PROJECTS_CANCEL_POLL_DELAYS) {
+			await this._delay(delay);
+			let receipt: ICloudProjectsCommandReceipt;
+			try {
+				receipt = parseCloudProjectsCommandReceipt(commandId, await this._api.get<unknown>(`commands/${encodeURIComponent(commandId)}`));
+			} catch {
+				continue;
+			}
+			if (receipt.status === 'delivered') {
+				return true;
+			}
+			if (receipt.status === 'rejected' || receipt.status === 'notFound') {
+				return false;
+			}
+		}
+		return false;
 	}
 
 	async unarchiveSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {

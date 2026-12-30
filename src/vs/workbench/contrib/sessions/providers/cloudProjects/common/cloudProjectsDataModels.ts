@@ -95,9 +95,9 @@ export function isCloudProjectsPreconditionFailed(error: unknown): boolean {
 	return error instanceof CloudProjectsApiError && (error.code === 'precondition_failed' || error.status === 412);
 }
 
-/** The session changed since it was read; re-read it, then retry with a new identifier. */
+/** The session changed since it was read; re-read it, then retry with a new identifier. Other coded 409s are different refusals. */
 export function isCloudProjectsSessionEtagConflict(error: unknown): boolean {
-	return error instanceof CloudProjectsApiError && (error.code === 'session_etag_conflict' || error.status === 409);
+	return error instanceof CloudProjectsApiError && (error.code === 'session_etag_conflict' || (error.status === 409 && !error.code));
 }
 
 /** The service explicitly refused to deliver an inbox answer; the answer was not applied. */
@@ -254,6 +254,8 @@ export interface ICloudProjectInboxEntry {
 	readonly actions: readonly ICloudProjectInboxAction[];
 	readonly createdAt?: string;
 	readonly snoozedUntil?: string;
+	/** The `owner/name` of the repository the item is about, from its subject link. */
+	readonly repository?: string;
 }
 
 function parseInboxKind(value: unknown): CloudProjectInboxKind {
@@ -356,6 +358,7 @@ export function parseCloudProjectInboxEntry(value: unknown): ICloudProjectInboxE
 		actions,
 		createdAt: asString(record.createdAt),
 		snoozedUntil: asString(asRecord(record.snooze)?.until) ?? asString(record.snoozedUntil) ?? asString(record.wakeAt),
+		repository: parseCloudProjectsList(record.links, [], entry => asString(asRecord(asRecord(entry)?.resource)?.repository))[0],
 	};
 }
 

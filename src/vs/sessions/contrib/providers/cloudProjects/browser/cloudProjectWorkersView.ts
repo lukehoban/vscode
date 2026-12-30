@@ -1,0 +1,223 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as dom from '../../../../../base/browser/dom.js';
+import { status } from '../../../../../base/browser/ui/aria/aria.js';
+import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { localize } from '../../../../../nls.js';
+import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
+import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
+import { ICloudProjectSessionSummary } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
+import { CloudProjectsWriteOutcome } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsViewModelBase.js';
+import { CloudProjectsWorkersModel, CloudProjectsWorkersView } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersModel.js';
+import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
+import { appendButton, describeWriteOutcome, relativeTime, singleLine } from './cloudProjectInboxWorkersUtils.js';
+
+type WorkerEdit = { readonly sessionId: string; readonly mode: 'message' | 'rename' };
+
+/** The workers of one project's coordinator: what each is doing, with open, message, rename and archive. */
+export class CloudProjectWorkersView extends Disposable {
+
+	private readonly _model: CloudProjectsWorkersModel | undefined;
+	private readonly _tabs: HTMLElement;
+	private readonly _content: HTMLElement;
+	private readonly _rowStore = this._register(new DisposableStore());
+	private readonly _busy = new Set<string>();
+	private readonly _messages = new Map<string, string>();
+	private readonly _drafts = new Map<string, string>();
+	private readonly _collapsed = new Set<string>(['older']);
+	private _edit: WorkerEdit | undefined;
+
+	constructor(
+		container: HTMLElement,
+		private readonly _project: ICloudProject,
+		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
+	) {
+		super();
+		const root = dom.append(container, dom.$('.cloud-project-workers'));
+		const header = dom.append(root, dom.$('.cp-header'));
+		dom.append(header, dom.$('h1.cp-title', undefined, localize('cloudProjects.workers.title', "Workers")));
+		dom.append(header, dom.$('.cp-project', undefined, _project.name));
+		const coordinatorSessionId = _project.coordinator?.sessionId;
+		this._tabs = dom.append(root, dom.$('.cp-tabs'));
+		this._tabs.setAttribute('role', 'tablist');
+		this._content = dom.append(root, dom.$('.cp-content'));
+		this._content.setAttribute('aria-live', 'polite');
+		if (!coordinatorSessionId) {
+			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.workers.noCoordinator', "This project has no coordinator yet, so it has no workers.")));
+			return;
+		}
+		this._model = this._register(new CloudProjectsWorkersModel(this._cloudProjectsService.data, coordinatorSessionId));
+		appendButton(dom.append(header, dom.$('.cp-header-actions')), this._register(new DisposableStore()), localize('cloudProjects.workers.refresh', "Refresh"), () => void this._model?.refresh(), { key: 'refresh' });
+		this._register(this._model.onDidChange(() => this._render()));
+		this._render();
+		void this._model.refresh();
+	}
+
+	focus(): void {
+		(this._tabs.querySelector<HTMLElement>('[aria-selected=true]') ?? this._content).focus();
+	}
+
+	private _render(): void {
+		const model = this._model;
+		if (!model) {
+			return;
+		}
+		const focused = dom.getActiveElement();
+		const focusKey = focused instanceof HTMLElement ? focused.dataset.focusKey : undefined;
+		this._rowStore.clear();
+		dom.clearNode(this._tabs);
+		dom.clearNode(this._content);
+		for (const view of ['active', 'archived'] as const) {
+			const label = view === 'active' ? localize('cloudProjects.workers.tab.active', "Active") : localize('cloudProjects.workers.tab.archived', "Archived");
+			const tab = dom.append(this._tabs, dom.$('button.cp-tab', { type: 'button', role: 'tab', tabindex: view === model.view ? '0' : '-1' }, label));
+			tab.setAttribute('aria-selected', String(view === model.view));
+			tab.dataset.focusKey = `tab:${view}`;
+			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => void model.setView(view)));
+			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
+				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+					event.preventDefault();
+					void model.setView(view === 'active' ? 'archived' : 'active');
+				}
+			}));
+		}
+		if (model.loadError) {
+			dom.append(this._content, dom.$('.cp-message.error', { role: 'alert' }, localize('cloudProjects.workers.loadError', "Couldn't load the workers: {0}", singleLine(model.loadError))));
+		}
+		if (model.view === 'active') {
+			for (const section of groupCloudProjectWorkers(model.workers, Date.now())) {
+				const collapsed = this._collapsed.has(section.id);
+				const element = dom.append(this._content, dom.$('section.cp-section'));
+				element.setAttribute('aria-label', section.label);
+				const heading = dom.append(element, dom.$('h2'));
+				const toggle = dom.append(heading, dom.$('button.cp-section-toggle', { type: 'button' }, localize('cloudProjects.workers.sectionHeading', "{0} ({1})", section.label, section.workers.length)));
+				toggle.setAttribute('aria-expanded', String(!collapsed));
+				toggle.dataset.focusKey = `section:${section.id}`;
+				this._rowStore.add(dom.addDisposableListener(toggle, dom.EventType.CLICK, () => {
+					if (!this._collapsed.delete(section.id)) {
+						this._collapsed.add(section.id);
+					}
+					this._render();
+				}));
+				if (!collapsed) {
+					this._renderList(element, section.workers);
+				}
+			}
+		} else {
+			this._renderList(this._content, model.workers);
+		}
+		if (model.workers.length === 0 && !model.loadError && !model.loading) {
+			dom.append(this._content, dom.$('.cp-message', undefined, model.view === 'active' ? localize('cloudProjects.workers.empty', "No workers.") : localize('cloudProjects.workers.emptyArchived', "No archived workers.")));
+		}
+		if (focusKey) {
+			this._content.ownerDocument.querySelectorAll<HTMLElement>('[data-focus-key]').forEach(element => {
+				if (element.dataset.focusKey === focusKey && element !== dom.getActiveElement()) {
+					element.focus();
+				}
+			});
+		}
+	}
+
+	private _renderList(parent: HTMLElement, workers: readonly ICloudProjectSessionSummary[]): void {
+		const list = dom.append(parent, dom.$('ul.cp-list'));
+		for (const worker of workers) {
+			this._renderWorker(list, worker);
+		}
+	}
+
+	private _renderWorker(list: HTMLElement, worker: ICloudProjectSessionSummary): void {
+		const model = this._model!;
+		const statusLabel = describeCloudProjectWorkerStatus(worker);
+		const title = singleLine(worker.title || worker.sessionId);
+		const element = dom.append(list, dom.$('li.cp-item'));
+		element.setAttribute('aria-label', localize('cloudProjects.workers.rowLabel', "{0}, {1}", title, statusLabel));
+		const head = dom.append(element, dom.$('.cp-item-head'));
+		dom.append(head, dom.$('span.cp-kind', undefined, statusLabel));
+		dom.append(head, dom.$('h3.cp-item-title', undefined, title));
+		const updated = relativeTime(worker.updatedAt);
+		if (updated) {
+			dom.append(element, dom.$('.cp-item-meta', undefined, localize('cloudProjects.workers.updated', "Updated {0}", updated)));
+		}
+		const message = this._messages.get(worker.sessionId);
+		if (message) {
+			dom.append(element, dom.$('.cp-message.error', { role: 'alert' }, message));
+		}
+		const busy = this._busy.has(worker.sessionId);
+		const key = (name: string) => `${worker.sessionId}:${name}`;
+		const row = dom.append(element, dom.$('.cp-actions'));
+		appendButton(row, this._rowStore, localize('cloudProjects.workers.open', "Open"), () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: worker.sessionId }), { secondary: false, ariaLabel: localize('cloudProjects.workers.openLabel', "Open {0}", title), key: key('open') });
+		if (model.view === 'active') {
+			appendButton(row, this._rowStore, localize('cloudProjects.workers.message', "Send Message"), () => this._startEdit(worker, 'message'), { disabled: busy, key: key('message') });
+			appendButton(row, this._rowStore, localize('cloudProjects.workers.rename', "Rename"), () => this._startEdit(worker, 'rename'), { disabled: busy, key: key('rename') });
+			appendButton(row, this._rowStore, model.isRunning(worker) ? localize('cloudProjects.workers.cancelArchive', "Cancel and Archive") : localize('cloudProjects.workers.archive', "Archive"), () => void this._write(worker, () => model.archive(worker)), { disabled: busy, key: key('archive') });
+		} else {
+			appendButton(row, this._rowStore, localize('cloudProjects.workers.unarchive', "Unarchive"), () => void this._write(worker, () => model.unarchive(worker.sessionId)), { disabled: busy, key: key('unarchive') });
+		}
+		if (this._edit?.sessionId === worker.sessionId) {
+			this._renderEdit(element, worker, this._edit.mode, busy);
+		}
+	}
+
+	private _startEdit(worker: ICloudProjectSessionSummary, mode: WorkerEdit['mode']): void {
+		this._edit = { sessionId: worker.sessionId, mode };
+		if (mode === 'rename' && !this._drafts.has(`${worker.sessionId}:rename`)) {
+			this._drafts.set(`${worker.sessionId}:rename`, worker.title ?? '');
+		}
+		this._render();
+		this._content.ownerDocument.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(`${worker.sessionId}:edit`)}"]`)?.focus();
+	}
+
+	private _renderEdit(element: HTMLElement, worker: ICloudProjectSessionSummary, mode: WorkerEdit['mode'], busy: boolean): void {
+		const model = this._model!;
+		const draftKey = `${worker.sessionId}:${mode}`;
+		const row = dom.append(element, dom.$('.cp-reply'));
+		const input = dom.append(row, dom.$('input.cp-input', { type: 'text' })) as HTMLInputElement;
+		input.value = this._drafts.get(draftKey) ?? '';
+		input.setAttribute('aria-label', mode === 'message' ? localize('cloudProjects.workers.messageLabel', "Message to the worker") : localize('cloudProjects.workers.renameLabel', "New name"));
+		input.dataset.focusKey = `${worker.sessionId}:edit`;
+		this._rowStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => this._drafts.set(draftKey, input.value)));
+		const submit = () => void this._write(worker, () => mode === 'message' ? model.message(worker.sessionId, input.value) : model.rename(worker.sessionId, input.value), () => {
+			this._drafts.delete(draftKey);
+			this._edit = undefined;
+		});
+		this._rowStore.add(dom.addDisposableListener(input, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
+			if (event.key === 'Enter') {
+				event.preventDefault();
+				submit();
+			} else if (event.key === 'Escape') {
+				event.stopPropagation();
+				this._edit = undefined;
+				this._render();
+			}
+		}));
+		appendButton(row, this._rowStore, mode === 'message' ? localize('cloudProjects.workers.send', "Send") : localize('cloudProjects.workers.save', "Save"), submit, { secondary: false, disabled: busy, key: `${worker.sessionId}:submit` });
+	}
+
+	/** Runs one write at a time per worker; the text typed is kept unless the write finished. */
+	private async _write(worker: ICloudProjectSessionSummary, run: () => Promise<CloudProjectsWriteOutcome>, onDone?: () => void): Promise<void> {
+		if (this._busy.has(worker.sessionId)) {
+			return;
+		}
+		this._busy.add(worker.sessionId);
+		this._messages.delete(worker.sessionId);
+		this._render();
+		try {
+			const outcome = await run();
+			const message = describeWriteOutcome(outcome);
+			if (message) {
+				this._messages.set(worker.sessionId, message);
+				status(message);
+			} else {
+				onDone?.();
+				status(localize('cloudProjects.workers.done', "Done."));
+			}
+		} finally {
+			this._busy.delete(worker.sessionId);
+			this._render();
+		}
+	}
+}
+
+export type { CloudProjectsWorkersView };
