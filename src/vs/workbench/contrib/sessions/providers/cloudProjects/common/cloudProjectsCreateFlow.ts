@@ -5,6 +5,7 @@
 
 import { localize } from '../../../../../../nls.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { buildCloudProjectCreateRequest, ICloudProjectCreateRequest } from './cloudProjectsManagement.js';
 
 /** What a person asked for when creating a project. */
@@ -24,6 +25,7 @@ export interface ICloudProjectCreateInput {
  */
 export interface ICloudProjectCreatePlan extends ICloudProjectCreateInput {
 	readonly createCommandId: string;
+	/** Replaced by a new identifier when the service stores a refusal of the message, which a retry of the same identifier would only repeat. */
 	readonly sendCommandId: string;
 	readonly autonomyCommandId: string;
 	/** The body sent by the creation step, fixed when the plan is made. */
@@ -47,8 +49,12 @@ export interface ICloudProjectCreateSteps {
 	/** Reads the coordinator session of a project that was created without one. */
 	getCoordinatorSessionId(projectId: string): Promise<string | undefined>;
 	sendFirstMessage(coordinatorSessionId: string, commandId: string, text: string): Promise<void>;
-	/** Whether the service accepted the command: `undefined` when that can't be told. */
-	wasCommandAccepted(commandId: string): Promise<boolean | undefined>;
+	/**
+	 * Whether the service stored the command: `true` when accepted, `false` when it never stored it (so the same
+	 * identifier can be sent again), `'rejected'` when it stored a refusal (so only a new identifier can be tried),
+	 * `undefined` when that can't be told.
+	 */
+	wasCommandAccepted(commandId: string): Promise<boolean | 'rejected' | undefined>;
 	ensureAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void>;
 }
 
@@ -111,14 +117,22 @@ export async function runCloudProjectCreate(plan: ICloudProjectCreatePlan, steps
 				return { kind: 'waitingForCoordinator', projectId };
 			}
 			advance({ coordinatorSessionId: sessionId });
-			if (current.messageAttempted && await steps.wasCommandAccepted(current.sendCommandId)) {
+			const stored = current.messageAttempted ? await steps.wasCommandAccepted(current.sendCommandId) : undefined;
+			if (stored === true) {
 				advance({ messageSent: true });
 			} else {
+				if (stored === 'rejected') {
+					advance({ sendCommandId: createCloudProjectsCommandId(), messageAttempted: false });
+				}
 				advance({ messageAttempted: true });
 				await steps.sendFirstMessage(sessionId, current.sendCommandId, current.firstMessage);
 				advance({ messageSent: true });
 			}
 		} catch (error) {
+			// A refusal the service stored (HTTP 200 with status "rejected") is final for this identifier.
+			if (error instanceof CloudProjectsApiError && error.status === 200 && !error.outcomeUnknown) {
+				advance({ sendCommandId: createCloudProjectsCommandId(), messageAttempted: false });
+			}
 			return { kind: 'failed', step: 'send', error, projectId };
 		}
 	}

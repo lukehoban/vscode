@@ -26,7 +26,10 @@ const noGreeting = /^(?:ready$|The turn (?:ended|was cancelled|stopped))/iu;
 const envelopeTags = ['inbox_response', 'inbox_question', 'inbox_reply'] as const;
 const itemLine = /^item: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/mu;
 
-type EnvelopeResult = { readonly kind: 'none' } | { readonly kind: 'unreadable' } | { readonly kind: 'hidden' } | { readonly kind: 'reply'; readonly text: string };
+const agentSessionSourcePrefix = 'agent-copilot-session:';
+const unicodeLineBreaks = /[\u0085\u2028\u2029]/u;
+
+type EnvelopeResult = { readonly kind: 'none' } | { readonly kind: 'truncated' } | { readonly kind: 'unreadable' } | { readonly kind: 'hidden' } | { readonly kind: 'reply'; readonly text: string };
 
 /** Reads an inbox envelope: the tag, header lines, then a data block closed with the same 12-digit hex id. */
 function readEnvelope(text: string): EnvelopeResult {
@@ -35,7 +38,10 @@ function readEnvelope(text: string): EnvelopeResult {
 		return { kind: 'none' };
 	}
 	const match = new RegExp(`^<${tag}>\\n(?<head>[\\s\\S]*?)<untrusted_data_(?<id>[0-9a-f]{12})(?: kind="untrusted")?>(?<data>[\\s\\S]*?)</untrusted_data_\\k<id>>\\s*(?:</${tag}>\\s*)?$`, 'u').exec(text);
-	if (!match?.groups || !itemLine.test(match.groups.head)) {
+	if (!match?.groups) {
+		return isTruncatedEnvelope(text, tag) ? { kind: 'truncated' } : { kind: 'none' };
+	}
+	if (!itemLine.test(match.groups.head)) {
 		return { kind: 'none' };
 	}
 	if (tag !== 'inbox_reply') {
@@ -43,6 +49,16 @@ function readEnvelope(text: string): EnvelopeResult {
 	}
 	const reply = parseReply(match.groups.data);
 	return reply === undefined ? { kind: 'unreadable' } : { kind: 'reply', text: reply };
+}
+
+/**
+ * A delivery cut off inside its data block: the block opens correctly on its own line and no later line starts
+ * with "<", so there is no closing line (a wrong closing id, or text after it, is a line starting with "<").
+ * A payload with Unicode line breaks can't be judged line by line, so it is never taken for a cut-off delivery.
+ */
+function isTruncatedEnvelope(text: string, tag: string): boolean {
+	const open = new RegExp(`^<${tag}>\\n(?<head>(?:[^\\n]*\\n)*?)<untrusted_data_[0-9a-f]{12}(?: kind="untrusted")?>(?<data>[\\s\\S]*)$`, 'u').exec(text);
+	return !!open?.groups && itemLine.test(open.groups.head) && !unicodeLineBreaks.test(open.groups.data) && !/\n</u.test(open.groups.data) && !open.groups.data.includes('</untrusted_data_');
 }
 
 function parseReply(data: string): string | undefined {
@@ -71,6 +87,10 @@ function classifyUserMessage(message: ICloudProjectMessage): Classified {
 	const readable = !message.content && !message.automationRunId;
 	const text = message.text;
 	const source = message.source ?? '';
+	// A message from another agent session is an ordinary transcript message, not inbox traffic; only a quiet one is still hidden below.
+	if (!message.quiet && source.startsWith(agentSessionSourcePrefix)) {
+		return { kind: 'show', message };
+	}
 	if (readable) {
 		const envelope = readEnvelope(text);
 		switch (envelope.kind) {
@@ -78,6 +98,7 @@ function classifyUserMessage(message: ICloudProjectMessage): Classified {
 				return { kind: 'show', message: { ...message, text: envelope.text } };
 			case 'hidden':
 				return { kind: 'hide' };
+			case 'truncated':
 			case 'unreadable':
 				return personSources.has(source) ? { kind: 'show', message } : { kind: 'hide' };
 		}
@@ -165,7 +186,8 @@ export function presentCloudProjectsMessages(messages: readonly ICloudProjectMes
 		openerHidden = false;
 		if (isFirstUser && options.isStartOfHistory) {
 			const joined = splitSetup(message);
-			if (joined === '') {
+			// The person's own words are never hidden, even when they begin with the setup text.
+			if (joined === '' && !personSources.has(message.source ?? '')) {
 				let end = i + 1;
 				while (end < messages.length && messages[end].role !== 'user') {
 					end++;
