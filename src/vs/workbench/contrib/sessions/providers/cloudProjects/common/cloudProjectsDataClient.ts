@@ -463,7 +463,12 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 }
 
 function versionHeaders(options: ICloudProjectsVersionedWriteOptions | undefined): Record<string, string> | undefined {
-	return options?.version ? { 'If-Match': options.version } : undefined;
+	const version = options?.version;
+	if (!version) {
+		return undefined;
+	}
+	// The body's etag is the bare value; a header carries it quoted. One that is already quoted is sent as it is.
+	return { 'If-Match': /^(W\/)?".*"$/.test(version) ? version : `"${version}"` };
 }
 
 /** The service accepts 1-`max` rows per page. */

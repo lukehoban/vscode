@@ -141,8 +141,9 @@ suite('Cloud Projects data layer', () => {
 
 	test('settings writes send the contract bodies and If-Match only when there is a version', async () => {
 		const { client, requests } = createClient(() => json({}));
-		await client.setMemory('p', 'notes', { version: '"m1"', commandId: 'c1' });
+		await client.setMemory('p', 'notes', { version: 'm1', commandId: 'c1' });
 		await client.setMemory('p', 'notes', { version: '', commandId: 'c1' });
+		await client.setMemory('p', 'notes', { version: '"q"', commandId: 'c1' });
 		await client.setProjectAutonomy('p', { autonomy: 'L3', factoryAutonomy: null }, { version: 'v1', commandId: 'c2' });
 		await client.setRepositoryAutonomy('p', 'r', { autonomy: 'L2' }, { version: 'r1', commandId: 'c3' });
 		await client.setAccountSettings({ dailyWorkerCap: 5, needsYouCap: 2 }, { commandId: 'c4' });
@@ -150,8 +151,9 @@ suite('Cloud Projects data layer', () => {
 		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body, request.headers?.['if-match']]), [
 			['PUT', 'projects/p/memory', { commandId: 'c1', text: 'notes' }, '"m1"'],
 			['PUT', 'projects/p/memory', { commandId: 'c1', text: 'notes' }, undefined],
-			['PUT', 'projects/p/settings', { commandId: 'c2', autonomy: 'L3', factoryAutonomy: null }, 'v1'],
-			['PUT', 'projects/p/repositories/r/autonomy', { commandId: 'c3', autonomy: 'L2' }, 'r1'],
+			['PUT', 'projects/p/memory', { commandId: 'c1', text: 'notes' }, '"q"'],
+			['PUT', 'projects/p/settings', { commandId: 'c2', autonomy: 'L3', factoryAutonomy: null }, '"v1"'],
+			['PUT', 'projects/p/repositories/r/autonomy', { commandId: 'c3', autonomy: 'L2' }, '"r1"'],
 			['PUT', 'settings', { commandId: 'c4', expectedETag: '', dailyWorkerCap: 5, needsYouCap: 2 }, undefined],
 			['PUT', 'environments/enabled', { expectedGeneration: 4, ids: ['e1'] }, undefined],
 		]);
