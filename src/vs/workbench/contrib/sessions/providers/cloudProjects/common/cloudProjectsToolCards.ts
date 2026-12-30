@@ -80,7 +80,7 @@ export function classifyCloudProjectsTool(tool: ICloudProjectToolCall): CloudPro
 			return isFinished(tool) ? { kind: 'memoryUpdated' } : { kind: 'ordinary' };
 		case 'factory_kit_propose': {
 			const kit = isFinished(tool) ? parseCloudProjectsKitProposal(tool.output) : undefined;
-			return kit ? { kind: 'kit', ...kit } : { kind: 'ordinary' };
+			return kit?.lanes.length ? { kind: 'kit', ...kit } : { kind: 'ordinary' };
 		}
 		case 'send_message': {
 			const body = parseObject(tool.output);

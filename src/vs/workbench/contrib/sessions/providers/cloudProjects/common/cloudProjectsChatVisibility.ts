@@ -100,8 +100,12 @@ function classifyUserMessage(message: ICloudProjectMessage): Classified {
 
 /** The setup turn's joined first message: `undefined` when this is not a setup turn, `''` when no message was joined. */
 function splitSetup(message: ICloudProjectMessage): string | undefined {
-	if (message.content || !setupMarker.test(message.text)) {
+	if (!setupMarker.test(message.text)) {
 		return undefined;
+	}
+	// A shortened setup that could not be restored still begins with the marker, and its text must never show.
+	if (message.content) {
+		return '';
 	}
 	const index = message.text.indexOf(setupSeparator);
 	const joined = index < 0 ? '' : message.text.slice(index + setupSeparator.length);

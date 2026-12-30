@@ -110,3 +110,45 @@ export function isCloudProjectAutonomyAllowedFor(level: string, projectLevel: st
 	const limit = options.findIndex(option => option.value === projectLevel);
 	return index >= 0 && (limit < 0 || index <= limit);
 }
+
+/** Whether a level is higher than another. A level that is not known, or a missing one, is never higher. */
+export function isCloudProjectAutonomyRaised(baseline: string | undefined, current: string | undefined): boolean {
+	const options = getCloudProjectAutonomyOptions();
+	const from = options.findIndex(option => option.value === baseline);
+	const to = options.findIndex(option => option.value === current);
+	return from >= 0 && to > from;
+}
+
+/**
+ * Tells whether the project's effective level has risen since an agent was refused for lack of it. The level
+ * first read while a refusal is the latest event is the one it was refused at; a failed read changes nothing but
+ * keeps the notice, since it can't be shown that the level rose.
+ */
+export class CloudProjectsRefusalAutonomy {
+
+	private _refusal: string | undefined;
+	private _baseline: string | undefined;
+	private _raised = false;
+
+	get raised(): boolean {
+		return this._raised;
+	}
+
+	/** @param refusal Identifies the refusal being shown, or `undefined` when there is none. @param level The effective level just read, or `undefined` when the read failed. */
+	observe(refusal: string | undefined, level: string | undefined): void {
+		if (refusal !== this._refusal) {
+			this._refusal = refusal;
+			this._baseline = undefined;
+			this._raised = false;
+		}
+		if (!refusal) {
+			return;
+		}
+		if (level === undefined) {
+			this._raised = false;
+			return;
+		}
+		this._baseline ??= level;
+		this._raised = isCloudProjectAutonomyRaised(this._baseline, level);
+	}
+}

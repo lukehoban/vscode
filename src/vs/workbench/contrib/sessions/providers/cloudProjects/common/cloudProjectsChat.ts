@@ -425,6 +425,19 @@ export type CloudProjectsSendFailure =
 	| { readonly kind: 'signedOut' }
 	| { readonly kind: 'rejected'; readonly code: string; readonly message: string };
 
+/**
+ * Whether a send that ended in an error puts its text and images back in the input. Only a refusal that
+ * definitely did not reach the service does; once the command was accepted, restoring it would invite a duplicate.
+ */
+export function shouldRestoreCloudProjectsDraft(hasError: boolean, mayHaveBeenSent: boolean, answeredConfirmation: boolean): boolean {
+	return hasError && !mayHaveBeenSent && !answeredConfirmation;
+}
+
+/** Whether a failed send may still have reached the service: an unknown outcome, or a session that wasn't ready (the outbox sends that again). Only a definite refusal can be taken back into the input. */
+export function mayCloudProjectsSendHaveBeenDelivered(failure: CloudProjectsSendFailure): boolean {
+	return failure.kind === 'unknownOutcome' || failure.kind === 'sessionNotReady';
+}
+
 const authCodes = new Set(['auth_required', 'authorization_required', 'credential_expired', 'sso_required', 'organization_sso_required']);
 
 export function classifyCloudProjectsSendFailure(error: unknown): CloudProjectsSendFailure {

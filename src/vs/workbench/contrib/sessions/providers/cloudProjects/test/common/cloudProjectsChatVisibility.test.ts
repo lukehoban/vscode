@@ -71,6 +71,15 @@ suite('Cloud Projects chat visibility', () => {
 		});
 	});
 
+	test('a shortened setup message that could not be restored is hidden with its greeting kept; other shortened messages stay', () => {
+		const content = { cursor: 'c', bytes: 9, digest: 'd' };
+		assert.deepStrictEqual({
+			setup: shown([message('s', 'user', setupText, { content }), message('g', 'assistant', 'Hi')]),
+			other: shown([message('o', 'user', 'plain start', { content }), message('g', 'assistant', 'Hi')]),
+			notAtStart: shown([message('s', 'user', setupText, { content })], false),
+		}, { setup: ['g:Hi'], other: ['o:plain start', 'g:Hi'], notAtStart: [`s:${setupText}`] });
+	});
+
 	test('rule order: quiet hides any role and source hides unless person or user', () => {
 		assert.deepStrictEqual(shown([
 			message('a', 'user', 'x', { quiet: true, source: 'person' }), message('b', 'assistant', 'quiet reply', { quiet: true }),

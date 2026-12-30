@@ -7,6 +7,8 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectMessage, ICloudProjectToolCall } from '../../common/cloudProjects.js';
 import { groupCloudProjectMessagesIntoTurns, neutralizeExternalCloudProjectImages } from '../../common/cloudProjectsChat.js';
+import { createCloudProjectsToolPart } from '../../common/cloudProjectsChatHistory.js';
+import { CloudProjectsRefusalAutonomy } from '../../common/cloudProjectsAutonomy.js';
 import { classifyCloudProjectsTool, parseCloudProjectsRefusal } from '../../common/cloudProjectsToolCards.js';
 
 function tool(name: string, output: string | undefined, extra: Partial<ICloudProjectToolCall> = {}): ICloudProjectToolCall {
@@ -17,6 +19,33 @@ suite('Cloud Projects tool cards', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('each lane of a team card has a Review link and the card has no Apply or Apply all', () => {
+		const part = createCloudProjectsToolPart(tool('factory_kit_propose', JSON.stringify({ kit: 'Web', lanes: [{ name: 'a', title: 'A', proposalId: 'p1' }, { name: 'b', proposalId: 'p2' }] })), { coordinatorSessionId: 'coord' });
+		const value = part.kind === 'markdownContent' ? part.content.value : '';
+		assert.deepStrictEqual({
+			reviews: value.match(/command:cloudProjects\.chat\.reviewProposal\?[^)]*/gu)?.map(link => decodeURIComponent(link.split('?')[1])),
+			apply: /apply/iu.test(value),
+		}, { reviews: ['["coord","p1"]', '["coord","p2"]'], apply: false });
+	});
+
+	test('the refusal notice goes away only when a read shows the level rose since the refusal', () => {
+		const tracker = new CloudProjectsRefusalAutonomy();
+		const steps: boolean[] = [];
+		const step = (refusal: string | undefined, level: string | undefined) => {
+			tracker.observe(refusal, level);
+			steps.push(tracker.raised);
+		};
+		step('r1', 'L2'); // the level at the refusal
+		step('r1', 'L2'); // unchanged
+		step('r1', undefined); // failed read keeps the notice
+		step('r1', 'L3'); // raised
+		step('r1', 'L1'); // lowered again
+		step('r2', 'L3'); // a new refusal starts from the level read then
+		step('r2', 'L3');
+		step('r2', 'bogus'); // unknown levels are never higher
+		assert.deepStrictEqual(steps, [false, false, false, true, false, false, false, false]);
+	});
+
 	test('a finished kit proposal becomes a team card of at most 32 lanes', () => {
 		const lanes = Array.from({ length: 40 }, (_, i) => ({ name: `n${i}`, title: `T${i}`, proposalId: `p${i}` }));
 		const card = classifyCloudProjectsTool(tool('factory_kit_propose', JSON.stringify({ kit: 'Web', lanes: [{ name: 'no id' }, ...lanes] })));
@@ -26,8 +55,9 @@ suite('Cloud Projects tool cards', () => {
 			count: card.kind === 'kit' ? card.lanes.length : undefined,
 			first: card.kind === 'kit' ? card.lanes[0] : undefined,
 			running: classifyCloudProjectsTool(tool('factory_kit_propose', '{"kit":"Web","lanes":[]}', { status: 'running' })).kind,
+			noLanes: classifyCloudProjectsTool(tool('factory_kit_propose', '{"kit":"Web","lanes":[{"name":"no id"}]}')).kind,
 			malformed: classifyCloudProjectsTool(tool('factory_kit_propose', 'nope')).kind,
-		}, { kind: 'kit', kit: 'Web', count: 32, first: { name: 'n0', title: 'T0', proposalId: 'p0' }, running: 'ordinary', malformed: 'ordinary' });
+		}, { kind: 'kit', kit: 'Web', count: 32, first: { name: 'n0', title: 'T0', proposalId: 'p0' }, running: 'ordinary', noLanes: 'ordinary', malformed: 'ordinary' });
 	});
 
 	test('memory reads are hidden and a memory update is told once per turn', () => {

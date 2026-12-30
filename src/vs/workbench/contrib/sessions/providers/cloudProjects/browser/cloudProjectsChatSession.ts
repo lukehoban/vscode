@@ -21,6 +21,9 @@ import { IChatSession, IChatSessionHistoryItem } from '../../../../chat/common/c
 import { ICloudProjectMessage } from '../common/cloudProjects.js';
 import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
 import { CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
+import { CloudProjectsImageError, reencodeCloudProjectsImage } from './cloudProjectsImageEncoder.js';
+import { CloudProjectsImageProblem, checkCloudProjectsImageTypes, CLOUD_PROJECTS_UPLOAD_CONTENT_TYPE } from '../common/cloudProjectsImages.js';
+import { CloudProjectsRefusalAutonomy } from '../common/cloudProjectsAutonomy.js';
 import { CloudProjectsRefusalReason, parseCloudProjectsRefusal } from '../common/cloudProjectsToolCards.js';
 import { presentCloudProjectsMessages } from '../common/cloudProjectsChatVisibility.js';
 import {
@@ -44,6 +47,9 @@ import {
 	ICloudProjectRecovery,
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
+	CLOUD_PROJECTS_MAX_ATTACHMENTS,
+	mayCloudProjectsSendHaveBeenDelivered,
+	shouldRestoreCloudProjectsDraft,
 } from '../common/cloudProjectsChat.js';
 import {
 	createCloudProjectsHistory,
@@ -54,6 +60,8 @@ import {
 } from '../common/cloudProjectsChatHistory.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
 
+/** The effective autonomy is read again at most this often while a refusal notice is shown. */
+const autonomyReadIntervalMs = 60_000;
 /** Reads come every 3 seconds while a turn runs and every 4 seconds otherwise, backing off to 120 seconds when they fail. */
 const activePollIntervalMs = 3000;
 const idlePollIntervalMs = 4000;
@@ -82,6 +90,12 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly outbox: CloudProjectsOutbox;
 	/** Called when the service replaced the coordinator, so the project should be read again for the new one. */
 	readonly onCoordinatorReplaced?: () => void;
+	/** Whether images may be attached; a chat that doesn't offer them refuses a message that carries one. */
+	readonly acceptsImages?: boolean;
+	/** Puts a refused request's text and images back in the chat input. */
+	readonly restoreDraft?: (request: IChatAgentRequest) => void;
+	/** Reads the project's effective autonomy; `undefined` when it can't be read. */
+	readonly readEffectiveAutonomy?: () => Promise<string | undefined>;
 	/** Opens the project's settings, where its autonomy can be raised. */
 	readonly openProjectSettings?: () => Promise<void>;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
@@ -92,6 +106,19 @@ export interface ICloudProjectsChatSessionOptions {
 	/** Lets the user choose how a failed coordinator recovers; `undefined` when they decline. */
 	readonly pickRecovery: (recovery: ICloudProjectRecovery) => Promise<CloudProjectsRecoveryAction | undefined>;
 	readonly logService: ILogService;
+}
+
+function describeImageProblem(problem: CloudProjectsImageProblem): string {
+	switch (problem) {
+		case 'tooMany':
+			return localize('cloudProjects.chat.tooManyImages', "A message can include at most 4 images.");
+		case 'tooLarge':
+			return localize('cloudProjects.chat.imagesTooLarge', "The images in a message are too large to send, even after shrinking them.");
+		case 'wrongType':
+			return localize('cloudProjects.chat.imageWrongType', "Only PNG, JPEG, GIF, WebP and BMP images can be attached.");
+		case 'unreadable':
+			return localize('cloudProjects.chat.imageUnreadable', "An image could not be read.");
+	}
 }
 
 /** What a refusal code means for the user; codes not listed fall back to the service's own text. */
@@ -141,11 +168,6 @@ export function describeFailure(failure: CloudProjectsSendFailure): string {
 	}
 }
 
-/**
- * A project coordinator's conversation, presented by the Agents window's chat
- * surface. Opening it only reads: the transcript is fetched and, while the
- * coordinator works, polled; nothing here starts a sandbox until the user sends.
- */
 function getClosedMessage(reason: 'ended' | 'repositoriesChanged' | 'readOnly'): string {
 	switch (reason) {
 		case 'ended':
@@ -157,6 +179,11 @@ function getClosedMessage(reason: 'ended' | 'repositoriesChanged' | 'readOnly'):
 	}
 }
 
+/**
+ * A project coordinator's conversation, presented by the Agents window's chat
+ * surface. Opening it only reads: the transcript is fetched and, while the
+ * coordinator works, polled; nothing here starts a sandbox until the user sends.
+ */
 export class CloudProjectsCoordinatorChatSession extends Disposable implements IChatSession {
 
 	private readonly _onWillDispose = this._register(new Emitter<void>());
@@ -210,6 +237,10 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	private _pollFailures = 0;
 	private _retryAfterMs: number | undefined;
+	private readonly _refusalAutonomy = new CloudProjectsRefusalAutonomy();
+	private _refusalKey: string | undefined;
+	private _autonomyReadAt = 0;
+	private _isReadingAutonomy = false;
 	private readonly _poller = this._register(new RunOnceScheduler(() => void this._refresh(), activePollIntervalMs));
 
 	constructor(private readonly _options: ICloudProjectsChatSessionOptions) {
@@ -468,12 +499,26 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _describeRefusal(): IChatSessionHistoryStatus | undefined {
 		const messages = this._messages();
 		let reason: CloudProjectsRefusalReason | undefined;
+		let key: string | undefined;
 		for (let i = messages.length - 1; i >= 0 && messages[i].role !== 'user'; i--) {
 			for (const tool of messages[i].tools) {
-				reason ??= parseCloudProjectsRefusal(tool);
+				const found = parseCloudProjectsRefusal(tool);
+				if (found && !reason) {
+					reason = found;
+					key = `${messages[i].id}:${tool.id}`;
+				}
 			}
 		}
+		if (key !== this._refusalKey) {
+			this._refusalKey = key;
+			this._autonomyReadAt = 0;
+			this._refusalAutonomy.observe(key, undefined);
+		}
 		if (!reason) {
+			return undefined;
+		}
+		this._readAutonomy();
+		if (this._refusalAutonomy.raised) {
 			return undefined;
 		}
 		const openSettings = this._options.openProjectSettings;
@@ -484,6 +529,29 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 				: localize('cloudProjects.chat.notice.autonomy', "The agent asked for more autonomy."),
 			action: openSettings ? { label: localize('cloudProjects.chat.openProjectSettings', "Open Project Settings"), run: openSettings } : undefined,
 		};
+	}
+
+	/** Reads the effective level when the chat opens and then at most once a minute while the notice is up, not on every render. */
+	private _readAutonomy(): void {
+		const read = this._options.readEffectiveAutonomy;
+		const now = Date.now();
+		if (!read || this._isReadingAutonomy || now - this._autonomyReadAt < autonomyReadIntervalMs) {
+			return;
+		}
+		this._isReadingAutonomy = true;
+		this._autonomyReadAt = now;
+		const key = this._refusalKey;
+		read().catch(() => undefined).then(level => {
+			this._isReadingAutonomy = false;
+			if (this._isDisposed || key !== this._refusalKey) {
+				return;
+			}
+			const wasRaised = this._refusalAutonomy.raised;
+			this._refusalAutonomy.observe(key, level);
+			if (wasRaised !== this._refusalAutonomy.raised) {
+				this._updateStatus();
+			}
+		});
 	}
 
 	private _describeState(): IChatSessionHistoryStatus | undefined {
@@ -590,8 +658,18 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	 * reported honestly: stored is not delivered, and an unknown outcome is said so.
 	 */
 	async send(request: IChatAgentRequest, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<IChatAgentResult> {
+		const { result, mayHaveBeenSent } = await this._send(request, progress, token);
+		// A refused message goes back to the input with its images; one whose outcome is unknown does not, as it may have been sent.
+		if (shouldRestoreCloudProjectsDraft(!!result.errorDetails, mayHaveBeenSent, !!this._getConfirmationAnswer(request))) {
+			this._options.restoreDraft?.(request);
+		}
+		return result;
+	}
+
+	/** The result of one send, with whether that send's command may have reached the service. */
+	private async _send(request: IChatAgentRequest, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<{ readonly result: IChatAgentResult; readonly mayHaveBeenSent: boolean }> {
 		if (!canSendInCloudProjectsChatState(this._state)) {
-			return { errorDetails: { message: this._describeState()?.message ?? localize('cloudProjects.chat.cannotSend', "This conversation can't receive messages right now."), isExpectedError: true } };
+			return { result: { errorDetails: { message: this._describeState()?.message ?? localize('cloudProjects.chat.cannotSend', "This conversation can't receive messages right now."), isExpectedError: true } }, mayHaveBeenSent: false };
 		}
 
 		const response = this._getConfirmationAnswer(request);
@@ -600,7 +678,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		if (response?.kind === 'permission') {
 			const pending = this._snapshot?.pendingPermission;
 			if (response.approved && pending?.id === response.requestId && pending.descriptionShortened) {
-				return { errorDetails: { message: localize('cloudProjects.chat.permissionShortenedRefusal', "This request was shortened, so it can't be allowed here. You can still deny it."), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.permissionShortenedRefusal', "This request was shortened, so it can't be allowed here. You can still deny it."), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			kind = CloudProjectsCommandKind.Permission;
 			payload = { requestId: response.requestId, approved: response.approved };
@@ -611,20 +689,20 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			const input = this._state.input;
 			const answer = request.message.trim();
 			if (!answer) {
-				return { errorDetails: { message: localize('cloudProjects.chat.typeAnAnswer', "Type your answer, or decline the question."), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.typeAnAnswer', "Type your answer, or decline the question."), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			if (!input.allowFreeform && !input.choices.includes(answer)) {
-				return { errorDetails: { message: localize('cloudProjects.chat.chooseAnAnswer', "Reply with one of the choices: {0}", input.choices.join(', ')), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.chooseAnAnswer', "Reply with one of the choices: {0}", input.choices.join(', ')), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			kind = CloudProjectsCommandKind.Input;
 			payload = { requestId: input.id, answer };
 		} else {
 			if (isCloudProjectsMessageTooLong(request.message)) {
-				return { errorDetails: { message: localize('cloudProjects.chat.messageTooLong', "A message can be at most {0} KiB of text.", CLOUD_PROJECTS_MAX_MESSAGE_BYTES / 1024), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.messageTooLong', "A message can be at most {0} KiB of text.", CLOUD_PROJECTS_MAX_MESSAGE_BYTES / 1024), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			const attachments = await this._uploadAttachments(request);
 			if (typeof attachments === 'string') {
-				return { errorDetails: { message: attachments, isExpectedError: true } };
+				return { result: { errorDetails: { message: attachments, isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			kind = CloudProjectsCommandKind.Send;
 			payload = { text: request.message, attachments: attachments.map(id => ({ id })) };
@@ -633,9 +711,15 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		const baseline = new Set(this._messages().map(message => message.id));
 		const entry = await this._options.outbox.submit(this._options.sessionId, kind, payload);
 		if (entry.failure) {
-			return { errorDetails: { message: describeFailure(entry.failure), isExpectedError: true } };
+			// Only a definite refusal is taken back; anything else stays in the outbox, which retries or reports it.
+			const mayHaveBeenSent = mayCloudProjectsSendHaveBeenDelivered(entry.failure);
+			if (!mayHaveBeenSent) {
+				this._options.outbox.discard(entry.commandId);
+			}
+			return { result: { errorDetails: { message: describeFailure(entry.failure), isExpectedError: true } }, mayHaveBeenSent };
 		}
-		return this._follow(baseline, progress, token);
+		// The command was accepted: from here on, an error while following must not put the draft back.
+		return { result: await this._follow(baseline, progress, token), mayHaveBeenSent: true };
 	}
 
 	private _getConfirmationAnswer(request: IChatAgentRequest): { kind: 'permission'; requestId: string; approved: boolean } | { kind: 'decline'; requestId: string } | undefined {
@@ -651,27 +735,38 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		return rejected ? { kind: 'permission', requestId: rejected.permissionId, approved: false } : undefined;
 	}
 
-	/** Uploads pasted images; returns their identifiers, or the reason they can't be sent. */
+	/** Re-encodes and uploads pasted images; returns their identifiers, or the reason they can't be sent. */
 	private async _uploadAttachments(request: IChatAgentRequest): Promise<readonly string[] | string> {
 		const images = request.variables.variables.filter(isImageVariableEntry).flatMap(entry => entry.value instanceof Uint8Array ? [{ data: entry.value, mimeType: entry.mimeType ?? 'image/png' }] : []);
 		if (!images.length) {
 			return [];
 		}
-		const problem = validateCloudProjectsAttachments(images.map(image => image.data.byteLength));
-		if (problem === 'tooMany') {
-			return localize('cloudProjects.chat.tooManyImages', "A message can include at most 4 images.");
+		if (!this._options.acceptsImages) {
+			return localize('cloudProjects.chat.imagesNotSupported', "Images can't be attached in this conversation.");
 		}
-		if (problem === 'tooLarge') {
-			return localize('cloudProjects.chat.imagesTooLarge', "The images in a message can be at most 5 MiB in total.");
+		const typeProblem = checkCloudProjectsImageTypes(images.map(image => image.mimeType), CLOUD_PROJECTS_MAX_ATTACHMENTS);
+		if (typeProblem) {
+			return describeImageProblem(typeProblem);
 		}
 		try {
-			const ids: string[] = [];
+			const encoded: Uint8Array[] = [];
 			for (const image of images) {
-				ids.push(await this._options.backend.uploadAttachment(image.mimeType, image.data));
+				encoded.push(await reencodeCloudProjectsImage(image.data, image.mimeType));
+			}
+			const sizeProblem = validateCloudProjectsAttachments(encoded.map(data => data.byteLength));
+			if (sizeProblem) {
+				return describeImageProblem(sizeProblem);
+			}
+			const ids: string[] = [];
+			for (const data of encoded) {
+				ids.push(await this._options.backend.uploadAttachment(CLOUD_PROJECTS_UPLOAD_CONTENT_TYPE, data));
 			}
 			return ids;
 		} catch (error) {
-			return describeFailure(classifyCloudProjectsSendFailure(error));
+			if (error instanceof CloudProjectsImageError) {
+				return describeImageProblem(error.problem);
+			}
+			return localize('cloudProjects.chat.imageUploadFailed', "An image could not be uploaded. {0}", describeFailure(classifyCloudProjectsSendFailure(error)));
 		}
 	}
 
