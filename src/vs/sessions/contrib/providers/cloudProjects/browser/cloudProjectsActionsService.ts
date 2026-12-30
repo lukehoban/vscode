@@ -12,6 +12,7 @@ import { INotificationService } from '../../../../../platform/notification/commo
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectAutonomyOptions } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
+import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { cloudProjectIcon, CloudProjectAutonomy, getCloudProjectIconChoices, ICloudProjectsManagement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
@@ -164,8 +165,19 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		await this._write(localize('cloudProjects.delete.label', "Deleting the project"), commandId => this._management.deleteProject(project.projectId, commandId));
 	}
 
-	async addRepositories(project: ICloudProject): Promise<void> {
+	private _canEditRepositories(project: ICloudProject): boolean {
 		if (!this._canWrite()) {
+			return false;
+		}
+		if (!canEditCloudProjectRepositories(project, true)) {
+			this.notificationService.info(localize('cloudProjects.repositories.notEditable', "The repositories of this project can't be changed here."));
+			return false;
+		}
+		return true;
+	}
+
+	async addRepositories(project: ICloudProject): Promise<void> {
+		if (!this._canEditRepositories(project)) {
 			return;
 		}
 		const current = await this._readRepositories(project);
@@ -179,18 +191,25 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!repositories?.length) {
 			return;
 		}
+		const problem = getCloudProjectRepositoryAddProblem(current.repositories, repositories);
+		if (problem) {
+			this.notificationService.info(problem === CloudProjectRepositoryAddProblem.TooMany
+				? localize('cloudProjects.addRepositories.tooMany', "A project can have at most 50 repositories.")
+				: localize('cloudProjects.addRepositories.mixedOwners', "All repositories of a project must belong to the same GitHub owner."));
+			return;
+		}
 		await this._write(localize('cloudProjects.addRepositories.label', "Adding the repositories"), commandId => this._management.addRepositories(project.projectId, repositories.map(repository => repository.repositoryId), commandId));
 	}
 
 	async removeRepository(project: ICloudProject, repository?: ICloudProjectRepository): Promise<void> {
-		if (!this._canWrite()) {
+		if (!this._canEditRepositories(project)) {
 			return;
 		}
 		const current = await this._readRepositories(project);
 		if (!current) {
 			return;
 		}
-		if (current.repositories.length <= 1) {
+		if (!canRemoveCloudProjectRepository(current.repositories.length)) {
 			this.notificationService.info(localize('cloudProjects.removeRepository.last', "A project needs at least one repository, so the last one can't be removed."));
 			return;
 		}

@@ -26,6 +26,7 @@ import { EditorPane } from '../../../../../workbench/browser/parts/editor/editor
 import { IEditorOpenContext } from '../../../../../workbench/common/editor.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
+import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { ICloudProjectSettingsData, CloudProjectSettingsModel, CloudProjectSettingsWriteOutcome, CloudProjectsAccountSettingsModel, CloudProjectsSettingsFailure, getCloudProjectsUtf8ByteLength, ICloudProjectsAccountChange, isShownCloudProjectsEnvironmentKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsSettingsModel.js';
 import { getCloudProjectAutonomyLabel, getCloudProjectAutonomyOptions, getCloudProjectFactoryAutonomyDescription, getCloudProjectFactoryAutonomyLabel, getCloudProjectFactoryAutonomyOptions, getCloudProjectResponsibilities, isCloudProjectAutonomyAllowedFor, isCustomCloudProjectAutonomy, ICloudProjectAutonomyOption } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { ICloudProjectMemory, ICloudProjectsEnvironments, ICloudProjectsAccountSettings } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
@@ -48,7 +49,6 @@ function describeOutcome(outcome: CloudProjectSettingsWriteOutcome): string | un
 }
 
 /** The most repositories a project can have. */
-const MAX_PROJECT_REPOSITORIES = 50;
 
 /** Names an environment status. Statuses the service adds later read as unknown. */
 function describeEnvironmentStatus(status: string): string {
@@ -261,13 +261,14 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const section = this._section(page, localize('cloudProjects.settings.repositories', "Repositories"), localize('cloudProjects.settings.repositories.description', "The repositories the project's sessions work in."));
 		const list = dom.append(section, dom.$('ul'));
 		list.setAttribute('aria-label', localize('cloudProjects.settings.repositories.list', "Repositories of the project"));
-		const onlyOne = repositories.length <= 1;
+		const canEdit = editable && canEditCloudProjectRepositories(project, true);
+		const onlyOne = !canRemoveCloudProjectRepository(repositories.length);
 		for (const repository of repositories) {
 			const item = dom.append(list, dom.$('li.row'));
 			dom.append(item, dom.$('span.name')).textContent = repository.fullName;
 			if (onlyOne) {
 				dom.append(item, dom.$('span.muted')).textContent = localize('cloudProjects.settings.repositories.kept', "Only repository, kept");
-			} else if (editable) {
+			} else if (canEdit) {
 				const remove = this._button(item, localize('cloudProjects.settings.repositories.remove', "Remove"), async () => {
 					await this.actionsService.removeRepository(project, repository);
 					this._render();
@@ -275,8 +276,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				remove.element.setAttribute('aria-label', localize('cloudProjects.settings.repositories.removeNamed', "Remove {0}", repository.fullName));
 			}
 		}
-		const atLimit = repositories.length >= MAX_PROJECT_REPOSITORIES;
-		if (editable) {
+		if (editable && !canEdit) {
+			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.repositories.notEditable', "The repositories of this project can't be changed here.");
+		}
+		const atLimit = repositories.length >= CLOUD_PROJECT_MAX_REPOSITORIES;
+		if (canEdit) {
 			const add = this._button(section, localize('cloudProjects.settings.repositories.add', "Add Repositories…"), async () => {
 				await this.actionsService.addRepositories(project);
 				this._render();
@@ -284,7 +288,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			add.element.setAttribute('aria-label', localize('cloudProjects.settings.repositories.addLabel', "Add repositories to the project"));
 		}
 		if (atLimit) {
-			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.repositories.limit', "A project can have at most {0} repositories.", MAX_PROJECT_REPOSITORIES);
+			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.repositories.limit', "A project can have at most {0} repositories.", CLOUD_PROJECT_MAX_REPOSITORIES);
 		}
 		dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.repositories.note', "Removing a repository doesn't stop sessions already running in it.");
 	}
