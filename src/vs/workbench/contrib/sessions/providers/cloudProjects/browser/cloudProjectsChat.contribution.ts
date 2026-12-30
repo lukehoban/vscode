@@ -159,6 +159,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 						const project = this._findProject(sessionId);
 						return project ? (await this._cloudProjectsService.data.getProjectSettings(project.projectId)).effectiveAutonomy : undefined;
 					},
+					acceptsImages: true,
 					restoreDraft: request => this._restoreDraft(request),
 					openProjectSettings: async () => this._openProjectSettings(sessionId),
 					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),

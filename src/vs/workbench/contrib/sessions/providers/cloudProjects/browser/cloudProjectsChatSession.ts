@@ -89,6 +89,8 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly outbox: CloudProjectsOutbox;
 	/** Called when the service replaced the coordinator, so the project should be read again for the new one. */
 	readonly onCoordinatorReplaced?: () => void;
+	/** Whether images may be attached; a chat that doesn't offer them refuses a message that carries one. */
+	readonly acceptsImages?: boolean;
 	/** Puts a refused request's text and images back in the chat input. */
 	readonly restoreDraft?: (request: IChatAgentRequest) => void;
 	/** Reads the project's effective autonomy; `undefined` when it can't be read. */
@@ -732,6 +734,9 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		const images = request.variables.variables.filter(isImageVariableEntry).flatMap(entry => entry.value instanceof Uint8Array ? [{ data: entry.value, mimeType: entry.mimeType ?? 'image/png' }] : []);
 		if (!images.length) {
 			return [];
+		}
+		if (!this._options.acceptsImages) {
+			return localize('cloudProjects.chat.imagesNotSupported', "Images can't be attached in this conversation.");
 		}
 		const typeProblem = checkCloudProjectsImageTypes(images.map(image => image.mimeType), CLOUD_PROJECTS_MAX_ATTACHMENTS);
 		if (typeProblem) {
