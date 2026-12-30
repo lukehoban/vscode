@@ -94,6 +94,8 @@ export interface ICloudProjectsManagement {
 	removeRepository(projectId: string, repositoryId: string, etag: string | undefined, commandId: string): Promise<void>;
 }
 
+const maxOwnRepositoryPages = 10;
+
 const stopIncompleteCodes: ReadonlySet<string> = new Set(['project_coordinator_stop_incomplete', 'project_workers_stop_incomplete', 'project_automations_stop_incomplete']);
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -156,11 +158,51 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async searchRepositories(query: string, page = 1): Promise<readonly ICloudProjectRepository[]> {
-		const repositories = parseRepositoryList(await this.api.get<unknown>(`repositories/search?q=${pathSegment(query)}&page=${Math.max(1, Math.floor(page))}`));
+		let body: unknown;
+		try {
+			body = await this.api.get<unknown>(`repositories/search?q=${pathSegment(query)}&page=${Math.max(1, Math.floor(page))}`);
+		} catch (error) {
+			if (error instanceof CloudProjectsApiError && error.code === 'person_token_required') {
+				return this._listOwnRepositories(query, page);
+			}
+			throw error;
+		}
+		const repositories = parseRepositoryList(body);
 		if (!repositories) {
 			throw invalidResponse();
 		}
 		return repositories;
+	}
+
+	/** The search route needs a token VS Code doesn't have, so the person's own repositories are listed and filtered here. */
+	private async _listOwnRepositories(query: string, page: number): Promise<readonly ICloudProjectRepository[]> {
+		if (page > 1) {
+			return [];
+		}
+		const needle = query.trim().toLowerCase();
+		const found: ICloudProjectRepository[] = [];
+		let cursor: string | undefined;
+		// An empty page can still have a next one, so only a missing cursor ends the list.
+		for (let pages = 0; pages < maxOwnRepositoryPages; pages++) {
+			const body = asRecord(await this.api.get<unknown>(`repositories?limit=100${cursor ? `&cursor=${pathSegment(cursor)}` : ''}`));
+			const items = Array.isArray(body?.items) ? body.items : undefined;
+			if (!items) {
+				throw invalidResponse();
+			}
+			for (const item of items) {
+				const record = asRecord(item);
+				const repositoryId = typeof record?.id === 'number' ? String(record.id) : asString(record?.id);
+				const fullName = asString(record?.fullName);
+				if (repositoryId && fullName && fullName.toLowerCase().includes(needle)) {
+					found.push({ repositoryId, fullName });
+				}
+			}
+			cursor = asString(body?.nextCursor);
+			if (!cursor) {
+				break;
+			}
+		}
+		return found;
 	}
 
 	async createProject(request: ICloudProjectCreateRequest): Promise<ICloudProject | undefined> {

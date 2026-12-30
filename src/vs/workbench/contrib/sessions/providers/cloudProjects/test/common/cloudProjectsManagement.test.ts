@@ -360,6 +360,23 @@ suite('Cloud Projects list details', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('a search route that refuses the token falls back to the own repositories and follows empty pages', async () => {
+		const urls: string[] = [];
+		const fetchFn: CloudProjectsFetch = async input => {
+			const url = String(input);
+			urls.push(url);
+			if (url.includes('repositories/search')) {
+				return json({ error: { code: 'person_token_required', message: 'x' } }, { status: 403 });
+			}
+			const body = url.includes('cursor=c1') ? { items: [{ id: 2, fullName: 'octo/Aster-cli' }, { id: '3', fullName: 'octo/other' }] } : { items: [], nextCursor: 'c1' };
+			return json(body);
+		};
+		const management = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetchFn), new CloudProjectsMockDataClient());
+		const found = await management.searchRepositories('aster');
+		const second = await management.searchRepositories('aster', 2);
+		assert.deepStrictEqual({ found, second, calls: urls.length }, { found: [{ repositoryId: '2', fullName: 'octo/Aster-cli' }], second: [], calls: 4 });
+	});
+
 	test('a shared project has a link only when the service gave an https one', () => {
 		const link = (value: unknown) => parseCloudProjectsSharedProject({ id: 'p', name: 'n', link: value })?.link;
 		assert.deepStrictEqual([link('https://example.com/p'), link('javascript:alert(1)'), link('http://example.com'), link(undefined), link('not a url')], ['https://example.com/p', undefined, undefined, undefined, undefined]);
