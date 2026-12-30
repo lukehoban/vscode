@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable, MutableDisposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, MutableDisposable } from '../../../../../../base/common/lifecycle.js';
 import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
 import { ISessionsProvidersService } from '../../../browser/sessionsProvidersService.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
@@ -29,7 +29,10 @@ export class CloudProjectsProviderContribution extends Disposable {
 		if (!this.cloudProjectsService.enabled) {
 			this._registration.clear();
 		} else if (!this._registration.value) {
-			this._registration.value = this.sessionsProvidersService.registerProvider(new CloudProjectsSessionsProvider());
+			const store = new DisposableStore();
+			this._registration.value = store;
+			const provider = store.add(new CloudProjectsSessionsProvider(this.cloudProjectsService.model));
+			store.add(this.sessionsProvidersService.registerProvider(provider));
 		}
 	}
 }

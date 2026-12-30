@@ -4,13 +4,107 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Codicon } from '../../../../../../base/common/codicons.js';
-import { Event } from '../../../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { constObservable, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
-import { ISession, ISessionEnvironment, ISessionType, ISessionWorkspace, ISessionWorkspaceBrowseAction } from '../../../../../services/sessions/common/session.js';
+import { getSessionApplication } from '../../../../../services/sessions/common/sessionApplication.js';
+import { ChatInteractivity, IChat, ISession, ISessionEnvironment, ISessionType, ISessionWorkspace, ISessionWorkspaceBrowseAction, SessionStatus, toSessionId } from '../../../../../services/sessions/common/session.js';
 import { IChatMovedEvent, ISessionChangeEvent, ISessionsProvider } from '../../../common/sessionsProvider.js';
+import { ICloudProject } from '../common/cloudProjects.js';
+import { CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, getCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
+import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
 
 export const CLOUD_PROJECTS_SESSIONS_PROVIDER_ID = 'default-cloud-projects';
+
+interface IPublishedCoordinatorSession {
+	readonly session: ISession;
+	update(project: ICloudProject): boolean;
+	setReadState(isRead: boolean): boolean;
+}
+
+function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: string): IPublishedCoordinatorSession {
+	const resource = getCloudProjectsCoordinatorResource(coordinatorSessionId);
+	const owner = {};
+	const title = observableValue(owner, project.name);
+	const updatedAt = observableValue(owner, new Date(project.updatedAt));
+	const status = constObservable(SessionStatus.Completed);
+	const workspace = constObservable(undefined);
+	const isReadObservable = observableValue(owner, false);
+	const isArchived = constObservable(false);
+	const modelId = constObservable(undefined);
+	const mode = constObservable(undefined);
+	const description = constObservable(undefined);
+	const lastTurnEnd = constObservable(undefined);
+	const chat: IChat = {
+		resource,
+		createdAt: new Date(project.createdAt),
+		title,
+		updatedAt,
+		status,
+		workspace,
+		isRead: isReadObservable,
+		isArchived,
+		modelId,
+		modelSource: constObservable(undefined),
+		mode,
+		description,
+		lastTurnEnd,
+		changes: constObservable([]),
+		changesets: constObservable(undefined),
+		checkpoints: constObservable(undefined),
+		interactivity: constObservable(ChatInteractivity.Full),
+		capabilities: constObservable({ canRename: false, canArchive: false, canDelete: false }),
+	};
+	const session: ISession = {
+		sessionId: toSessionId(CLOUD_PROJECTS_SESSIONS_PROVIDER_ID, resource),
+		resource,
+		providerId: CLOUD_PROJECTS_SESSIONS_PROVIDER_ID,
+		sessionType: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
+		harness: 'copilot',
+		environment: 'cloud-projects',
+		application: constObservable(getSessionApplication('cloud-projects', localize('cloudProjects.application', "Cloud Projects"))),
+		icon: Codicon.project,
+		createdAt: new Date(project.createdAt),
+		workspace,
+		title,
+		updatedAt,
+		status,
+		modelId,
+		mode,
+		loading: constObservable(false),
+		isArchived,
+		isRead: isReadObservable,
+		description,
+		lastTurnEnd,
+		chats: constObservable([chat]),
+		mainChat: constObservable(chat),
+		capabilities: constObservable({ supportsMultipleChats: false }),
+	};
+	let signature = JSON.stringify(project);
+	let read = false;
+	return {
+		session,
+		update(nextProject) {
+			const nextSignature = JSON.stringify(nextProject);
+			if (nextSignature === signature) {
+				return false;
+			}
+			signature = nextSignature;
+			title.set(nextProject.name, undefined);
+			updatedAt.set(new Date(nextProject.updatedAt), undefined);
+			return true;
+		},
+		setReadState(isRead) {
+			if (read === isRead) {
+				return false;
+			}
+			read = isRead;
+			isReadObservable.set(isRead, undefined);
+			return true;
+		},
+	};
+}
 
 function unsupported(): never {
 	throw new Error(localize('cloudProjects.provider.unsupported', "This operation is not available for Cloud Projects."));
@@ -20,12 +114,8 @@ function unsupported(): never {
  * The sessions provider of Cloud Projects. It is registered only while Cloud Projects is turned on.
  *
  * Projects are not sessions: they appear in the dedicated project tree, which reads them through
- * `ICloudProjectsService`. This provider is the seam through which a project's coordinator and worker
- * sessions join the shared sessions catalog and its chat surface. It lists no sessions of its own yet, and
- * it never creates or resumes work: listing and opening only read.
- *
- * Extension point: the coordinator chat contribution supplies the session catalog by implementing
- * {@link getSessions}, {@link getSession} and {@link onDidChangeSessions}.
+ * `ICloudProjectsService`. This provider publishes each project's coordinator to the shared sessions catalog
+ * and chat surface. Listing and opening only read.
  */
 export class CloudProjectsSessionsProvider implements ISessionsProvider {
 
@@ -38,17 +128,30 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 
 	readonly sessionTypes: readonly ISessionType[] = [];
 	readonly onDidChangeSessionTypes = Event.None;
-	readonly onDidChangeSessions: Event<ISessionChangeEvent> = Event.None;
+	private readonly _onDidChangeSessions = new Emitter<ISessionChangeEvent>();
+	readonly onDidChangeSessions = this._onDidChangeSessions.event;
 	readonly onDidMoveChat: Event<IChatMovedEvent> = Event.None;
 	readonly onDidChangeModels = Event.None;
 	readonly browseActions: readonly ISessionWorkspaceBrowseAction[] = [];
+	private readonly _sessions = new Map<string, IPublishedCoordinatorSession>();
+	private readonly _modelListener: { dispose(): void };
 
-	getSessions(): ISession[] {
-		return [];
+	constructor(private readonly model: CloudProjectsModel) {
+		this._refreshSessions();
+		this._modelListener = this.model.onDidChange(this._refreshSessions, this);
 	}
 
-	getSession(_resource: URI): ISession | undefined {
-		return undefined;
+	dispose(): void {
+		this._modelListener.dispose();
+		this._onDidChangeSessions.dispose();
+	}
+
+	getSessions(): ISession[] {
+		return [...this._sessions.values()].map(entry => entry.session);
+	}
+
+	getSession(resource: URI): ISession | undefined {
+		return this._sessions.get(resource.toString())?.session;
 	}
 
 	canMoveChat(): boolean {
@@ -86,12 +189,57 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 	setModel = unsupported;
 	archiveSession = unsupported;
 	unarchiveSession = unsupported;
-	setSessionReadState = unsupported;
 	deleteSession = unsupported;
 	deleteSessions = unsupported;
 	deleteChat = unsupported;
 
+	async setSessionReadState(sessionId: string, isRead: boolean): Promise<void> {
+		const entry = [...this._sessions.values()].find(candidate => candidate.session.sessionId === sessionId);
+		if (!entry) {
+			throw new Error(localize('cloudProjects.provider.sessionNotFound', "The Cloud Projects conversation could not be found."));
+		}
+		if (entry.setReadState(isRead)) {
+			this._onDidChangeSessions.fire({ added: [], removed: [], changed: [entry.session] });
+		}
+	}
+
 	deleteNewSession(_sessionId: string): void {
 		// Drafts are never created, so there is nothing to delete.
 	}
+
+	private readonly _refreshSessions = (): void => {
+		const state = this.model.state;
+		const next = new Map<string, IPublishedCoordinatorSession>();
+		const added: ISession[] = [];
+		const changed: ISession[] = [];
+		for (const project of state.kind === 'ready' ? [...state.projects, ...state.shared] : []) {
+			const coordinatorSessionId = project.coordinator?.sessionId;
+			if (project.orchestrator || !coordinatorSessionId) {
+				continue;
+			}
+			const resource = getCloudProjectsCoordinatorResource(coordinatorSessionId);
+			const key = resource.toString();
+			const existing = this._sessions.get(key);
+			if (existing) {
+				if (existing.update(project)) {
+					changed.push(existing.session);
+				}
+				next.set(key, existing);
+			} else {
+				const entry = createCoordinatorSession(project, coordinatorSessionId);
+				next.set(key, entry);
+				added.push(entry.session);
+			}
+		}
+		const removed = [...this._sessions.entries()]
+			.filter(([key]) => !next.has(key))
+			.map(([, entry]) => entry.session);
+		this._sessions.clear();
+		for (const [key, entry] of next) {
+			this._sessions.set(key, entry);
+		}
+		if (added.length || removed.length || changed.length) {
+			this._onDidChangeSessions.fire({ added, removed, changed });
+		}
+	};
 }

@@ -1,0 +1,69 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { DisposableStore } from '../../../../../../../base/common/lifecycle.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import { ICloudProject } from '../../common/cloudProjects.js';
+import { ICloudProjectsManagement } from '../../common/cloudProjectsManagement.js';
+import { CloudProjectsModel } from '../../common/cloudProjectsModel.js';
+import { getCloudProjectsCoordinatorResource } from '../../common/cloudProjectsChat.js';
+import { CloudProjectsSessionsProvider } from '../../browser/cloudProjectsSessionsProvider.js';
+
+suite('Cloud Projects sessions provider', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('publishes readable coordinator sessions and hides orchestrator projects', async () => {
+		const store = new DisposableStore();
+		try {
+			const project: ICloudProject = {
+				projectId: 'project-1',
+				name: 'Aster editor',
+				createdAt: '2025-01-01T00:00:00.000Z',
+				updatedAt: '2025-01-02T00:00:00.000Z',
+				repositories: { mode: 'selected', repositories: [] },
+				coordinator: { sessionId: 'coordinator-1' },
+			};
+			let projects: readonly ICloudProject[] = [project, { ...project, projectId: 'orchestrator', orchestrator: true }];
+			const management: ICloudProjectsManagement = {
+				listProjects: async () => ({ projects, writable: true }),
+				listSharedProjects: async () => [],
+				listWorkerSessions: async () => [],
+				getOpenInboxCount: async () => 0,
+				searchRepositories: async () => [],
+				createProject: async () => undefined,
+				renameProject: async () => { },
+				setAppearance: async () => { },
+				deleteProject: async () => { },
+				listRepositories: async () => ({ repositories: [], etag: undefined }),
+				addRepositories: async () => { },
+				removeRepository: async () => { },
+			};
+			const model = store.add(new CloudProjectsModel(() => management));
+			const provider = store.add(new CloudProjectsSessionsProvider(model));
+			const changes: number[] = [];
+			store.add(provider.onDidChangeSessions(event => changes.push(event.added.length + event.changed.length + event.removed.length)));
+
+			await model.refresh();
+
+			const [session] = provider.getSessions();
+			assert.ok(session);
+			assert.strictEqual(session.title.get(), 'Aster editor');
+			assert.strictEqual(provider.getSession(getCloudProjectsCoordinatorResource('coordinator-1')), session);
+			assert.strictEqual(provider.getSessions().some(candidate => candidate.resource.path.includes('orchestrator')), false);
+			assert.strictEqual(changes[0], 1);
+
+			await provider.setSessionReadState(session.sessionId, true);
+			assert.strictEqual(session.isRead.get(), true);
+
+			projects = [{ ...project, name: 'Updated project', updatedAt: '2025-01-03T00:00:00.000Z' }];
+			await model.refresh();
+			assert.strictEqual(provider.getSession(session.resource)?.title.get(), 'Updated project');
+			assert.deepStrictEqual(changes, [1, 1, 1]);
+		} finally {
+			store.dispose();
+		}
+	});
+});
