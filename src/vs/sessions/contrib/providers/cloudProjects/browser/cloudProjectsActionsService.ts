@@ -214,10 +214,10 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 			}
 		} else if (result === 'open') {
 			const project = await this._management.getProject(projectId);
-			if (project) {
-				if (project.coordinator?.sessionId) {
-					this.cloudProjectsService.requestOpenSession({ project, sessionId: project.coordinator.sessionId });
-				}
+			if (project?.coordinator?.sessionId) {
+				this.cloudProjectsService.requestOpenSession({ project, sessionId: project.coordinator.sessionId });
+			} else {
+				this.notificationService.info(localize('cloudProjects.create.partial.notReady', "The project's coordinator isn't ready yet. Try again in a moment."));
 			}
 		}
 	}
