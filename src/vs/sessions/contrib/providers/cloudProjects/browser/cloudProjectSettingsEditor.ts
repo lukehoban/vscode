@@ -26,7 +26,8 @@ import { EditorPane } from '../../../../../workbench/browser/parts/editor/editor
 import { IEditorOpenContext } from '../../../../../workbench/common/editor.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
+import { getCloudProjectSettingsSignature, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
+import { captureFocus, restoreFocus } from './cloudProjectInboxWorkersUtils.js';
 import { ICloudProjectSettingsData, CloudProjectSettingsModel, CloudProjectSettingsWriteOutcome, CloudProjectsAccountSettingsModel, CloudProjectsSettingsFailure, getCloudProjectsUtf8ByteLength, ICloudProjectsAccountChange, isShownCloudProjectsEnvironmentKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsSettingsModel.js';
 import { getCloudProjectAutonomyLabel, getCloudProjectAutonomyOptions, getCloudProjectFactoryAutonomyDescription, getCloudProjectFactoryAutonomyLabel, getCloudProjectFactoryAutonomyOptions, getCloudProjectResponsibilities, isCloudProjectAutonomyAllowedFor, isCustomCloudProjectAutonomy, ICloudProjectAutonomyOption } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { ICloudProjectMemory, ICloudProjectsEnvironments, ICloudProjectsAccountSettings } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
@@ -78,7 +79,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	private _status: string | undefined;
 	private _memoryDraft: string | undefined;
 	private _workerLimitDraft: string | undefined;
-	private readonly _focusables: HTMLElement[] = [];
+	private _renderedSignature: string | undefined;
 	private _workerLimitBase: number | undefined;
 	private _dailyWorkerCapDraft: string | undefined;
 	private _needsYouCapDraft: string | undefined;
@@ -128,7 +129,12 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			const model = this._accountModel = this._inputStore.add(new CloudProjectsAccountSettingsModel(writable, data, ui));
 			this._inputStore.add(model.onDidChange(() => this._render()));
 		}
-		this._inputStore.add(this.cloudProjectsService.model.onDidChange(() => this._render()));
+		this._inputStore.add(this.cloudProjectsService.model.onDidChange(() => {
+			// The project index refreshes on its own; nothing is rebuilt, so nothing typed or focused is lost, unless what is shown changed.
+			if (getCloudProjectSettingsSignature(this._currentProject(), this.cloudProjectsService.model.writable) !== this._renderedSignature) {
+				this._render();
+			}
+		}));
 		this._render();
 		void this._reload(true);
 	}
@@ -164,11 +170,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		if (!this._root) {
 			return;
 		}
-		// A re-render replaces the controls, so focus is put back on the one that had it, found by its accessible name.
-		const active = dom.getActiveElement();
-		const focusedLabel = active && this._root.contains(active) ? active.getAttribute('aria-label') ?? active.textContent ?? undefined : undefined;
+		// A re-render replaces the controls, so focus and the caret are put back on the one that had them.
+		const focus = captureFocus(this._root);
 		this._content.clear();
-		this._focusables.length = 0;
 		dom.clearNode(this._root);
 		const page = dom.append(this._root, dom.$('.cloud-project-settings-page'));
 
@@ -194,9 +198,13 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		} else if (this._accountModel) {
 			this._renderAccount(page, this._accountModel);
 		}
-		if (focusedLabel) {
-			this._focusables.find(element => (element.getAttribute('aria-label') ?? element.textContent) === focusedLabel)?.focus();
+		this._renderedSignature = getCloudProjectSettingsSignature(project, this.cloudProjectsService.model.writable);
+		for (const tag of ['button', 'input', 'textarea', 'select']) {
+			for (const [index, control] of Array.from(this._root.getElementsByTagName(tag)).entries()) {
+				(control as HTMLElement).dataset.focusKey = `${tag}:${control.getAttribute('aria-label') ?? control.textContent ?? ''}#${index}`;
+			}
 		}
+		restoreFocus(this._root, focus);
 	}
 
 	//#region Project
@@ -722,7 +730,6 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			button.icon = options.icon;
 		}
 		button.enabled = options.enabled ?? true;
-		this._focusables.push(button.element);
 		this._content.add(button.onDidClick(() => void run()));
 		return button;
 	}
