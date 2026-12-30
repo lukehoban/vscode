@@ -48,9 +48,14 @@ export function describeCloudProjectFilesLoaded(previous: number | undefined, cu
 /** The Cloud Projects surfaces that have their own accessibility help. */
 export type CloudProjectsHelpArea = 'tree' | 'inbox' | 'workers' | 'overview' | 'library' | 'automations' | 'settings';
 
+/** Focus decides which help is shown: the tree when focus is in it, else the page that contains focus, else none. */
+export function chooseCloudProjectsHelpArea(focusInTree: boolean, focusedPageArea: CloudProjectsHelpArea | undefined): CloudProjectsHelpArea | undefined {
+	return focusInTree ? 'tree' : focusedPageArea;
+}
+
 /** The accessibility help for a Cloud Projects surface: what it is, then how to use it with the keyboard. */
 export function getCloudProjectsAccessibilityHelp(area: CloudProjectsHelpArea): string {
-	const common = localize('cloudProjects.help.common', "Changes such as new items or finished actions are announced once when they happen, not each time the view refreshes in the background. Press Escape to close a menu or leave a text field.");
+	const common = localize('cloudProjects.help.common', "Changes such as new items or finished actions are announced once when they happen, not each time the view refreshes in the background. Press Escape to close a menu.");
 	switch (area) {
 		case 'tree':
 			return [
@@ -61,7 +66,7 @@ export function getCloudProjectsAccessibilityHelp(area: CloudProjectsHelpArea): 
 		case 'inbox':
 			return [
 				localize('cloudProjects.help.inbox', "You are in the project Inbox, which lists the questions and approvals that need you. Use Tab to move between controls. The Open and History tabs are changed with the Left and Right Arrow keys."),
-				localize('cloudProjects.help.inboxAnswer', "Each item is a list entry with its own heading. Choose an answer with the Up and Down Arrow keys or Space, then press Tab to reach the Send button. The result is announced after you send."),
+				localize('cloudProjects.help.inboxAnswer', "Each item is a list entry with its own heading. Choose an option with the Arrow keys for single choices, or Space for multiple choices, then press Tab to reach the Send button. The result is announced after you send."),
 				common,
 			].join('\n\n');
 		case 'workers':
@@ -82,7 +87,7 @@ export function getCloudProjectsAccessibilityHelp(area: CloudProjectsHelpArea): 
 		case 'automations':
 			return [
 				localize('cloudProjects.help.automations', "You are in the project Automations view. Use Tab to move between automations and their actions. Press Enter on an action to run, edit or delete an automation. Saving, running, stopping and deleting are announced."),
-				localize('cloudProjects.help.automationForm', "In the automation form, each field has a label and any problem is announced when it appears. The schedule preview updates as you type and is read after you pause. Press Escape to leave the form without saving."),
+				localize('cloudProjects.help.automationForm', "In the automation form, each field has a label and any problem is announced when it appears. The schedule preview updates as you type and is read after you pause. Use the Cancel button to leave the form without saving."),
 				common,
 			].join('\n\n');
 		case 'settings':

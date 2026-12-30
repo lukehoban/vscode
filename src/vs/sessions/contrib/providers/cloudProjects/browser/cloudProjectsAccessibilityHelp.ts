@@ -10,7 +10,7 @@ import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contex
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { ActiveEditorContext, FocusedViewContext } from '../../../../../workbench/common/contextkeys.js';
 import { AccessibilityVerbositySettingId } from '../../../../../workbench/contrib/accessibility/browser/accessibilityConfiguration.js';
-import { CloudProjectsHelpArea, getCloudProjectsAccessibilityHelp } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { chooseCloudProjectsHelpArea, CloudProjectsHelpArea, getCloudProjectsAccessibilityHelp } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectAutomationsEditor } from './cloudProjectAutomationsEditor.js';
 import { CloudProjectInboxEditor } from './cloudProjectInboxEditor.js';
@@ -41,11 +41,16 @@ export class CloudProjectsAccessibilityHelp implements IAccessibleViewImplementa
 
 	getProvider(accessor: ServicesAccessor): AccessibleContentProvider | undefined {
 		const editor = accessor.get(IEditorService).activeEditorPane;
-		const area = editor && editorAreas.get(editor.getId()) || (dom.getActiveElement()?.closest('.cloud-projects-view') ? 'tree' : undefined);
+		const focused = dom.getActiveElement();
+		const focusInTree = dom.isHTMLElement(focused) && !!dom.findParentWithClass(focused, 'cloud-projects-view');
+		// The focused group is the active group, so its pane is the one that holds focus when focus is inside an editor.
+		const focusInEditor = dom.isHTMLElement(focused) && !!dom.findParentWithClass(focused, 'editor-instance');
+		const pageArea = editor && focusInEditor ? editorAreas.get(editor.getId()) : undefined;
+		const area = chooseCloudProjectsHelpArea(focusInTree, pageArea);
+		// Returning undefined lets the next help implementation answer; see AccesibleViewContributions.
 		if (!area) {
 			return undefined;
 		}
-		const focused = dom.getActiveElement();
 		return new AccessibleContentProvider(
 			AccessibleViewProviderId.CloudProjects,
 			{ type: AccessibleViewType.Help },
