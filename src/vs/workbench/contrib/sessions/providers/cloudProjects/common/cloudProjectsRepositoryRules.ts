@@ -5,7 +5,6 @@
 
 import { ICloudProject, ICloudProjectRepository } from './cloudProjects.js';
 
-/** The most repositories a project can have. */
 export const CLOUD_PROJECT_MAX_REPOSITORIES = 50;
 
 /** The GitHub owner of a repository, from its `owner/name`. Owners are not case sensitive. */
@@ -38,4 +37,9 @@ export function getCloudProjectRepositoryAddProblem(current: readonly ICloudProj
 	}
 	const owners = new Set([...current, ...newRepositories].map(repository => getCloudProjectRepositoryOwner(repository.fullName)));
 	return owners.size > 1 ? CloudProjectRepositoryAddProblem.MixedOwners : undefined;
+}
+
+/** What the settings of a project show, so a refresh that changed nothing visible does not rebuild the page. */
+export function getCloudProjectSettingsSignature(project: ICloudProject | undefined, writable: boolean): string {
+	return JSON.stringify([project, writable]);
 }
