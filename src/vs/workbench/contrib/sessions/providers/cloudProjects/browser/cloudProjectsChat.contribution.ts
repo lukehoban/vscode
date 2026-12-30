@@ -33,6 +33,7 @@ import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from './cloudProjectsChatSession.js';
 import { ICloudProject } from '../common/cloudProjects.js';
+import { ICloudProjectsRequestService } from '../common/cloudProjectsRequestService.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
 
 const MODEL_OPTION_GROUP_ID = 'model';
@@ -65,6 +66,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		@IStorageService private readonly _storageService: IStorageService,
 		@ILogService private readonly _logService: ILogService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
+		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
 		@IInstantiationService _instantiationService: IInstantiationService,
 	) {
 		super();
@@ -86,7 +88,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 
 		const backend: ICloudProjectsChatBackend = this._configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING)
 			? new CloudProjectsMockChatBackend()
-			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService)));
+			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch));
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
 
 		store.add(this._chatSessionsService.registerChatSessionContribution({
