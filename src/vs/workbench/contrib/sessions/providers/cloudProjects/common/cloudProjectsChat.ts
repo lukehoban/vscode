@@ -1,0 +1,434 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { URI } from '../../../../../../base/common/uri.js';
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+import { ICloudProjectMessage, ICloudProjectSession, parseCloudProjectMessage, parseCloudProjectSession } from './cloudProjects.js';
+
+/** The chat session type, and URI scheme, of a project's coordinator conversation. */
+export const CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE = 'cloud-projects-coordinator';
+
+export function getCloudProjectsCoordinatorResource(sessionId: string): URI {
+	return URI.from({ scheme: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, path: `/${encodeURIComponent(sessionId)}` });
+}
+
+export function parseCloudProjectsCoordinatorResource(resource: URI): string | undefined {
+	if (resource.scheme !== CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE) {
+		return undefined;
+	}
+	const raw = resource.path.replace(/^\//u, '');
+	if (!raw) {
+		return undefined;
+	}
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return undefined;
+	}
+}
+
+/** The command kinds the service accepts on `POST /sessions/:id/commands`. */
+export const CloudProjectsCommandKind = {
+	SendMessage: 'send_message',
+	Steer: 'steer',
+	Cancel: 'cancel',
+	AnswerQuestion: 'answer_question',
+	PermissionResponse: 'permission_response',
+	SetModel: 'set_model',
+} as const;
+export type CloudProjectsCommandKind = typeof CloudProjectsCommandKind[keyof typeof CloudProjectsCommandKind];
+
+export interface ICloudProjectPendingInput {
+	readonly id: string;
+	readonly question: string;
+	readonly choices: readonly string[];
+	readonly allowFreeform: boolean;
+}
+
+export interface ICloudProjectPendingPermission {
+	readonly id: string;
+	readonly title: string;
+	readonly description?: string;
+}
+
+export interface ICloudProjectHistoryInfo {
+	readonly generation?: string;
+	readonly lineage?: string;
+	/** The cursor of the next older page, when there is one. */
+	readonly before?: string;
+	/** The session whose conversation this one continues, when its own history runs out. */
+	readonly predecessor?: string;
+}
+
+/** What `GET /sessions/:id` returns, without the wake side effects of sending. */
+export interface ICloudProjectChatSnapshot {
+	readonly session: ICloudProjectSession;
+	readonly history: ICloudProjectHistoryInfo;
+	readonly pendingInput?: ICloudProjectPendingInput;
+	readonly pendingPermission?: ICloudProjectPendingPermission;
+}
+
+export interface ICloudProjectHistoryPage {
+	readonly messages: readonly ICloudProjectMessage[];
+	readonly before?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function asString(value: unknown): string | undefined {
+	return typeof value === 'string' && value ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined;
+}
+
+function parseHistoryInfo(value: unknown): ICloudProjectHistoryInfo {
+	const record = asRecord(value);
+	const predecessor = record?.predecessor;
+	return {
+		generation: asString(record?.generation),
+		lineage: asString(record?.lineage),
+		before: asString(record?.before),
+		predecessor: asString(predecessor) ?? asString(asRecord(predecessor)?.sessionId),
+	};
+}
+
+export function parseCloudProjectChatSnapshot(value: unknown): ICloudProjectChatSnapshot | undefined {
+	const record = asRecord(value);
+	const session = parseCloudProjectSession(value);
+	if (!record || !session) {
+		return undefined;
+	}
+	const input = asRecord(record.pendingInput);
+	const inputId = asString(input?.id);
+	const permission = asRecord(record.pendingPermission);
+	const permissionId = asString(permission?.id);
+	return {
+		session,
+		history: parseHistoryInfo(record.history),
+		pendingInput: input && inputId ? {
+			id: inputId,
+			question: typeof input.question === 'string' ? input.question : '',
+			choices: Array.isArray(input.choices) ? input.choices.filter((choice): choice is string => typeof choice === 'string') : [],
+			allowFreeform: input.allowFreeform !== false,
+		} : undefined,
+		pendingPermission: permission && permissionId ? {
+			id: permissionId,
+			title: typeof permission.title === 'string' ? permission.title : '',
+			description: typeof permission.description === 'string' ? permission.description : undefined,
+		} : undefined,
+	};
+}
+
+export function parseCloudProjectHistoryPage(value: unknown): ICloudProjectHistoryPage | undefined {
+	const record = asRecord(value);
+	if (!record || !Array.isArray(record.messages)) {
+		return undefined;
+	}
+	return {
+		messages: record.messages.map(parseCloudProjectMessage).filter((message): message is ICloudProjectMessage => !!message),
+		before: asString(record.before) ?? asString(asRecord(record.history)?.before) ?? asString(record.nextCursor),
+	};
+}
+
+/**
+ * Merges an older page in front of the messages already known. A message seen
+ * again keeps its newer content, so a page that overlaps a live message cannot
+ * duplicate or roll it back.
+ */
+export function mergeCloudProjectMessages(older: readonly ICloudProjectMessage[], newer: readonly ICloudProjectMessage[]): readonly ICloudProjectMessage[] {
+	const newerIds = new Set(newer.map(message => message.id));
+	const seen = new Set<string>();
+	const result: ICloudProjectMessage[] = [];
+	for (const message of older) {
+		if (!newerIds.has(message.id) && !seen.has(message.id)) {
+			seen.add(message.id);
+			result.push(message);
+		}
+	}
+	for (const message of newer) {
+		if (!seen.has(message.id)) {
+			seen.add(message.id);
+			result.push(message);
+		}
+	}
+	return result;
+}
+
+/** Whether a changed generation or lineage means the transcript read so far no longer belongs to the session. */
+export function didCloudProjectHistoryReset(previous: ICloudProjectHistoryInfo | undefined, next: ICloudProjectHistoryInfo): boolean {
+	return !!previous && (
+		previous.generation !== undefined && next.generation !== undefined && previous.generation !== next.generation
+		|| previous.lineage !== undefined && next.lineage !== undefined && previous.lineage !== next.lineage
+	);
+}
+
+export type CloudProjectsChatState =
+	| { readonly kind: 'signedOut' }
+	| { readonly kind: 'unavailable' }
+	| { readonly kind: 'projectStopped' }
+	| { readonly kind: 'archived' }
+	| { readonly kind: 'notStarted' }
+	| { readonly kind: 'held'; readonly resetAt?: string }
+	| { readonly kind: 'failed'; readonly error?: string }
+	| { readonly kind: 'waitingForAnswer'; readonly input: ICloudProjectPendingInput }
+	| { readonly kind: 'waitingForPermission'; readonly permission: ICloudProjectPendingPermission }
+	| { readonly kind: 'working' }
+	| { readonly kind: 'ready' };
+
+export interface ICloudProjectsChatStateInput {
+	/** The coordinator's session id on its project, or `undefined` while none was started. */
+	readonly coordinatorSessionId?: string;
+	/** `coordinator.hold.resetAt`, present while the coordinator is held until a GitHub limit resets. */
+	readonly hold?: { readonly resetAt?: string };
+	readonly projectStopped?: boolean;
+	readonly snapshot?: ICloudProjectChatSnapshot;
+	readonly loadError?: unknown;
+}
+
+/** Derives the one state the chat presents from what the service last reported. */
+export function deriveCloudProjectsChatState(input: ICloudProjectsChatStateInput): CloudProjectsChatState {
+	if (input.loadError) {
+		const error = input.loadError;
+		if (error instanceof CloudProjectsApiError) {
+			if (error.code === 'not_signed_in') {
+				return { kind: 'signedOut' };
+			}
+			if (error.code === 'not_authorized' || error.status === 404 || error.status === 410) {
+				return { kind: 'unavailable' };
+			}
+		}
+		if (!input.snapshot) {
+			return { kind: 'unavailable' };
+		}
+	}
+	if (input.projectStopped) {
+		return { kind: 'projectStopped' };
+	}
+	if (!input.snapshot) {
+		if (input.hold) {
+			return { kind: 'held', resetAt: input.hold.resetAt };
+		}
+		return { kind: 'notStarted' };
+	}
+	const { session, pendingInput, pendingPermission } = input.snapshot;
+	const status = session.status?.toLowerCase();
+	if (status === 'archived') {
+		return { kind: 'archived' };
+	}
+	if ((status === 'not_started' || status === 'created') && session.messages.length === 0) {
+		return { kind: 'notStarted' };
+	}
+	if (status === 'stopped') {
+		return { kind: 'projectStopped' };
+	}
+	if (status === 'failed' || status === 'error') {
+		return { kind: 'failed', error: session.error };
+	}
+	if (input.hold) {
+		return { kind: 'held', resetAt: input.hold.resetAt };
+	}
+	if (pendingPermission) {
+		return { kind: 'waitingForPermission', permission: pendingPermission };
+	}
+	if (pendingInput) {
+		return { kind: 'waitingForAnswer', input: pendingInput };
+	}
+	if (session.activeTurnId || status === 'working' || status === 'running' || status === 'starting') {
+		return { kind: 'working' };
+	}
+	return { kind: 'ready' };
+}
+
+/** Whether the user may send into this state: archived and stopped chats must be restored first, held and failed chats recovered. */
+export function canSendInCloudProjectsChatState(state: CloudProjectsChatState): boolean {
+	switch (state.kind) {
+		case 'ready':
+		case 'working':
+		case 'notStarted':
+		case 'waitingForAnswer':
+		case 'waitingForPermission':
+			return true;
+		default:
+			return false;
+	}
+}
+
+export interface ICloudProjectRecovery {
+	readonly canReconnect: boolean;
+	readonly canStartFresh: boolean;
+	readonly canReplace: boolean;
+}
+
+export function parseCloudProjectRecovery(value: unknown): ICloudProjectRecovery {
+	const record = asRecord(value);
+	const options = asRecord(record?.options) ?? record;
+	return {
+		// Reconnecting keeps the sandbox, so it is on offer unless the service says otherwise.
+		canReconnect: options?.canReconnect !== false,
+		canStartFresh: options?.canStartFresh === true,
+		canReplace: options?.canReplace === true,
+	};
+}
+
+/** What a failed write means for the user, so one place decides what is said and whether a retry is safe. */
+export type CloudProjectsSendFailure =
+	| { readonly kind: 'unknownOutcome' }
+	| { readonly kind: 'turnActive' }
+	| { readonly kind: 'sessionNotReady' }
+	| { readonly kind: 'notAuthorized' }
+	| { readonly kind: 'signedOut' }
+	| { readonly kind: 'rejected'; readonly code: string; readonly message: string };
+
+export function classifyCloudProjectsSendFailure(error: unknown): CloudProjectsSendFailure {
+	if (error instanceof CloudProjectsApiError) {
+		if (error.code === 'not_signed_in') {
+			return { kind: 'signedOut' };
+		}
+		if (error.code === 'not_authorized') {
+			return { kind: 'notAuthorized' };
+		}
+		if (error.code === 'turn_active' || error.status === 409 && error.code !== 'session_not_ready') {
+			return { kind: 'turnActive' };
+		}
+		if (error.code === 'session_not_ready') {
+			return { kind: 'sessionNotReady' };
+		}
+		if (error.outcomeUnknown || error.code === 'unknown_outcome') {
+			return { kind: 'unknownOutcome' };
+		}
+		return { kind: 'rejected', code: error.code, message: error.message };
+	}
+	if (error instanceof TypeError) {
+		return { kind: 'unknownOutcome' };
+	}
+	return { kind: 'rejected', code: 'unknown', message: error instanceof Error ? error.message : String(error) };
+}
+
+/** Images a message may carry: at most four, five MiB in total. */
+export const CLOUD_PROJECTS_MAX_ATTACHMENTS = 4;
+export const CLOUD_PROJECTS_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+export function validateCloudProjectsAttachments(sizes: readonly number[]): 'tooMany' | 'tooLarge' | undefined {
+	if (sizes.length > CLOUD_PROJECTS_MAX_ATTACHMENTS) {
+		return 'tooMany';
+	}
+	return sizes.reduce((total, size) => total + size, 0) > CLOUD_PROJECTS_MAX_ATTACHMENT_BYTES ? 'tooLarge' : undefined;
+}
+
+const markdownImagePattern = /!\[(?<alt>[^\]\n]*)\]\((?<url>[^)\s]+)(?:\s+"[^"\n]*")?\)/gu;
+
+/**
+ * Replaces image references in agent-authored markdown with a plain-text card
+ * naming the alt text and host, so rendering never fetches an arbitrary URL.
+ */
+export function neutralizeExternalCloudProjectImages(markdown: string, describeWithHost: (alt: string, host: string) => string, describeWithoutHost: (alt: string) => string): string {
+	return markdown.replace(markdownImagePattern, (_match, ...args: unknown[]) => {
+		const groups = args[args.length - 1] as { alt: string; url: string };
+		const alt = groups.alt.replace(/[[\]\\`*_<>]/gu, '').trim();
+		let host: string | undefined;
+		try {
+			host = new URL(groups.url).host || undefined;
+		} catch {
+			host = undefined;
+		}
+		return host ? describeWithHost(alt, host) : describeWithoutHost(alt);
+	});
+}
+
+export type CloudProjectsChatTurnPart =
+	| { readonly kind: 'text'; readonly messageId: string; readonly text: string; readonly streaming: boolean }
+	| { readonly kind: 'tool'; readonly messageId: string; readonly tool: ICloudProjectMessage['tools'][number] }
+	| { readonly kind: 'image'; readonly messageId: string; readonly image: ICloudProjectMessage['images'][number] };
+
+export interface ICloudProjectsChatTurn {
+	readonly id: string;
+	readonly request?: { readonly messageId: string; readonly text: string; readonly images: ICloudProjectMessage['images']; readonly timestamp?: number };
+	readonly response: readonly CloudProjectsChatTurnPart[];
+	readonly responseComplete: boolean;
+	readonly timestamp?: number;
+}
+
+function messageParts(message: ICloudProjectMessage): CloudProjectsChatTurnPart[] {
+	const streaming = message.streaming === true;
+	const parts: CloudProjectsChatTurnPart[] = [];
+	const usedTools = new Set<string>();
+	let hasTextPart = false;
+	for (const part of message.parts) {
+		if (part.kind === 'text' && part.text) {
+			hasTextPart = true;
+			parts.push({ kind: 'text', messageId: message.id, text: part.text, streaming });
+		} else if (part.kind === 'tool' && part.toolId) {
+			const tool = message.tools.find(candidate => candidate.id === part.toolId);
+			if (tool && !usedTools.has(tool.id)) {
+				usedTools.add(tool.id);
+				parts.push({ kind: 'tool', messageId: message.id, tool });
+			}
+		}
+	}
+	if (!hasTextPart && message.text) {
+		parts.unshift({ kind: 'text', messageId: message.id, text: message.text, streaming });
+	}
+	for (const tool of message.tools) {
+		if (!usedTools.has(tool.id)) {
+			parts.push({ kind: 'tool', messageId: message.id, tool });
+		}
+	}
+	for (const image of message.images) {
+		parts.push({ kind: 'image', messageId: message.id, image });
+	}
+	return parts;
+}
+
+function parseTimestamp(value: string | undefined): number | undefined {
+	const time = value ? Date.parse(value) : NaN;
+	return Number.isFinite(time) ? time : undefined;
+}
+
+/**
+ * Groups the transcript into turns: each user message opens a turn and the
+ * coordinator's messages that follow, until the next user message, are its
+ * response. Quiet messages are bookkeeping and stay out of the transcript.
+ */
+export function groupCloudProjectMessagesIntoTurns(messages: readonly ICloudProjectMessage[], hasActiveTurn: boolean): readonly ICloudProjectsChatTurn[] {
+	const turns: { id: string; request?: ICloudProjectsChatTurn['request']; response: CloudProjectsChatTurnPart[]; timestamp?: number; streaming: boolean }[] = [];
+	for (const message of messages) {
+		if (message.quiet) {
+			continue;
+		}
+		const timestamp = parseTimestamp(message.createdAt);
+		if (message.role === 'user') {
+			turns.push({
+				id: message.id,
+				request: { messageId: message.id, text: message.text, images: message.images, timestamp },
+				response: [],
+				timestamp,
+				streaming: false,
+			});
+			continue;
+		}
+		let turn = turns[turns.length - 1];
+		if (!turn) {
+			turn = { id: message.id, response: [], timestamp, streaming: false };
+			turns.push(turn);
+		}
+		turn.response.push(...messageParts(message));
+		turn.streaming ||= message.streaming === true;
+	}
+	return turns.map((turn, index) => ({
+		id: turn.id,
+		request: turn.request,
+		response: turn.response,
+		responseComplete: !(turn.streaming || hasActiveTurn && index === turns.length - 1),
+		timestamp: turn.timestamp,
+	}));
+}
+
+/** The text a poll appends to what was already shown of a streaming message, or all of it when the text was rewritten. */
+export function getCloudProjectsStreamedDelta(shown: string, current: string): { readonly delta: string; readonly rewritten: boolean } {
+	if (current.startsWith(shown)) {
+		return { delta: current.slice(shown.length), rewritten: false };
+	}
+	return { delta: current, rewritten: true };
+}
