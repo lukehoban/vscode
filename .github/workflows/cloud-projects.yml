@@ -89,8 +89,15 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
       - name: Check hygiene and changed TypeScript files
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          BASE_SHA="$EVENT_BASE_SHA"
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "Event base '$BASE_SHA' is unavailable; comparing with the merge base of origin/main."
+            git fetch --no-tags origin main
+            BASE_SHA="$(git merge-base HEAD origin/main)"
+          fi
+
           pnpm run gulp hygiene --changed-since "$BASE_SHA"
 
           mapfile -t files < <(git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$GITHUB_SHA" -- '*.ts' '*.tsx')
@@ -134,23 +141,15 @@ jobs:
         run: pnpm run transpile-client
       - name: Run Cloud Projects unit tests
         run: |
+          set -o pipefail
+          log_file="$RUNNER_TEMP/cloud-projects-tests.log"
           xvfb-run -a ./scripts/test.sh --reporter dot \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/browser/cloudProjectsConfiguration.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjects.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsAutomations.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsChat.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsChatVisibility.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsDataClient.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsInboxWorkers.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsManagement.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsOverviewLibrary.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsSettingsModel.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsActivity.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsPolish.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsPresentation.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsRepositoryRules.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsSharedAndCreate.test.ts \
-            --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/cloudProjectsToolCards.test.ts
+            --runGlob 'vs/{workbench/contrib/sessions/providers,sessions/contrib/providers}/cloudProjects/test/**/*.test.js' \
+            2>&1 | tee "$log_file"
+          if ! grep -Eq '[1-9][0-9]* passing' "$log_file"; then
+            echo "Cloud Projects test selection completed without reporting any passing tests." >&2
+            exit 1
+          fi
 
   ui:
     name: Cloud Projects Sessions Web UI
