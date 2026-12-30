@@ -83,6 +83,7 @@ export class CloudProjectsModel extends Disposable {
 	private _state: CloudProjectsViewState = { kind: 'loading' };
 	private _generation = 0;
 	private _refreshing = false;
+	private readonly _knownCoordinatorSessionIds = new Set<string>();
 
 	constructor(private readonly management: () => ICloudProjectsManagement) {
 		super();
@@ -103,6 +104,16 @@ export class CloudProjectsModel extends Disposable {
 		}
 		const project = [...this._state.projects, ...this._state.shared].find(candidate => candidate.coordinator?.sessionId === coordinatorSessionId);
 		return project ? { hold: project.coordinator?.hold, projectStopped: project.status === 'stopped', projectName: project.name } : undefined;
+	}
+
+	/**
+	 * Whether the coordinator was listed earlier and a successful read no longer lists it, which means its project was deleted.
+	 * A failed read says nothing, and a session never listed as a coordinator (a worker, say) is never called deleted.
+	 */
+	isCoordinatorGone(coordinatorSessionId: string): boolean {
+		return this._state.kind === 'ready'
+			&& this._knownCoordinatorSessionIds.has(coordinatorSessionId)
+			&& !this._state.projects.some(project => project.coordinator?.sessionId === coordinatorSessionId);
 	}
 
 	/** The loaded shared project with this identifier. */
@@ -144,6 +155,11 @@ export class CloudProjectsModel extends Disposable {
 		if (index.status === 'rejected') {
 			this._setState(this._toErrorState(index.reason));
 			return;
+		}
+		for (const project of index.value.projects) {
+			if (project.coordinator?.sessionId) {
+				this._knownCoordinatorSessionIds.add(project.coordinator.sessionId);
+			}
 		}
 		this._setState({
 			kind: 'ready',

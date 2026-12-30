@@ -160,6 +160,23 @@ suite('Cloud Projects model', () => {
 		assert.strictEqual(reads, 2);
 	});
 
+	test('a coordinator is gone only after a successful read stops listing it', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const project = model.state.kind === 'ready' ? model.state.projects.find(p => p.coordinator?.sessionId) : undefined;
+		const sessionId = project!.coordinator!.sessionId;
+		const results = [model.isCoordinatorGone(sessionId), model.isCoordinatorGone('never-listed')];
+		const list = management.listProjects.bind(management);
+		management.listProjects = async () => { throw new Error('boom'); };
+		await model.refresh();
+		results.push(model.isCoordinatorGone(sessionId));
+		management.listProjects = async () => ({ ...(await list()), projects: [] });
+		await model.refresh();
+		results.push(model.isCoordinatorGone(sessionId), model.isCoordinatorGone('never-listed'));
+		assert.deepStrictEqual(results, [false, false, false, true, false]);
+	});
+
 	test('reports signed-out and not-authorized states, and recovers on refresh', async () => {
 		const failing = new CloudProjectsMockManagement();
 		let failure: Error | undefined = new CloudProjectsApiError('x', 'not_signed_in', undefined, false);

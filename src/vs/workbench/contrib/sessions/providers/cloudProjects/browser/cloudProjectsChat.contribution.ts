@@ -21,6 +21,7 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../../
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
+import { IChatWidgetService } from '../../../../chat/browser/chat.js';
 import { IChatSession, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem, IChatSessionsService } from '../../../../chat/common/chatSessionsService.js';
 import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constants.js';
 import { IChatAgentData, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
@@ -67,6 +68,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		@ILogService private readonly _logService: ILogService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
+		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
 		@IInstantiationService _instantiationService: IInstantiationService,
 	) {
 		super();
@@ -141,6 +143,12 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					onCoordinatorReplaced: () => void this._cloudProjectsService.model.refresh(),
 					openProjectSettings: async () => this._openProjectSettings(sessionId),
 					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),
+					checkProjectGone: async () => {
+						const model = this._cloudProjectsService.model;
+						await model.refresh({ background: true });
+						return model.isCoordinatorGone(sessionId) ? 'deleted' : undefined;
+					},
+					close: () => void this._chatWidgetService.getWidgetBySessionResource(sessionResource)?.clear(),
 					pickRecovery: recovery => this._pickRecovery(recovery),
 					logService: this._logService,
 				});
