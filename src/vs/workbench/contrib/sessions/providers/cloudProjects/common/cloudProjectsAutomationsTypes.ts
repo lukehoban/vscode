@@ -259,10 +259,13 @@ const maxRunOutputs = 50;
 
 /** Reads the outputs of a run. A body without an `items` list is not an answer, so it is `undefined` rather than "no outputs". */
 export function parseCloudProjectAutomationRunOutputs(value: unknown): { readonly outputs: readonly ICloudProjectAutomationRunOutput[]; readonly truncated: boolean } | undefined {
-	const items = asRecord(value)?.items;
+	const body = asRecord(value);
+	const items = body?.items;
 	if (!Array.isArray(items)) {
 		return undefined;
 	}
+	// A next cursor or a partial answer means the list is not everything, even when it is short.
+	const paged = !!asString(body?.nextCursor) || body?.partial === true || body?.complete === false;
 	const outputs = items.flatMap((item): ICloudProjectAutomationRunOutput[] => {
 		const record = asRecord(item);
 		const title = text(record?.title, maxName) ?? text(record?.name, maxName);
@@ -273,7 +276,7 @@ export function parseCloudProjectAutomationRunOutputs(value: unknown): { readonl
 		}
 		return [{ kind: text(record.kind, 100) ?? text(record.type, 100), title: title ?? url ?? '', url: url && /^https:\/\//i.test(url) ? url : undefined, text: body }];
 	});
-	return { outputs: outputs.slice(0, maxRunOutputs), truncated: outputs.length > maxRunOutputs };
+	return { outputs: outputs.slice(0, maxRunOutputs), truncated: paged || outputs.length > maxRunOutputs };
 }
 
 export function parseCloudProjectAutomationStopResult(value: unknown): ICloudProjectAutomationStopResult {
