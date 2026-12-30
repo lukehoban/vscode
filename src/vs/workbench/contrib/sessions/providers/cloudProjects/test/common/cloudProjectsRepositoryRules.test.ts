@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProject, ICloudProjectRepository } from '../../common/cloudProjects.js';
-import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../common/cloudProjectsRepositoryRules.js';
+import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem, getCloudProjectSettingsSignature } from '../../common/cloudProjectsRepositoryRules.js';
 
 suite('Cloud Projects repository rules', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -45,5 +45,14 @@ suite('Cloud Projects repository rules', () => {
 			getCloudProjectRepositoryAddProblem(current, [repository('new', 'contoso/new')]),
 			getCloudProjectRepositoryAddProblem(current, [repository('0', 'contoso/r0')]),
 		], [CloudProjectRepositoryAddProblem.TooMany, undefined]);
+	});
+
+	test('a refresh that changed nothing shown has the same signature', () => {
+		const same = (value: ICloudProject) => ({ ...value, repositories: { ...value.repositories } });
+		assert.deepStrictEqual([
+			getCloudProjectSettingsSignature(same(project('selected')), true) === getCloudProjectSettingsSignature(project('selected'), true),
+			getCloudProjectSettingsSignature(project('selected'), true) === getCloudProjectSettingsSignature(project('selected'), false),
+			getCloudProjectSettingsSignature(project('selected'), true) === getCloudProjectSettingsSignature(project('all'), true),
+		], [true, false, false]);
 	});
 });

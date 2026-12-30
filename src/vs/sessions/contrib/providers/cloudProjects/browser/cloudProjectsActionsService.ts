@@ -14,9 +14,9 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../pla
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectAutonomyOptions, getCloudProjectDefaultAutonomy } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
-import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
+import { CLOUD_PROJECT_MAX_REPOSITORIES, getCloudProjectRepositoryOwner, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
-import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
+import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, getCloudProjectNameFromMessage, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
 import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
 import { ICloudProjectsPinState, parseCloudProjectIdList, recordOpenedCloudProject, togglePinnedCloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
@@ -141,12 +141,13 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 			}
 			this._savePlan(undefined);
 		}
-		const name = await this.quickInputService.input({
-			title: localize('cloudProjects.create.title', "Create Project"),
-			prompt: localize('cloudProjects.create.name', "Name of the project"),
-			validateInput: async value => validateName(value) ?? null,
+		// The first message is required, and the project is named after its first line, as on the web.
+		const firstMessage = await this.quickInputService.input({
+			title: localize('cloudProjects.create.firstMessage.title', "Create Project"),
+			prompt: localize('cloudProjects.create.firstMessage', "Tell the coordinator what the project is for. Its first line names the project."),
+			validateInput: async value => value.trim() ? null : localize('cloudProjects.create.firstMessage.empty', "Enter a first message."),
 		});
-		if (name === undefined) {
+		if (firstMessage === undefined || !firstMessage.trim()) {
 			return;
 		}
 		const repositories = await this._pickRepositories(localize('cloudProjects.create.repositories', "Select the repositories of the project (optional)"), new Set());
@@ -161,19 +162,17 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!autonomy) {
 			return;
 		}
-		const firstMessage = await this.quickInputService.input({
-			title: localize('cloudProjects.create.firstMessage.title', "First Message"),
-			prompt: localize('cloudProjects.create.firstMessage', "Tell the coordinator what the project is for (optional)"),
-		});
-		if (firstMessage === undefined) {
-			return;
-		}
 		await this._runCreate(createCloudProjectCreatePlan({
-			name,
+			name: getCloudProjectNameFromMessage(firstMessage, this._projectNames(), MAX_PROJECT_NAME_LENGTH),
 			repositoryIds: repositories.map(repository => repository.repositoryId),
-			firstMessage: firstMessage.trim() || undefined,
+			firstMessage: firstMessage.trim(),
 			autonomy: autonomy.value,
 		}));
+	}
+
+	private _projectNames(): string[] {
+		const state = this.cloudProjectsService.model.state;
+		return state.kind === 'ready' ? state.projects.map(project => project.name) : [];
 	}
 
 	private async _askResume(plan: ICloudProjectCreatePlan): Promise<'continue' | 'startOver' | 'cancel'> {
@@ -361,6 +360,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		const repositories = await this._pickRepositories(
 			localize('cloudProjects.addRepositories.title', "Select Repositories to Add"),
 			new Set(current.repositories.map(repository => repository.repositoryId)),
+			current.repositories.length ? getCloudProjectRepositoryOwner(current.repositories[0].fullName) : undefined,
 		);
 		if (!repositories?.length) {
 			return;
@@ -376,7 +376,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		const problem = getCloudProjectRepositoryAddProblem(current, added);
 		if (problem) {
 			this.notificationService.info(problem === CloudProjectRepositoryAddProblem.TooMany
-				? localize('cloudProjects.addRepositories.tooMany', "A project can have at most 50 repositories.")
+				? localize('cloudProjects.addRepositories.tooMany', "A project can have at most {0} repositories.", CLOUD_PROJECT_MAX_REPOSITORIES)
 				: localize('cloudProjects.addRepositories.mixedOwners', "All repositories of a project must belong to the same GitHub owner."));
 		}
 		return problem !== undefined;
@@ -426,7 +426,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 	}
 
 	/** Lets the user search for repositories and select several. Selections survive changes to the search text. */
-	private _pickRepositories(title: string, exclude: ReadonlySet<string>): Promise<readonly ICloudProjectRepository[] | undefined> {
+	private _pickRepositories(title: string, exclude: ReadonlySet<string>, owner?: string): Promise<readonly ICloudProjectRepository[] | undefined> {
 		const store = new DisposableStore();
 		const picker = store.add(this.quickInputService.createQuickPick<IRepositoryItem>({ useSeparators: false }));
 		picker.title = title;
@@ -445,7 +445,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 				if (token !== searchToken) {
 					return;
 				}
-				const items = found.filter(repository => !exclude.has(repository.repositoryId)).map<IRepositoryItem>(repository => selected.get(repository.repositoryId) ?? { label: repository.fullName, repository });
+				const items = found.filter(repository => !exclude.has(repository.repositoryId) && (owner === undefined || getCloudProjectRepositoryOwner(repository.fullName) === owner)).map<IRepositoryItem>(repository => selected.get(repository.repositoryId) ?? { label: repository.fullName, repository });
 				for (const item of selected.values()) {
 					if (!items.some(candidate => candidate.repository.repositoryId === item.repository.repositoryId)) {
 						items.unshift(item);

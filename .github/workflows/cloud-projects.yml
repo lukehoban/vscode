@@ -32,11 +32,14 @@ jobs:
           node-version-file: .nvmrc
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Install build dependencies
         run: pnpm install --frozen-lockfile
         working-directory: build
@@ -58,11 +61,14 @@ jobs:
           node-version-file: .nvmrc
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Check layers
         run: pnpm run valid-layers-check
 
@@ -82,11 +88,14 @@ jobs:
           node-version-file: .nvmrc
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Check hygiene and changed TypeScript files
         env:
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -130,6 +139,7 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Install build dependencies
         run: pnpm install --frozen-lockfile
         working-directory: build

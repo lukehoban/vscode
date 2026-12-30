@@ -31,6 +31,7 @@ import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '
 import { ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
 import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND } from '../common/cloudProjectsChatHistory.js';
+import { buildCloudProjectModelPicker, CLOUD_PROJECTS_EFFORT_OPTION_GROUP_ID as EFFORT_OPTION_GROUP_ID, CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID as MODEL_OPTION_GROUP_ID, getCloudProjectModelChangeBlock } from '../common/cloudProjectsModelPicker.js';
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from './cloudProjectsChatSession.js';
@@ -38,8 +39,6 @@ import { ICloudProject } from '../common/cloudProjects.js';
 import { ICloudProjectsRequestService } from '../common/cloudProjectsRequestService.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
 
-const MODEL_OPTION_GROUP_ID = 'model';
-const EFFORT_OPTION_GROUP_ID = 'reasoningEffort';
 const outboxStorageKey = 'cloudProjects.outbox';
 
 /**
@@ -91,7 +90,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 
 		const backend: ICloudProjectsChatBackend = this._configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING)
 			? new CloudProjectsMockChatBackend()
-			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch));
+			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch, undefined, this._logService));
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
 
 		store.add(this._chatSessionsService.registerChatSessionContribution({
@@ -161,7 +160,8 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					}
 				});
 				await session.load();
-				this._publishModels(session);
+				// The chat surface only offers a picker for an option the session has set, so the first values are handed over with the session.
+				session.options = this._publishModels(session);
 				session.onDidChangeModels(() => this._publishModels(session));
 				return session;
 			},
@@ -197,49 +197,53 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		store.add({ dispose: () => { for (const session of this._sessions.values()) { session.dispose(); } this._sessions.clear(); } });
 	}
 
-	/** Offers the models the service reports for this conversation; reading never wakes the sandbox. Only pickable models can be chosen. */
-	private _publishModels(session: CloudProjectsCoordinatorChatSession): void {
-		const selection = session.modelSelection;
-		if (!selection?.choices.length) {
+	/**
+	 * Offers the models the service reports for this conversation and returns the values the pickers show; reading never wakes the sandbox.
+	 * Without a model list there is no picker and sending still works, because the service picks the model.
+	 */
+	private _publishModels(session: CloudProjectsCoordinatorChatSession): ReadonlyMap<string, string> | undefined {
+		const picker = buildCloudProjectModelPicker({
+			selection: session.modelSelection,
+			config: session.modelConfig,
+			sessionStatus: session.sessionStatus,
+			writable: this._cloudProjectsService.model.writable,
+		});
+		if (!picker) {
+			this._acceptedModels.delete(session.sessionResource);
 			this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined);
-			return;
+			return undefined;
 		}
-		const currentId = selection.current?.id;
+		const currentId = picker.values.get(MODEL_OPTION_GROUP_ID);
 		this._acceptedModels.set(session.sessionResource, currentId ?? '');
-		const items: IChatSessionProviderOptionItem[] = selection.choices.map(choice => ({
-			id: choice.id,
-			name: choice.name,
-			description: choice.unavailableReason,
-			locked: !isCloudProjectModelPickable(choice),
-		}));
-		if (currentId && !items.some(item => item.id === currentId) && selection.current) {
-			items.unshift({ id: currentId, name: selection.current.name, locked: true });
-		}
-		const groups: IChatSessionProviderOptionGroup[] = [{
-			id: MODEL_OPTION_GROUP_ID,
-			name: localize('cloudProjects.chat.model', "Model"),
-			description: selection.unavailableReason ?? localize('cloudProjects.chat.model.description', "The model the coordinator uses for its next turns."),
-			items,
-			selected: items.find(item => item.id === currentId),
-		}];
-		const effort = currentId ? session.modelConfig?.options.find(option => option.modelIds.includes(currentId))?.reasoningEffort : undefined;
-		if (effort) {
-			const effortItems = effort.values.map(value => ({ id: value, name: effort.labels[value] ?? value }));
-			groups.push({
-				id: EFFORT_OPTION_GROUP_ID,
-				name: localize('cloudProjects.chat.effort', "Reasoning Effort"),
-				description: localize('cloudProjects.chat.effort.description', "How much the model reasons before it answers."),
-				items: effortItems,
-				selected: effortItems.find(item => item.id === (session.modelConfig?.current.reasoningEffort ?? effort.default)),
-			});
-		}
+		const groups: IChatSessionProviderOptionGroup[] = picker.groups.map(group => {
+			const items: IChatSessionProviderOptionItem[] = group.items.map(item => ({ ...item }));
+			return { id: group.id, name: group.name, description: group.description, items, selected: items.find(item => item.id === picker.values.get(group.id)) };
+		});
 		this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, groups);
+		this._syncSessionOptions(session.sessionResource, picker.values);
+		return picker.values;
+	}
+
+	/** Keeps the values the pickers show equal to what the service reported, without treating that as a request to change the model. */
+	private _syncSessionOptions(resource: URI, values: ReadonlyMap<string, string>): void {
+		this._isRevertingModel = true;
+		try {
+			this._chatSessionsService.updateSessionOptions(resource, values);
+		} finally {
+			this._isRevertingModel = false;
+		}
 	}
 
 	/** The service refuses a change while a turn runs (and for other reasons); the picker then returns to the accepted choice and the reason is shown. */
 	private async _applyModel(session: CloudProjectsCoordinatorChatSession, groupId: string, value: string): Promise<void> {
 		const resource = session.sessionResource;
 		const selection = session.modelSelection;
+		const blocked = getCloudProjectModelChangeBlock({ selection, sessionStatus: session.sessionStatus, writable: this._cloudProjectsService.model.writable });
+		if (blocked) {
+			this._publishModels(session);
+			this._notificationService.notify({ severity: Severity.Warning, message: blocked });
+			return;
+		}
 		const currentModel = this._acceptedModels.get(resource) ?? selection?.current?.id;
 		const modelId = groupId === MODEL_OPTION_GROUP_ID ? value : currentModel;
 		if (!modelId || groupId === MODEL_OPTION_GROUP_ID && modelId === currentModel) {
@@ -247,7 +251,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		}
 		const choice = selection?.choices.find(candidate => candidate.id === modelId);
 		if (choice && !isCloudProjectModelPickable(choice)) {
-			this._revertOption(resource, groupId, groupId === MODEL_OPTION_GROUP_ID ? currentModel : session.modelConfig?.current.reasoningEffort);
+			this._publishModels(session);
 			this._notificationService.notify({ severity: Severity.Warning, message: choice.unavailableReason ?? describeFailure({ kind: 'modelUnavailable' }) });
 			return;
 		}
@@ -257,7 +261,9 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			this._acceptedModels.set(resource, modelId);
 			return;
 		}
-		this._revertOption(resource, groupId, groupId === MODEL_OPTION_GROUP_ID ? currentModel : session.modelConfig?.current.reasoningEffort);
+		// Show what the service has now, not what was asked for; an unconfirmed change is read back before the picker settles.
+		this._publishModels(session);
+		void session.refresh().then(() => this._publishModels(session));
 		this._notificationService.notify({
 			severity: Severity.Warning,
 			message: failure.kind === 'turnActive'
@@ -268,18 +274,6 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 						? localize('cloudProjects.chat.modelRefused', "The model couldn't be changed.")
 						: describeFailure(failure),
 		});
-	}
-
-	private _revertOption(resource: URI, groupId: string, previous: string | undefined): void {
-		if (!previous) {
-			return;
-		}
-		this._isRevertingModel = true;
-		try {
-			this._chatSessionsService.setSessionOption(resource, groupId, previous);
-		} finally {
-			this._isRevertingModel = false;
-		}
 	}
 
 	private _createOutboxStorage(): ICloudProjectsOutboxStorage {

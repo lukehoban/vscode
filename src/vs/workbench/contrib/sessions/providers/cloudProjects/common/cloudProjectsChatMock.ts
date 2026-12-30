@@ -22,7 +22,8 @@ export class CloudProjectsMockChatBackend implements ICloudProjectsChatBackend {
 	async getSnapshot(sessionId: string): Promise<ICloudProjectChatSnapshot | undefined> {
 		const session = await this._provider.getSession(sessionId);
 		return session ? {
-			session: { ...session, messages: [...session.messages, ...this._replies.filter(reply => reply.sessionId === sessionId && reply.dueAt <= this._now()).map(reply => reply.message)] },
+			// A conversation that is waiting for nobody is idle, which is when the model may be changed.
+			session: { ...session, status: session.status === 'waiting' ? 'idle' : session.status, messages: [...session.messages, ...this._replies.filter(reply => reply.sessionId === sessionId && reply.dueAt <= this._now()).map(reply => reply.message)] },
 			history: {},
 			modelSelection: {
 				current: { id: 'auto', name: 'Auto' },

@@ -13,6 +13,10 @@ export class CloudProjectsApiError extends Error {
 		readonly retryAfterMs?: number,
 		/** The parsed response body of a refusal, which can carry the current item beside the error. */
 		readonly body?: unknown,
+		/** The `code` the service sent with a 401 or 403, which `code` replaces by a classification. Only a short identifier is kept. */
+		readonly serverCode?: string,
+		/** The request identifier the service returned, for support. */
+		readonly requestId?: string,
 	) {
 		super(message);
 		this.name = 'CloudProjectsApiError';

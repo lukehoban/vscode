@@ -83,6 +83,54 @@ const maxResends = 2;
 const minResendDelayMs = 400;
 const maxResendWaitMs = 10_000;
 const maxGatewayMissRetries = 2;
+const maxLoggedRefusals = 50;
+
+/** Only a short identifier is taken from a response, so nothing else the service sent can end up in a log or a label. */
+function getIdentifier(value: unknown): string | undefined {
+	return typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(value) ? value : undefined;
+}
+
+function getServerCode(body: unknown): string | undefined {
+	const error = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
+	return typeof error === 'object' && error !== null ? getIdentifier((error as { code?: unknown }).code) : undefined;
+}
+
+/** Who refused: the service answers with an `error` object, GitHub itself with a top-level `message`. The message is never read out. */
+function getRefusalSource(body: unknown): 'service' | 'github' | 'unknown' {
+	if (typeof body !== 'object' || body === null) {
+		return 'unknown';
+	}
+	const { error, message } = body as { error?: unknown; message?: unknown };
+	if (typeof error === 'object' && error !== null) {
+		return 'service';
+	}
+	return typeof message === 'string' ? 'github' : 'unknown';
+}
+
+/** Only the names of OAuth scopes are kept from a header. */
+function getScopeNames(response: Response, header: string): string | undefined {
+	const names = (response.headers.get(header) ?? '').split(',').map(name => name.trim()).filter(name => /^[a-z_:]+$/.test(name));
+	return names.length ? names.join(',') : undefined;
+}
+
+function getRequestId(response: Response): string | undefined {
+	return getIdentifier(response.headers.get('X-GitHub-Request-Id') ?? response.headers.get('X-Request-Id'));
+}
+
+/** The words of the paths of the service. Any other segment is an identifier and is replaced before a path is logged. */
+const knownPathSegments = new Set([
+	'projects', 'repositories', 'automations', 'automation-runs', 'automation-proposals', 'automation-trigger-catalog', 'automation-trigger-validation',
+	'artifacts', 'inbox', 'sessions', 'workers', 'environments', 'credentials', 'revisions', 'runs', 'outputs', 'usage', 'enabled', 'stop', 'dismiss',
+	'settings', 'selectors', 'preview', 'commands', 'copilot-models', 'user', 'memory', 'capacity', 'digest', 'activity', 'archive', 'rename', 'reply',
+	'reconnect', 'open', 'snooze', 'grant', 'live', 'connectors', 'connection', 'system-agents', 'multiplayer', 'attachments', 'receipts', 'looked',
+	'catalog', 'events', 'messages', 'history', 'chat', 'appearance', 'autonomy', 'ensure-ready', 'recovery', 'restore', 'worker-limit', 'state',
+	'replacement', 'abort', 'content', 'proposals',
+]);
+
+/** The path of a request without its query, with every identifier replaced, for a log line. */
+export function describeCloudProjectsPathForLog(path: string): string {
+	return path.split('?')[0].split('/').filter(segment => segment).map(segment => knownPathSegments.has(segment) ? segment : ':id').join('/');
+}
 
 function createHttpError(response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
 	if (response.status === 403 && getErrorEnvelope(body)?.code === 'person_token_required') {
@@ -91,6 +139,10 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 			'person_token_required',
 			response.status,
 			false,
+			undefined,
+			undefined,
+			'person_token_required',
+			getRequestId(response),
 		);
 	}
 	if (response.status === 401 || response.status === 403) {
@@ -99,6 +151,10 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 			'not_authorized',
 			response.status,
 			false,
+			undefined,
+			undefined,
+			getServerCode(body),
+			getRequestId(response),
 		);
 	}
 	const envelope = getErrorEnvelope(body);
@@ -158,16 +214,45 @@ export function createCloudProjectsAccessTokenProvider(
  * credential or deterministic tests without changing request behavior.
  */
 export class CloudProjectsApiClient {
+	/** The refusals that were logged since a request last succeeded, so that a refresh refused the same way again does not fill the log. */
+	private readonly _loggedRefusals = new Set<string>();
+
 	constructor(
 		private readonly getAccessToken: CloudProjectsAccessTokenProvider,
 		private readonly fetcher: CloudProjectsFetch,
 		private readonly baseUrl = CLOUD_PROJECTS_API_BASE_URL,
+		private readonly logger?: { warn(message: string): void },
 	) { }
+
+	/** Builds the error of a failed response and, for a 401 or 403, logs what was refused without any credential, header value, body or name. */
+	private _httpError(method: string, path: string, response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
+		const error = createHttpError(response, body, outcomeUnknown);
+		if (response.status === 401 || response.status === 403) {
+			const refusal = `${method} ${describeCloudProjectsPathForLog(path)} status=${response.status} code=${error.serverCode ?? 'none'}`;
+			if (!this._loggedRefusals.has(refusal)) {
+				if (this._loggedRefusals.size >= maxLoggedRefusals) {
+					this._loggedRefusals.clear();
+				}
+				this._loggedRefusals.add(refusal);
+				const scopes = getScopeNames(response, 'X-OAuth-Scopes');
+				const acceptedScopes = getScopeNames(response, 'X-Accepted-OAuth-Scopes');
+				const details = [
+					`source=${getRefusalSource(body)}`,
+					error.requestId ? `requestId=${error.requestId}` : undefined,
+					scopes ? `scopes=${scopes}` : undefined,
+					acceptedScopes ? `acceptedScopes=${acceptedScopes}` : undefined,
+					/^required/i.test(response.headers.get('X-GitHub-SSO') ?? '') ? 'sso=required' : undefined,
+				].filter(detail => detail);
+				this.logger?.warn(`Cloud Projects request refused: ${refusal} ${details.join(' ')}`);
+			}
+		}
+		return error;
+	}
 
 	async get<T>(path: string): Promise<T> {
 		const { response, body, invalid } = await this._readJson(path);
 		if (!response.ok) {
-			throw createHttpError(response, body, false);
+			throw this._httpError('GET', path, response, body, false);
 		}
 		if (invalid) {
 			throw new CloudProjectsApiError(
@@ -197,7 +282,7 @@ export class CloudProjectsApiClient {
 		}
 		if (!response.ok) {
 			const { body } = await parseResponseBody(response);
-			throw createHttpError(response, body, false);
+			throw this._httpError('GET', path, response, body, false);
 		}
 		const tooLarge = () => new CloudProjectsApiError(
 			localize('cloudProjects.tooLarge', "This file is too large to open here."),
@@ -247,7 +332,7 @@ export class CloudProjectsApiClient {
 	async getWithEtag<T>(path: string): Promise<{ readonly body: T; readonly etag: string | undefined }> {
 		const { response, body, invalid } = await this._readJson(path);
 		if (!response.ok) {
-			throw createHttpError(response, body, false);
+			throw this._httpError('GET', path, response, body, false);
 		}
 		if (invalid) {
 			throw new CloudProjectsApiError(
@@ -351,7 +436,7 @@ export class CloudProjectsApiClient {
 			}
 
 			const unknownOutcome = response.status === 408 || response.status >= 500;
-			const error = createHttpError(response, responseBody, unknownOutcome);
+			const error = this._httpError(method, path, response, responseBody, unknownOutcome);
 			if (error.code === 'gateway_miss' && retries > 0 && gatewayMisses < maxGatewayMissRetries) {
 				// A 404 without an error body never reached the service, so it is sent again at once (unless the caller asked for a single send).
 				gatewayMisses++;
@@ -374,7 +459,7 @@ export class CloudProjectsApiClient {
 		});
 		const { body: responseBody, invalid } = await parseResponseBody(response);
 		if (!response.ok) {
-			throw createHttpError(response, responseBody, false);
+			throw this._httpError('POST', path, response, responseBody, false);
 		}
 		if (invalid) {
 			throw new CloudProjectsApiError(
@@ -398,6 +483,9 @@ export class CloudProjectsApiClient {
 			const parsed = await parseResponseBody(response);
 			if (response.status === 404 && !getErrorEnvelope(parsed.body) && misses < maxGatewayMissRetries) {
 				continue;
+			}
+			if (response.ok) {
+				this._loggedRefusals.clear();
 			}
 			return { response, ...parsed };
 		}
