@@ -7,6 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsAccountWriteOptions, ICloudProjectsAutonomyChange, ICloudProjectsStopOptions, ICloudProjectsVersionedWriteOptions } from '../../common/cloudProjectsDataClient.js';
+import { getCloudProjectPairedFactoryAutonomy, getCloudProjectResponsibilities, isCustomCloudProjectAutonomy } from '../../common/cloudProjectsAutonomy.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES, CloudProjectsAccountSettingsModel, getCloudProjectsUtf8ByteLength, CloudProjectSettingsModel } from '../../common/cloudProjectsSettingsModel.js';
 import { ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
@@ -115,7 +116,7 @@ suite('Cloud Projects project settings', () => {
 		const { model } = await create();
 		assert.deepStrictEqual(model.state.kind === 'ready' && {
 			workerLimit: model.state.data.workerLimit,
-			memory: model.state.data.memory.memory,
+			memory: model.state.data.memory?.memory,
 			stopped: model.state.data.stopped,
 			repositories: model.state.data.settings.repositories?.map(r => r.autonomy),
 		}, {
@@ -130,7 +131,7 @@ suite('Cloud Projects project settings', () => {
 		}();
 		const partial = store.add(new CloudProjectSettingsModel({ projectId, writable: true }, data, new TestUi()));
 		await partial.load();
-		assert.strictEqual(partial.state.kind === 'ready' && partial.state.data.memory.memory, 'Prefer small, focused pull requests.');
+		assert.strictEqual(partial.state.kind === 'ready' && partial.state.data.memory?.memory, 'Prefer small, focused pull requests.');
 	});
 
 	test('shows why nothing can be read', async () => {
@@ -151,7 +152,7 @@ suite('Cloud Projects project settings', () => {
 	test('a precondition failure is not resent and the settings are read again', async () => {
 		const { data, ui, model } = await create();
 		data.failures = [new CloudProjectsApiError('changed', 'precondition_failed', 412, false)];
-		const outcome = await model.setRepositoryAutonomy('981234', { autonomy: 'L5' });
+		const outcome = await model.setRepositoryAutonomy('981234', { autonomy: 'L1' });
 		assert.deepStrictEqual({ outcome, calls: data.calls, versions: data.versions, confirmations: ui.confirmations, errors: ui.errors.length }, {
 			outcome: 'conflict',
 			calls: ['autonomy'],
@@ -293,6 +294,66 @@ suite('Cloud Projects project settings contract', () => {
 		assert.deepStrictEqual({ outcome: await model.setRepositoryAutonomy('981234', { autonomy: 'L1' }), calls: data.calls }, { outcome: 'readOnly', calls: [] });
 	});
 
+	test('choosing a level sends its paired automation value, and the pair is Custom when it matches no level', async () => {
+		const { data, model } = await create();
+		await model.setLevel('L5');
+		await model.setFactoryLevel('tune');
+		assert.deepStrictEqual({
+			bodies: data.bodies,
+			pairs: ['L1', 'L4', 'L5'].map(getCloudProjectPairedFactoryAutonomy),
+			custom: [isCustomCloudProjectAutonomy('L5', 'self_manage'), isCustomCloudProjectAutonomy('L5', 'tune')],
+		}, {
+			bodies: [{ autonomy: 'L5', factoryAutonomy: 'self_manage' }, { autonomy: 'L5', factoryAutonomy: 'tune' }],
+			pairs: ['propose', 'propose', 'self_manage'],
+			custom: [false, true],
+		});
+	});
+
+	test('who does what follows the effective level and automation value', () => {
+		const texts = (level: string, factory: string | undefined, includeAutomations: boolean) => getCloudProjectResponsibilities(level, factory, includeAutomations).map(row => row.value);
+		assert.deepStrictEqual({
+			l2: texts('L2', undefined, true),
+			l4: texts('L4', undefined, true),
+			tune: texts('L3', 'tune', true),
+			separateMenu: texts('L5', 'self_manage', false),
+		}, {
+			l2: ['You merge', 'You answer', 'Your approval'],
+			l4: ['Sessions merge', 'Sessions answer', 'Sessions change'],
+			tune: ['Sessions merge', 'You answer', 'Edit existing, propose new'],
+			separateMenu: ['Sessions merge', 'Sessions answer'],
+		});
+	});
+
+	test('a repository is not set above the level of the project', async () => {
+		const { data, model } = await create();
+		const outcome = await model.setRepositoryAutonomy('981234', { autonomy: 'L5' });
+		assert.deepStrictEqual({ outcome, calls: data.calls }, { outcome: 'invalid', calls: [] });
+	});
+
+	test('does not write a saved value whose etag is missing or malformed', async () => {
+		const data = new class extends RecordingDataClient {
+			override async getWorkerLimit() {
+				return { workerLimit: 3, version: 'bad\netag' };
+			}
+		}();
+		const model = store.add(new CloudProjectSettingsModel({ projectId, writable: true }, data, new TestUi()));
+		await model.load();
+		assert.deepStrictEqual({ outcome: await model.setWorkerLimit(4), calls: data.calls }, { outcome: 'readOnly', calls: [] });
+	});
+
+	test('memory that is not found twice is not offered, and the running count is read', async () => {
+		let attempts = 0;
+		const data = new class extends RecordingDataClient {
+			override async getMemory(): Promise<never> {
+				attempts++;
+				throw new CloudProjectsApiError('none', 'not_found', 404, false);
+			}
+		}();
+		const model = store.add(new CloudProjectSettingsModel({ projectId, writable: true }, data, new TestUi()));
+		await model.load();
+		assert.deepStrictEqual(model.state.kind === 'ready' && { attempts, memory: model.state.data.memory, running: model.state.data.running?.partial }, { attempts: 2, memory: undefined, running: false });
+	});
+
 	test('a conflicting stop is read again rather than resent', async () => {
 		const { data, model } = await create();
 		data.failures = [new CloudProjectsApiError('conflict', 'project_stop_conflict', 409, false)];
@@ -321,22 +382,46 @@ suite('Cloud Projects account settings', () => {
 			grant: model.state.kind === 'ready' && model.state.grant,
 		}, {
 			outcome: 'succeeded',
-			bodies: [{ dailyWorkerCap: 30, needsYouCap: 5, expectedETag: 'account-1' }],
-			settings: { dailyWorkerCap: 30, needsYouCap: 5, etag: 'account-2' },
+			bodies: [{ dailyWorkerCap: 30, needsYouCap: 5, autonomy: 'L3', expectedETag: 'account-1' }],
+			settings: { status: 'ready', autonomy: 'L3', dailyWorkerCap: 30, needsYouCap: 5, etag: 'account-2' },
 			grant: { granted: true, scopes: ['repo'] },
 		});
 	});
 
-	test('sends an empty expectedETag when there is none', async () => {
+	test('keeps the stored daily cap and autonomy when only the other cap changes', async () => {
+		const { data, model } = await create();
+		await model.update({ needsYouCap: 7 });
+		assert.deepStrictEqual(data.bodies, [{ needsYouCap: 7, dailyWorkerCap: 20, autonomy: 'L3', expectedETag: 'account-1' }]);
+	});
+
+	test('is read-only until incomplete defaults are reloaded, and never writes', async () => {
 		const data = new class extends RecordingDataClient {
 			override async getAccountSettings() {
-				return { dailyWorkerCap: 1, needsYouCap: 1 };
+				return { status: 'incomplete' as const, needsYouCap: 1, etag: undefined };
 			}
 		}();
 		const model = store.add(new CloudProjectsAccountSettingsModel(true, data, new TestUi()));
 		await model.load();
-		await model.update({ dailyWorkerCap: 2, needsYouCap: 3 });
-		assert.deepStrictEqual(data.bodies, [{ dailyWorkerCap: 2, needsYouCap: 3, expectedETag: '' }]);
+		const outcome = await model.update({ dailyWorkerCap: 2, needsYouCap: 3 });
+		assert.deepStrictEqual({ status: model.state.kind === 'ready' && model.state.settings.status, outcome, calls: data.calls }, { status: 'incomplete', outcome: 'readOnly', calls: [] });
+	});
+
+	test('keeps enabled environments of hidden kinds in a save, and leaves them out after a refusal', async () => {
+		const data = new class extends RecordingDataClient {
+			override async listEnvironments() {
+				return { generation: 1, environments: [
+					{ environmentId: 'a', name: 'A', enabled: true, kind: 'user-local' },
+					{ environmentId: 'hidden', name: 'H', enabled: true, kind: 'org-runner' },
+				] };
+			}
+		}();
+		const model = store.add(new CloudProjectsAccountSettingsModel(true, data, new TestUi()));
+		await model.load();
+		data.failures = [new CloudProjectsApiError('no', 'environment_not_eligible', 422, false)];
+		await model.setEnabledEnvironments(['a']);
+		const refused = model.ineligibleRefused;
+		await model.setEnabledEnvironments(['a']);
+		assert.deepStrictEqual({ refused, bodies: data.bodies }, { refused: true, bodies: [{ ids: ['a', 'hidden'], expectedGeneration: 1 }, { ids: ['a'], expectedGeneration: 1 }] });
 	});
 
 	test('a stale account is read again and not resent', async () => {

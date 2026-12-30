@@ -99,7 +99,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!repositories?.length) {
 			return;
 		}
-		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: CloudProjectAutonomy }>(getCloudProjectAutonomyOptions().map(option => ({ label: option.label, description: option.description, value: option.value as CloudProjectAutonomy })), { title: localize('cloudProjects.create.autonomy', "How Much Should the Coordinator Do on Its Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently the coordinator acts") });
+		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: CloudProjectAutonomy }>(getCloudProjectAutonomyOptions().map(option => ({ label: option.label, value: option.value as CloudProjectAutonomy })), { title: localize('cloudProjects.create.autonomy', "How Much Should the Coordinator Do on Its Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently the coordinator acts") });
 		if (!autonomy) {
 			return;
 		}

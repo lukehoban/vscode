@@ -13,11 +13,13 @@ import { CLOUD_PROJECTS_MAX_ENABLED_ENVIRONMENTS, ICloudProjectsAutonomyChange, 
 import {
 	ICloudProjectsEnvironments,
 	ICloudProjectMemory,
+	ICloudProjectRunning,
 	ICloudProjectSettings,
 	ICloudProjectsAccountSettings,
 	ICloudProjectsUserGrant,
 	ICloudProjectWorkerLimit,
 } from './cloudProjectsDataModels.js';
+import { getCloudProjectPairedFactoryAutonomy, isCloudProjectAutonomyAllowedFor } from './cloudProjectsAutonomy.js';
 import { classifyCloudProjectsError, CloudProjectErrorKind } from './cloudProjectsManagement.js';
 import { CloudProjectsWriteResult, CloudProjectsWriteStatus, ICloudProjectsWriteOptions, ICloudProjectsWriteUi, runCloudProjectsWrite } from './cloudProjectsWriteRunner.js';
 
@@ -30,6 +32,21 @@ export function getCloudProjectsUtf8ByteLength(value: string): number {
 }
 
 export const CLOUD_PROJECT_WORKER_LIMIT_MIN = 1;
+
+/** Whether an etag can be sent back as it was read: visible characters only, since it travels in a header. */
+export function isValidCloudProjectsEtag(etag: string | undefined): etag is string {
+	return !!etag && /^[\x20-\x7E]+$/.test(etag);
+}
+
+/** What the view says about why a project cannot be changed. The reason is a sentence or an open set of codes. */
+export function describeCloudProjectReadOnlyReason(reason: string): string {
+	if (reason.includes(' ')) {
+		return reason;
+	}
+	return reason === 'owner_settings_compatibility_required'
+		? localize('cloudProjects.settings.readOnlyReason.upgrade', "Cloud Projects can't change this until its storage is upgraded.")
+		: localize('cloudProjects.settings.readOnlyReason.other', "Cloud Projects doesn't accept changes to this right now.");
+}
 export const CLOUD_PROJECTS_DAILY_WORKER_CAP_MAX = 1000;
 export const CLOUD_PROJECTS_NEEDS_YOU_CAP_MIN = 1;
 export const CLOUD_PROJECTS_NEEDS_YOU_CAP_MAX = 50;
@@ -57,7 +74,9 @@ export function toCloudProjectsSettingsFailure(error: unknown): CloudProjectsSet
 export interface ICloudProjectSettingsData {
 	readonly settings: ICloudProjectSettings;
 	readonly workerLimit: ICloudProjectWorkerLimit;
-	readonly memory: ICloudProjectMemory;
+	/** Undefined when the service does not offer a memory for the project. */
+	readonly memory: ICloudProjectMemory | undefined;
+	readonly running: ICloudProjectRunning | undefined;
 	readonly stopped: boolean;
 	/** True when the last stop request could not be confirmed as complete; stopping again resends it. */
 	readonly stopIncomplete: boolean;
@@ -126,11 +145,12 @@ export class CloudProjectSettingsModel extends Disposable {
 			this._setState({ kind: 'loading' });
 		}
 		const projectId = this._options.projectId;
-		const [settings, workerLimit, memory, stop] = await Promise.allSettled([
+		const [settings, workerLimit, memory, stop, running] = await Promise.allSettled([
 			this._data.getProjectSettings(projectId),
 			this._data.getWorkerLimit(projectId),
-			this._data.getMemory(projectId),
+			this._readMemory(projectId),
 			this._data.getStopState(projectId),
+			this._data.getRunning(projectId),
 		]);
 		if (generation !== this._generation) {
 			return;
@@ -147,10 +167,46 @@ export class CloudProjectSettingsModel extends Disposable {
 				settings: summary,
 				workerLimit: workerLimit.status === 'fulfilled' ? workerLimit.value : { workerLimit: summary.workerLimit, version: undefined },
 				memory: memory.status === 'fulfilled' ? memory.value : { memory: summary.memory ?? '', maxBytes: undefined, version: undefined },
+				running: running.status === 'fulfilled' ? running.value : undefined,
 				stopped: stop.status === 'fulfilled' ? stop.value.stopped : summary.stopped,
 				stopIncomplete: this._stopIncomplete,
 			},
 		});
+	}
+
+	/** Reads the memory. Not found twice in a row means the service does not offer one for the project. */
+	private async _readMemory(projectId: string): Promise<ICloudProjectMemory | undefined> {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				return await this._data.getMemory(projectId);
+			} catch (error) {
+				if (!(error instanceof CloudProjectsApiError && error.status === 404)) {
+					throw error;
+				}
+				if (attempt >= 1) {
+					return undefined;
+				}
+			}
+		}
+	}
+
+	/** Why the project cannot be changed, if the service says. */
+	get readOnlyReason(): string | undefined {
+		const reason = this._state.kind === 'ready' ? this._state.data.settings.readOnlyReason : undefined;
+		return reason ? describeCloudProjectReadOnlyReason(reason) : undefined;
+	}
+
+	/** Chooses a level. When the service reports the automation-change value, the value that goes with the level is sent too. */
+	setLevel(level: string): Promise<CloudProjectSettingsWriteOutcome> {
+		const settings = this._state.kind === 'ready' ? this._state.data.settings : undefined;
+		const reportsFactory = settings?.effectiveFactoryAutonomy !== undefined || settings?.factoryAutonomy !== undefined;
+		return this.setProjectAutonomy({ autonomy: level, ...(reportsFactory ? { factoryAutonomy: getCloudProjectPairedFactoryAutonomy(level) } : {}) });
+	}
+
+	/** Chooses how far sessions may change automations; the current level is sent along with it. */
+	setFactoryLevel(factory: string | null): Promise<CloudProjectSettingsWriteOutcome> {
+		const settings = this._state.kind === 'ready' ? this._state.data.settings : undefined;
+		return this.setProjectAutonomy({ autonomy: settings?.autonomy ?? settings?.effectiveAutonomy ?? null, factoryAutonomy: factory });
 	}
 
 	/** Sets how much the coordinator may do on its own in the project. `null` clears the level. */
@@ -160,6 +216,9 @@ export class CloudProjectSettingsModel extends Disposable {
 			return Promise.resolve('readOnly');
 		}
 		const version = ready.settings.version;
+		if (!this._etagUsable(ready.settings.autonomy !== undefined || ready.settings.factoryAutonomy !== undefined, version)) {
+			return Promise.resolve('readOnly');
+		}
 		return this._write(localize('cloudProjects.settings.projectAutonomy.action', "Changing the autonomy of the project"),
 			commandId => this._data.setProjectAutonomy(this._options.projectId, change, { commandId, version }));
 	}
@@ -168,8 +227,12 @@ export class CloudProjectSettingsModel extends Disposable {
 	setRepositoryAutonomy(repositoryId: string, change: ICloudProjectsAutonomyChange): Promise<CloudProjectSettingsWriteOutcome> {
 		const ready = this._readyData();
 		const repository = ready?.settings.repositories?.find(candidate => candidate.repositoryId === repositoryId);
-		if (!ready || !repository) {
+		if (!ready || !repository || !this._etagUsable(repository.autonomy !== undefined || repository.factoryAutonomy !== undefined, repository.etag)) {
 			return Promise.resolve('readOnly');
+		}
+		// A repository can use a lower level than the project, never a higher one.
+		if (change.autonomy && !isCloudProjectAutonomyAllowedFor(change.autonomy, ready.settings.effectiveAutonomy ?? ready.settings.autonomy)) {
+			return Promise.resolve('invalid');
 		}
 		const version = repository.etag;
 		return this._write(localize('cloudProjects.settings.autonomy.action', "Changing the autonomy"),
@@ -188,7 +251,7 @@ export class CloudProjectSettingsModel extends Disposable {
 		}
 		const max = this.getMaxWorkerLimit();
 		if (!Number.isInteger(value) || value < CLOUD_PROJECT_WORKER_LIMIT_MIN) {
-			return localize('cloudProjects.settings.workerLimit.invalid', "Enter a whole number of at least 1.");
+			return localize('cloudProjects.settings.workerLimit.invalid', "The session limit must be a whole number of at least 1.");
 		}
 		if (max !== undefined && value > max) {
 			return localize('cloudProjects.settings.workerLimit.tooHigh', "The worker limit can be at most {0}.", max);
@@ -205,13 +268,16 @@ export class CloudProjectSettingsModel extends Disposable {
 			return 'invalid';
 		}
 		const version = ready.workerLimit.version;
+		if (!this._etagUsable(ready.workerLimit.workerLimit !== undefined, version)) {
+			return 'readOnly';
+		}
 		return this._write(localize('cloudProjects.settings.workerLimit.action', "Changing the worker limit"),
 			commandId => this._data.setWorkerLimit(this._options.projectId, value, { commandId, version }));
 	}
 
 	/** The most UTF-8 bytes the memory may hold. */
 	getMemoryMaxBytes(): number {
-		return (this._state.kind === 'ready' ? this._state.data.memory.maxBytes : undefined) ?? CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES;
+		return (this._state.kind === 'ready' ? this._state.data.memory?.maxBytes : undefined) ?? CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES;
 	}
 
 	/** Returns why the memory is not acceptable, or `undefined` when it is. The limit counts bytes, not characters. */
@@ -228,7 +294,7 @@ export class CloudProjectSettingsModel extends Disposable {
 	 */
 	async saveMemory(memory: string, confirmClear?: () => Promise<boolean>): Promise<CloudProjectSettingsWriteOutcome> {
 		const ready = this._readyData();
-		if (!ready) {
+		if (!ready?.memory || !this._etagUsable(ready.memory.memory !== '', ready.memory.version)) {
 			return 'readOnly';
 		}
 		if (this.validateMemory(memory)) {
@@ -297,7 +363,12 @@ export class CloudProjectSettingsModel extends Disposable {
 	}
 
 	private _readyData(): ICloudProjectSettingsData | undefined {
-		return this._options.writable && !this._busy && this._state.kind === 'ready' ? this._state.data : undefined;
+		return this._options.writable && !this._busy && this._state.kind === 'ready' && !this._state.data.settings.readOnlyReason ? this._state.data : undefined;
+	}
+
+	/** A value that is already saved is only replaced against its etag, so it needs one that can be sent back. */
+	private _etagUsable(alreadySaved: boolean, etag: string | undefined): boolean {
+		return !alreadySaved || isValidCloudProjectsEtag(etag);
 	}
 
 	private async _write(label: string, perform: (commandId: string) => Promise<void>, options?: ICloudProjectsWriteOptions): Promise<CloudProjectSettingsWriteOutcome> {
@@ -328,8 +399,16 @@ export type CloudProjectsAccountState =
 	};
 
 export interface ICloudProjectsAccountChange {
-	readonly dailyWorkerCap: number;
+	/** The stored daily cap is sent back unchanged when this is left out. */
+	readonly dailyWorkerCap?: number;
 	readonly needsYouCap: number;
+}
+
+/** The kinds of environment that are shown. Others stay enabled when they were, but are not offered. */
+const SHOWN_ENVIRONMENT_KINDS: readonly string[] = ['user-local', 'user-codespace'];
+
+export function isShownCloudProjectsEnvironmentKind(kind: string | undefined): boolean {
+	return kind !== undefined && SHOWN_ENVIRONMENT_KINDS.includes(kind);
 }
 
 /** The account-level settings: the caps on work, whether access is granted, and the environments that are enabled. */
@@ -341,6 +420,8 @@ export class CloudProjectsAccountSettingsModel extends Disposable {
 	private _state: CloudProjectsAccountState = { kind: 'loading' };
 	private _generation = 0;
 	private _busy = false;
+	private _ineligibleRefused = false;
+	private _generationChanged = false;
 
 	constructor(
 		private readonly _writable: boolean,
@@ -389,7 +470,8 @@ export class CloudProjectsAccountSettingsModel extends Disposable {
 
 	/** Returns why the caps are not acceptable, or `undefined` when they are. */
 	validate(change: ICloudProjectsAccountChange): string | undefined {
-		if (!Number.isInteger(change.dailyWorkerCap) || change.dailyWorkerCap < 0 || change.dailyWorkerCap > CLOUD_PROJECTS_DAILY_WORKER_CAP_MAX) {
+		const dailyWorkerCap = change.dailyWorkerCap ?? (this._state.kind === 'ready' ? this._state.settings.dailyWorkerCap : undefined);
+		if (dailyWorkerCap === undefined || !Number.isInteger(dailyWorkerCap) || dailyWorkerCap < 0 || dailyWorkerCap > CLOUD_PROJECTS_DAILY_WORKER_CAP_MAX) {
 			return localize('cloudProjects.account.dailyWorkerCap.invalid', "The daily worker cap must be a whole number from 0 to {0}.", CLOUD_PROJECTS_DAILY_WORKER_CAP_MAX);
 		}
 		if (!Number.isInteger(change.needsYouCap) || change.needsYouCap < CLOUD_PROJECTS_NEEDS_YOU_CAP_MIN || change.needsYouCap > CLOUD_PROJECTS_NEEDS_YOU_CAP_MAX) {
@@ -401,15 +483,17 @@ export class CloudProjectsAccountSettingsModel extends Disposable {
 	/** Saves the caps. The etag that was read goes in the request; if it is stale the settings are re-read and nothing is resent. */
 	async update(change: ICloudProjectsAccountChange): Promise<CloudProjectSettingsWriteOutcome> {
 		const state = this._state;
-		if (!this._writable || this._busy || state.kind !== 'ready') {
+		if (!this._writable || this._busy || state.kind !== 'ready' || state.settings.status !== 'ready' || state.settings.etag === undefined || state.settings.dailyWorkerCap === undefined) {
 			return 'readOnly';
 		}
 		if (this.validate(change)) {
 			return 'invalid';
 		}
-		const expectedETag = state.settings.etag ?? '';
+		const expectedETag = state.settings.etag;
+		// The stored values go back unchanged so that a save cannot clear them.
+		const update = { dailyWorkerCap: change.dailyWorkerCap ?? state.settings.dailyWorkerCap, needsYouCap: change.needsYouCap, autonomy: state.settings.autonomy };
 		return this._write(localize('cloudProjects.account.action', "Saving the account settings"),
-			commandId => this._data.setAccountSettings(change, { commandId, expectedETag }));
+			commandId => this._data.setAccountSettings(update, { commandId, expectedETag }));
 	}
 
 	/** Returns why the selection is not acceptable, or `undefined` when it is. */
@@ -429,8 +513,41 @@ export class CloudProjectsAccountSettingsModel extends Disposable {
 			return 'invalid';
 		}
 		const generation = state.environments.generation;
-		return this._write(localize('cloudProjects.account.environments.action', "Changing the enabled environments"),
-			() => this._data.setEnabledEnvironments(ids, generation));
+		// Environments of a kind that is not shown stay enabled, unless the service refused them.
+		const hidden = this._ineligibleRefused ? [] : state.environments.environments.filter(environment => environment.enabled && !isShownCloudProjectsEnvironmentKind(environment.kind)).map(environment => environment.environmentId);
+		const all = [...new Set([...ids, ...hidden])];
+		if (this.validateEnabledEnvironments(all)) {
+			return 'invalid';
+		}
+		this._ineligibleRefused = false;
+		const outcome = await this._write(localize('cloudProjects.account.environments.action', "Changing the enabled environments"), async () => {
+			try {
+				await this._data.setEnabledEnvironments(all, generation);
+			} catch (error) {
+				if (error instanceof CloudProjectsApiError && error.code === 'environment_not_eligible') {
+					this._ineligibleRefused = true;
+				}
+				throw error;
+			}
+		});
+		const after = this._state.kind === 'ready' ? this._state.environments?.generation : undefined;
+		this._generationChanged = outcome === 'unknown' && after !== undefined && after !== generation;
+		return outcome;
+	}
+
+	/** True after the service refused the selection because an environment is not eligible; saving again leaves those out. */
+	get ineligibleRefused(): boolean {
+		return this._ineligibleRefused;
+	}
+
+	/** True when an unconfirmed save was followed by a different selection; the person decides whether to adopt it. */
+	get generationChanged(): boolean {
+		return this._generationChanged;
+	}
+
+	acknowledgeGenerationChange(): void {
+		this._generationChanged = false;
+		this._onDidChange.fire();
 	}
 
 	private async _write(label: string, perform: (commandId: string) => Promise<void>): Promise<CloudProjectSettingsWriteOutcome> {

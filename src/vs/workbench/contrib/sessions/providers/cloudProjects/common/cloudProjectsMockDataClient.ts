@@ -7,6 +7,7 @@ import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	ICloudProjectsCancelOptions,
+	ICloudProjectsAccountUpdate,
 	ICloudProjectsAutonomyChange,
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
@@ -18,6 +19,7 @@ import {
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
 	ICloudProjectMemory,
+	ICloudProjectRunning,
 	ICloudProjectSessionSummary,
 	ICloudProjectSettings,
 	ICloudProjectsAccountSettings,
@@ -69,10 +71,11 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	private _workerLimit: number | undefined = 3;
 	private _memory = 'Prefer small, focused pull requests.';
 	private _stopped = false;
-	private _account: ICloudProjectsAccountSettings = { dailyWorkerCap: 20, needsYouCap: 10, etag: 'account-1' };
+	private _account: ICloudProjectsAccountSettings = { status: 'ready', autonomy: 'L3', dailyWorkerCap: 20, needsYouCap: 10, etag: 'account-1' };
 	private _projectAutonomy: { autonomy?: string; factoryAutonomy?: string } = { autonomy: 'L2', factoryAutonomy: 'propose' };
 	private _enabledEnvironments = ['environment-default'];
 	private _environmentsGeneration = 1;
+	private readonly _repositoryFactory = new Map<string, string>();
 	private readonly _autonomy = new Map<string, string>([['981234', 'L2'], ['981235', 'L3']]);
 	private _nextId = 1;
 
@@ -165,7 +168,9 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 			...this._projectAutonomy,
 			workerLimit: this._workerLimit,
 			memory: this._memory,
-			repositories: [...this._autonomy].map(([repositoryId, autonomy]) => ({ repositoryId, autonomy })),
+			effectiveAutonomy: this._projectAutonomy.autonomy ?? 'L3',
+			effectiveFactoryAutonomy: this._projectAutonomy.factoryAutonomy ?? 'propose',
+			repositories: [...this._autonomy].map(([repositoryId, autonomy]) => ({ repositoryId, autonomy, factoryAutonomy: this._repositoryFactory.get(repositoryId) })),
 		};
 	}
 
@@ -178,7 +183,11 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async getMemory(): Promise<ICloudProjectMemory> {
-		return { memory: this._memory, maxBytes: 8192 };
+		return { memory: this._memory, maxBytes: 8192, updatedBy: 'owner' };
+	}
+
+	async getRunning(): Promise<ICloudProjectRunning> {
+		return { running: this._sessions.filter(session => session.status === 'running').length, limit: this._workerLimit, partial: false };
 	}
 
 	async setMemory(_projectId: string, memory: string): Promise<void> {
@@ -193,8 +202,12 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async setRepositoryAutonomy(_projectId: string, repositoryId: string, change: ICloudProjectsAutonomyChange): Promise<void> {
-		if (change.autonomy) {
-			this._autonomy.set(repositoryId, change.autonomy);
+		for (const [map, value] of [[this._autonomy, change.autonomy], [this._repositoryFactory, change.factoryAutonomy]] as const) {
+			if (value) {
+				map.set(repositoryId, value);
+			} else if (value === null) {
+				map.delete(repositoryId);
+			}
 		}
 	}
 
@@ -217,8 +230,8 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		return this._account;
 	}
 
-	async setAccountSettings(settings: Required<Omit<ICloudProjectsAccountSettings, 'etag'>>): Promise<void> {
-		this._account = { ...settings, etag: `account-${Number(this._account.etag?.split('-')[1] ?? 0) + 1}` };
+	async setAccountSettings(settings: ICloudProjectsAccountUpdate): Promise<void> {
+		this._account = { status: 'ready', ...settings, etag: `account-${Number(this._account.etag?.split('-')[1] ?? 0) + 1}` };
 	}
 
 	//#endregion
@@ -233,7 +246,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		const names: Readonly<Record<string, string>> = { 'environment-default': 'Default environment', 'environment-gpu': 'GPU environment' };
 		return {
 			generation: this._environmentsGeneration,
-			environments: Object.keys(names).map(environmentId => ({ environmentId, name: names[environmentId], enabled: this._enabledEnvironments.includes(environmentId) })),
+			environments: Object.keys(names).map(environmentId => ({ environmentId, name: names[environmentId], enabled: this._enabledEnvironments.includes(environmentId), kind: environmentId === 'environment-gpu' ? 'user-codespace' : 'user-local', status: environmentId === 'environment-gpu' ? 'waking' : 'online' })),
 		};
 	}
 

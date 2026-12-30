@@ -80,8 +80,8 @@ suite('Cloud Projects data layer', () => {
 
 	test('settings accept string or numeric repository identifiers', () => {
 		assert.deepStrictEqual(parseCloudProjectSettings({ stopped: true, workerLimit: 2, repositories: [{ repositoryId: 1, autonomy: 'full' }, { repositoryId: '2' }], etag: 'v3' }), {
-			stopped: true, autonomy: undefined, factoryAutonomy: undefined, workerLimit: 2, memory: undefined,
-			repositories: [{ repositoryId: '1', fullName: undefined, autonomy: 'full', factoryAutonomy: undefined, etag: undefined }, { repositoryId: '2', fullName: undefined, autonomy: undefined, factoryAutonomy: undefined, etag: undefined }], version: 'v3',
+			stopped: true, autonomy: undefined, factoryAutonomy: undefined, effectiveAutonomy: undefined, effectiveFactoryAutonomy: undefined, readOnlyReason: undefined, workerLimit: 2, memory: undefined,
+			repositories: [{ repositoryId: '1', fullName: undefined, autonomy: 'full', factoryAutonomy: undefined, effectiveAutonomy: undefined, effectiveFactoryAutonomy: undefined, etag: undefined }, { repositoryId: '2', fullName: undefined, autonomy: undefined, factoryAutonomy: undefined, effectiveAutonomy: undefined, effectiveFactoryAutonomy: undefined, etag: undefined }], version: 'v3',
 		});
 	});
 

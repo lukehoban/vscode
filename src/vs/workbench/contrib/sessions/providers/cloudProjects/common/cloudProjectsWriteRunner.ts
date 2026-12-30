@@ -63,9 +63,10 @@ export async function runCloudProjectsWrite<T>(
 					if (await ui.confirmRetryAfterUnknownOutcome(actionLabel)) {
 						continue;
 					}
+					ui.showError(localize('cloudProjects.write.unconfirmed', "Cloud Projects couldn't confirm the change. Try again to check."));
 					return { status: CloudProjectsWriteStatus.Unknown };
 				case CloudProjectErrorKind.PreconditionFailed:
-					ui.showError(localize('cloudProjects.write.conflict', "{0} was not applied because the project changed in the meantime. Review its current state and try again.", actionLabel));
+					ui.showError(localize('cloudProjects.write.conflict', "Changed elsewhere. Showing the latest; try again."));
 					return { status: CloudProjectsWriteStatus.Conflict };
 				case CloudProjectErrorKind.NotFound:
 					ui.showError(localize('cloudProjects.write.gone', "{0} was not applied. The project was deleted or you no longer have access to it.", actionLabel));

@@ -9,17 +9,16 @@ import { CloudProjectAutonomy } from './cloudProjectsManagement.js';
 export interface ICloudProjectAutonomyOption {
 	readonly value: string;
 	readonly label: string;
-	readonly description: string;
 }
 
-/** The autonomy levels from the least to the most autonomous. The wording is descriptive; the service only knows the codes. */
+/** The autonomy levels from the least to the most autonomous. */
 export function getCloudProjectAutonomyOptions(): readonly ICloudProjectAutonomyOption[] {
 	return [
-		{ value: CloudProjectAutonomy.L1, label: localize('cloudProjects.autonomy.l1', "Ask First"), description: localize('cloudProjects.autonomy.l1.description', "The coordinator asks before it acts.") },
-		{ value: CloudProjectAutonomy.L2, label: localize('cloudProjects.autonomy.l2', "Mostly Ask"), description: localize('cloudProjects.autonomy.l2.description', "The coordinator acts alone only on the safest work and asks about the rest.") },
-		{ value: CloudProjectAutonomy.L3, label: localize('cloudProjects.autonomy.l3', "Balanced"), description: localize('cloudProjects.autonomy.l3.description', "The coordinator handles routine work and asks about the rest.") },
-		{ value: CloudProjectAutonomy.L4, label: localize('cloudProjects.autonomy.l4', "Mostly Independent"), description: localize('cloudProjects.autonomy.l4.description', "The coordinator acts alone and asks only about significant decisions.") },
-		{ value: CloudProjectAutonomy.L5, label: localize('cloudProjects.autonomy.l5', "Fully Autonomous"), description: localize('cloudProjects.autonomy.l5.description', "The coordinator acts on its own.") },
+		{ value: CloudProjectAutonomy.L1, label: localize('cloudProjects.autonomy.l1', "Suggest") },
+		{ value: CloudProjectAutonomy.L2, label: localize('cloudProjects.autonomy.l2', "Draft") },
+		{ value: CloudProjectAutonomy.L3, label: localize('cloudProjects.autonomy.l3', "Supervised") },
+		{ value: CloudProjectAutonomy.L4, label: localize('cloudProjects.autonomy.l4', "Autonomous") },
+		{ value: CloudProjectAutonomy.L5, label: localize('cloudProjects.autonomy.l5', "Full") },
 	];
 }
 
@@ -28,15 +27,81 @@ export function getCloudProjectAutonomyLabel(value: string): string {
 	return getCloudProjectAutonomyOptions().find(option => option.value === value)?.label ?? value;
 }
 
-/** How far the coordinator may change its own setup, from the least to the most. */
+/** How far sessions may change automations, from the least to the most. */
 export function getCloudProjectFactoryAutonomyOptions(): readonly ICloudProjectAutonomyOption[] {
 	return [
-		{ value: 'propose', label: localize('cloudProjects.factory.propose', "Propose Changes"), description: localize('cloudProjects.factory.propose.description', "The coordinator proposes changes to its own setup and waits for approval.") },
-		{ value: 'tune', label: localize('cloudProjects.factory.tune', "Tune Itself"), description: localize('cloudProjects.factory.tune.description', "The coordinator adjusts its own setup within limits.") },
-		{ value: 'self_manage', label: localize('cloudProjects.factory.selfManage', "Manage Itself"), description: localize('cloudProjects.factory.selfManage.description', "The coordinator manages its own setup.") },
+		{ value: 'propose', label: localize('cloudProjects.factory.propose', "Propose") },
+		{ value: 'tune', label: localize('cloudProjects.factory.tune', "Tune") },
+		{ value: 'self_manage', label: localize('cloudProjects.factory.selfManage', "Self-manage") },
 	];
 }
 
 export function getCloudProjectFactoryAutonomyLabel(value: string): string {
 	return getCloudProjectFactoryAutonomyOptions().find(option => option.value === value)?.label ?? value;
+}
+
+export function getCloudProjectFactoryAutonomyDescription(value: string): string | undefined {
+	switch (value) {
+		case 'propose': return localize('cloudProjects.factory.propose.description', "Sessions propose automation changes for your approval.");
+		case 'tune': return localize('cloudProjects.factory.tune.description', "Sessions edit existing automations on their own and propose new ones for your approval.");
+		case 'self_manage': return localize('cloudProjects.factory.selfManage.description', "Sessions create and change automations on their own.");
+		default: return undefined;
+	}
+}
+
+/** The automation-change value that goes with a level: levels 1 to 4 propose, level 5 manages itself. */
+export function getCloudProjectPairedFactoryAutonomy(level: string): string | undefined {
+	switch (level) {
+		case CloudProjectAutonomy.L1:
+		case CloudProjectAutonomy.L2:
+		case CloudProjectAutonomy.L3:
+		case CloudProjectAutonomy.L4:
+			return 'propose';
+		case CloudProjectAutonomy.L5:
+			return 'self_manage';
+		default:
+			return undefined;
+	}
+}
+
+/** True when the automation-change value is not the one that goes with the level, so no level describes the pair. */
+export function isCustomCloudProjectAutonomy(level: string | undefined, factory: string | undefined): boolean {
+	return level !== undefined && factory !== undefined && getCloudProjectPairedFactoryAutonomy(level) !== factory;
+}
+
+export interface ICloudProjectResponsibility {
+	readonly label: string;
+	readonly value: string;
+}
+
+/** Who does what at a level. The automations row is left out when a separate setting shows it. */
+export function getCloudProjectResponsibilities(level: string | undefined, factory: string | undefined, includeAutomations: boolean): readonly ICloudProjectResponsibility[] {
+	const index = getCloudProjectAutonomyOptions().findIndex(option => option.value === level);
+	if (index < 0) {
+		return [];
+	}
+	const rows: ICloudProjectResponsibility[] = [
+		{ label: localize('cloudProjects.responsibility.merge', "Merge pull requests"), value: index < 2 ? localize('cloudProjects.responsibility.you.merge', "You merge") : localize('cloudProjects.responsibility.sessions.merge', "Sessions merge") },
+		{ label: localize('cloudProjects.responsibility.answer', "Answer sessions' questions"), value: index < 3 ? localize('cloudProjects.responsibility.you.answer', "You answer") : localize('cloudProjects.responsibility.sessions.answer', "Sessions answer") },
+	];
+	if (includeAutomations) {
+		const label = localize('cloudProjects.responsibility.automations', "Change automations");
+		const approval = localize('cloudProjects.responsibility.approval', "Your approval");
+		const sessions = localize('cloudProjects.responsibility.sessions.change', "Sessions change");
+		switch (factory) {
+			case 'propose': rows.push({ label, value: approval }); break;
+			case 'tune': rows.push({ label, value: localize('cloudProjects.responsibility.tune', "Edit existing, propose new") }); break;
+			case 'self_manage': rows.push({ label, value: sessions }); break;
+			default: rows.push({ label, value: index >= 3 ? sessions : approval });
+		}
+	}
+	return rows;
+}
+
+/** Whether a repository may use this level: never a higher one than the project's. */
+export function isCloudProjectAutonomyAllowedFor(level: string, projectLevel: string | undefined): boolean {
+	const options = getCloudProjectAutonomyOptions();
+	const index = options.findIndex(option => option.value === level);
+	const limit = options.findIndex(option => option.value === projectLevel);
+	return index >= 0 && (limit < 0 || index <= limit);
 }
