@@ -8,11 +8,10 @@ import { Codicon } from '../../../../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { ICloudProjectSessionSummary } from './cloudProjectsDataModels.js';
-import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
+import { ICloudProjectsDataProvider, versionHeaders } from './cloudProjectsDataClient.js';
 import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
 import { cloudProjectsPaths } from './cloudProjectsPaths.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { versionHeaders } from './cloudProjectsDataClient.js';
 import { parseCloudProjectsSharedProjectList } from './cloudProjectsShared.js';
 import { CloudProjectsMockProvider, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectsIndex } from './cloudProjects.js';
 

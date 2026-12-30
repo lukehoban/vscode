@@ -399,7 +399,7 @@ suite('Cloud Projects account settings', () => {
 			outcome: 'succeeded',
 			bodies: [{ dailyWorkerCap: 30, needsYouCap: 5, autonomy: 'L3', expectedETag: 'account-1' }],
 			settings: { status: 'ready', autonomy: 'L3', dailyWorkerCap: 30, needsYouCap: 5, etag: 'account-2' },
-			grant: { granted: true, scopes: ['repo'] },
+			grant: { state: 'authenticated', granted: true, scopes: ['repo'] },
 		});
 	});
 
