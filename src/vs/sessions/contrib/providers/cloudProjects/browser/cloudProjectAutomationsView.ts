@@ -24,7 +24,7 @@ import {
 	describeCloudProjectTrigger,
 	getAutomationKey,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
-import { classifyCloudProjectRevision, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
@@ -389,6 +389,21 @@ export class CloudProjectAutomationsView extends Disposable {
 		for (const change of detail.changes) {
 			const row = dom.append(body, dom.$('tr'));
 			dom.append(row, dom.$('th', { scope: 'row' }, describeChangeField(change.field)));
+			const diff = diffCloudProjectListValues(change.before, change.after);
+			if (diff) {
+				const cell = dom.append(row, dom.$('td', { colspan: '2' }));
+				const items = dom.append(cell, dom.$('ul.automation-list-diff', { role: 'list' }));
+				for (const removed of diff.removed) {
+					dom.append(items, dom.$('li.removed', undefined, localize('cloudProjects.automations.changes.removed', "Removed: {0}", removed.slice(0, 500))));
+				}
+				for (const added of diff.added) {
+					dom.append(items, dom.$('li.added', undefined, localize('cloudProjects.automations.changes.added', "Added: {0}", added.slice(0, 500))));
+				}
+				dom.append(items, dom.$('li.unchanged', undefined, diff.removed.length || diff.added.length
+					? localize('cloudProjects.automations.changes.unchangedCount', "{0} unchanged", diff.unchanged)
+					: localize('cloudProjects.automations.changes.noItemChanges', "No items changed ({0} unchanged)", diff.unchanged)));
+				continue;
+			}
 			dom.append(row, dom.$('td.before', undefined, change.before === undefined ? unavailable : change.before || none));
 			dom.append(row, dom.$('td.after', undefined, change.after === undefined ? unavailable : change.after || none));
 		}

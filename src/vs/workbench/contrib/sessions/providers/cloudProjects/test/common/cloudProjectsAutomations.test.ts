@@ -10,7 +10,7 @@ import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { buildCloudProjectConclusionsFilter, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
+import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -49,6 +49,24 @@ suite('Cloud Projects automations', () => {
 		assert.notStrictEqual(validateCloudProjectCron('not cron'), undefined);
 		const errors = validateCloudProjectAutomationInput({ name: ' ', prompt: 'x', repositoryId: '1', enabled: true, triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'schedule', cron: 'bad' }] });
 		assert.deepStrictEqual({ name: errors.name !== undefined, cron: errors.cron.map(e => e !== undefined), hasErrors: errors.hasErrors }, { name: true, cron: [false, true], hasErrors: true });
+	});
+
+	test('lists are compared item by item', () => {
+		assert.deepStrictEqual({
+			changed: diffCloudProjectListValues('["a","b","c"]', '["a","c","d"]'),
+			same: diffCloudProjectListValues('["a"]', '["a"]'),
+			objects: diffCloudProjectListValues('[{"x":1,"y":2}]', '[{"y":2,"x":1},{"z":3}]'),
+			duplicates: diffCloudProjectListValues('["a","a"]', '["a"]'),
+			text: diffCloudProjectListValues('hello', 'world'),
+			unavailable: diffCloudProjectListValues(undefined, '["a"]'),
+		}, {
+			changed: { removed: ['b'], added: ['d'], unchanged: 2 },
+			same: { removed: [], added: [], unchanged: 1 },
+			objects: { removed: [], added: ['{"z":3}'], unchanged: 1 },
+			duplicates: { removed: ['a'], added: [], unchanged: 1 },
+			text: undefined,
+			unavailable: undefined,
+		});
 	});
 
 	test('hides bookkeeping tags and tolerates malformed items', () => {

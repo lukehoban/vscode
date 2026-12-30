@@ -315,6 +315,81 @@ export function normalizeProposalChange(field: string, before: string | undefine
 	return { field, before, after };
 }
 
+/** An item by item comparison of a list value. Items are shown as text, as received. */
+export interface ICloudProjectListDiff {
+	readonly removed: readonly string[];
+	readonly added: readonly string[];
+	readonly unchanged: number;
+}
+
+function canonicalJson(value: unknown): string {
+	if (Array.isArray(value)) {
+		return `[${value.map(canonicalJson).join(',')}]`;
+	}
+	if (value && typeof value === 'object') {
+		const record = value as Record<string, unknown>;
+		return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+	}
+	return JSON.stringify(value);
+}
+
+function readJsonList(text: string | undefined): unknown[] | undefined {
+	if (text === undefined) {
+		return undefined;
+	}
+	if (!text.trim()) {
+		return [];
+	}
+	try {
+		const value: unknown = JSON.parse(text);
+		return Array.isArray(value) ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Compares two values that are lists, item by item, so that a change to one item is not shown as a change to all.
+ * Returns `undefined` when either side is not a list or is unavailable, in which case the values are shown as text.
+ */
+export function diffCloudProjectListValues(before: string | undefined, after: string | undefined): ICloudProjectListDiff | undefined {
+	const left = readJsonList(before);
+	const right = readJsonList(after);
+	if (!left || !right) {
+		return undefined;
+	}
+	const show = (item: unknown) => typeof item === 'string' ? item : JSON.stringify(item);
+	const remaining = new Map<string, number>();
+	for (const item of right) {
+		const key = canonicalJson(item);
+		remaining.set(key, (remaining.get(key) ?? 0) + 1);
+	}
+	const removed: string[] = [];
+	let unchanged = 0;
+	for (const item of left) {
+		const key = canonicalJson(item);
+		const count = remaining.get(key) ?? 0;
+		if (count > 0) {
+			remaining.set(key, count - 1);
+			unchanged++;
+		} else {
+			removed.push(show(item));
+		}
+	}
+	const added: string[] = [];
+	const taken = new Map<string, number>();
+	for (const item of right) {
+		const key = canonicalJson(item);
+		const available = remaining.get(key) ?? 0;
+		const used = taken.get(key) ?? 0;
+		if (used < available) {
+			taken.set(key, used + 1);
+			added.push(show(item));
+		}
+	}
+	return { removed, added, unchanged };
+}
+
 /** What the service says about a set of triggers before they are saved. */
 export interface ICloudProjectTriggerValidation {
 	/** When the automation would start next, if the service says. */
