@@ -20,6 +20,12 @@ import {
 	ICloudProjectAutomationProposalList,
 	ICloudProjectAutomationModelOption,
 	ICloudProjectAutomationSelection,
+	ICloudProjectAutomationUsage,
+	ICloudProjectAutomationRevision,
+	ICloudProjectAutomationRevisionsPage,
+	parseCloudProjectAutomationUsage,
+	parseCloudProjectAutomationRevisions,
+	parseCloudProjectAutomationRevision,
 	parseCloudProjectAutomationSelection,
 	ICloudProjectTriggerCatalogEntry,
 	parseCloudProjectAutomationModels,
@@ -64,7 +70,12 @@ export interface ICloudProjectAutomationsProvider {
 	listRuns(repositoryId: string, automationId: string): Promise<ICloudProjectAutomationRunsPage>;
 	setEnabled(automation: ICloudProjectAutomation, enabled: boolean, commandId: string): Promise<void>;
 	/** Sending the same `requestId` again returns the same run, so it is safe to repeat after an unknown outcome. */
-	runNow(automation: ICloudProjectAutomation, requestId: string): Promise<void>;
+	runNow(automation: ICloudProjectAutomation, requestId: string, prompt?: string): Promise<void>;
+	/** What the automation used over the last `days` days. */
+	getUsage(automation: ICloudProjectAutomation, days: number): Promise<ICloudProjectAutomationUsage>;
+	/** The history of changes, newest first, a page at a time. */
+	listRevisions(automation: ICloudProjectAutomation, cursor?: string): Promise<ICloudProjectAutomationRevisionsPage>;
+	getRevision(automation: ICloudProjectAutomation, revisionId: string): Promise<ICloudProjectAutomationRevision>;
 	stopRun(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun, commandId: string): Promise<ICloudProjectAutomationStopResult>;
 	listProposals(projectId: string): Promise<ICloudProjectAutomationProposalList>;
 	getProposal(proposal: ICloudProjectAutomationProposal): Promise<ICloudProjectAutomationProposalDetail>;
@@ -276,9 +287,22 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 		}, { headers: { 'If-Match': quoteGeneration(automation.generation) } });
 	}
 
-	async runNow(automation: ICloudProjectAutomation, requestId: string): Promise<void> {
+	async getUsage(automation: ICloudProjectAutomation, days: number): Promise<ICloudProjectAutomationUsage> {
+		return parseCloudProjectAutomationUsage(await this._api.get<unknown>(cloudProjectsPaths.automationUsage(automation.repositoryId, automation.automationId, days)));
+	}
+
+	async listRevisions(automation: ICloudProjectAutomation, cursor?: string): Promise<ICloudProjectAutomationRevisionsPage> {
+		return parseCloudProjectAutomationRevisions(await this._api.get<unknown>(cloudProjectsPaths.automationRevisions(automation.repositoryId, automation.automationId, { limit: 20, cursor })));
+	}
+
+	async getRevision(automation: ICloudProjectAutomation, revisionId: string): Promise<ICloudProjectAutomationRevision> {
+		return parseCloudProjectAutomationRevision(await this._api.get<unknown>(cloudProjectsPaths.automationRevision(automation.repositoryId, automation.automationId, revisionId)), revisionId);
+	}
+
+	async runNow(automation: ICloudProjectAutomation, requestId: string, prompt?: string): Promise<void> {
 		await this._api.write(cloudProjectsPaths.automationRuns(automation.repositoryId, automation.automationId), {
 			requestId,
+			prompt: prompt || undefined,
 			expectedRevisionId: automation.revisionId || undefined,
 			expectedGeneration: automation.revisionId ? automation.generation : undefined,
 		}, { idField: 'requestId' });

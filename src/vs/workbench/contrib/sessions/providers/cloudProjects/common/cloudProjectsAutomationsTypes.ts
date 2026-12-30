@@ -461,3 +461,83 @@ export function parseCloudProjectTriggerCatalog(value: unknown): readonly ICloud
 		return [{ event, label: text(record.label, maxName) || event, actions }];
 	});
 }
+
+/** What an automation used over a period. A figure the service does not give is absent. */
+export interface ICloudProjectAutomationUsage {
+	readonly runs?: number;
+	readonly inputTokens?: number;
+	readonly cacheReadTokens?: number;
+	readonly outputTokens?: number;
+	/** In billionths of a credit. */
+	readonly aiCreditsNano?: number;
+}
+
+function optionalCount(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function parseCloudProjectAutomationUsage(value: unknown): ICloudProjectAutomationUsage {
+	const record = asRecord(value);
+	return {
+		runs: optionalCount(record?.runs),
+		inputTokens: optionalCount(record?.inputTokens),
+		cacheReadTokens: optionalCount(record?.cacheReadTokens),
+		outputTokens: optionalCount(record?.outputTokens),
+		aiCreditsNano: optionalCount(record?.aiCreditsNano),
+	};
+}
+
+/** One entry of the history of changes to an automation. */
+export interface ICloudProjectAutomationRevisionSummary {
+	readonly revisionId: string;
+	readonly baseRevisionId?: string;
+	readonly createdAt?: string;
+	/** The fields that changed, without the bookkeeping tags. */
+	readonly changedFields: readonly string[];
+}
+
+export interface ICloudProjectAutomationRevisionsPage {
+	readonly revisions: readonly ICloudProjectAutomationRevisionSummary[];
+	readonly nextCursor?: string;
+	/** Whether the service could not read all of the history. */
+	readonly partial: boolean;
+}
+
+export function parseCloudProjectAutomationRevisions(value: unknown): ICloudProjectAutomationRevisionsPage {
+	const record = asRecord(value);
+	const revisions = (Array.isArray(record?.revisions) ? record.revisions : []).flatMap((item): ICloudProjectAutomationRevisionSummary[] => {
+		const entry = asRecord(item);
+		const revisionId = text(entry?.revisionId, maxName);
+		if (!revisionId) {
+			return [];
+		}
+		return [{
+			revisionId,
+			baseRevisionId: text(entry?.baseRevisionId, maxName) || undefined,
+			createdAt: text(entry?.createdAt, maxName),
+			changedFields: (Array.isArray(entry?.changedFields) ? entry.changedFields : []).flatMap(field => typeof field === 'string' && field !== 'tags' ? [sanitizeCloudProjectsText(field, maxName)] : []),
+		}];
+	});
+	return { revisions, nextCursor: text(record?.nextCursor, maxName) || undefined, partial: record?.partial === true };
+}
+
+/** A past version of an automation, in full. */
+export interface ICloudProjectAutomationRevision {
+	readonly revisionId: string;
+	/** Never log this: the prompt of an automation is private. */
+	readonly prompt?: string;
+	readonly modelId?: string;
+	readonly reasoningEffort?: string;
+	readonly triggers: readonly CloudProjectAutomationTrigger[];
+}
+
+export function parseCloudProjectAutomationRevision(value: unknown, revisionId: string): ICloudProjectAutomationRevision {
+	const record = asRecord(asRecord(value)?.revision) ?? asRecord(value);
+	return {
+		revisionId,
+		prompt: text(record?.prompt),
+		modelId: text(record?.modelId, maxName) || undefined,
+		reasoningEffort: text(record?.reasoningEffort, maxName) || undefined,
+		triggers: (Array.isArray(record?.triggers) ? record.triggers : []).flatMap(trigger => parseTrigger(trigger) ?? []),
+	};
+}

@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
+import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
@@ -89,6 +90,60 @@ suite('Cloud Projects automations', () => {
 			['POST', 'repositories/7/automation-proposals/p/dismiss', { etag: '"e"', reason: 'no' }],
 		]);
 		assert.strictEqual(result.status, 'rejected');
+	});
+
+	test('run now sends the extra instructions only when given, and usage and revisions are read leniently', async () => {
+		const { client, requests } = createClient(request => request.url.includes('/usage') ? json({ runs: 4, outputTokens: 'x', aiCreditsNano: 5 })
+			: request.url.includes('/revisions?') ? json({ revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt', 'tags'] }, { nothing: 1 }], nextCursor: 'c', partial: true })
+				: json({}));
+		const automation = parseCloudProjectAutomation(rawAutomation)!;
+		await client.runNow(automation, 'req', 'be brief');
+		await client.runNow(automation, 'req2');
+		const usage = await client.getUsage(automation, 14);
+		const page = await client.listRevisions(automation, 'cur');
+		assert.deepStrictEqual({
+			bodies: requests.slice(0, 2).map(r => r.body),
+			urls: requests.slice(2).map(r => r.url),
+			usage,
+			page,
+		}, {
+			bodies: [{ requestId: 'req', prompt: 'be brief', expectedRevisionId: 'rev', expectedGeneration: 3 }, { requestId: 'req2', expectedRevisionId: 'rev', expectedGeneration: 3 }],
+			urls: ['repositories/7/automations/a1/usage?days=14', 'repositories/7/automations/a1/revisions?limit=20&cursor=cur'],
+			usage: { runs: 4, inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined, aiCreditsNano: 5 },
+			page: { revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt'] }], nextCursor: 'c', partial: true },
+		});
+	});
+
+	suite('parity model', () => {
+		test('a retried run keeps its request id and instructions; too long instructions are refused; older changes append', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const sent: [string, string | undefined][] = [];
+			const original = mock.runNow.bind(mock);
+			let failures = 1;
+			mock.runNow = async (automation, requestId, prompt) => {
+				sent.push([requestId, prompt]);
+				if (failures-- > 0) {
+					throw new CloudProjectsApiError('network', 'network', undefined, true);
+				}
+				return original(automation, requestId, prompt);
+			};
+			const ui = new TestUi();
+			ui.confirmRetryAfterUnknownOutcome = async () => true;
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, ui);
+			await model.refresh();
+			const automation = (model.state as Extract<typeof model.state, { kind: 'ready' }>).automations[0];
+			await model.run(automation, ' more ');
+			const tooLong = await model.run(automation, 'x'.repeat(24_001));
+			await model.loadRevisions(automation);
+			await model.loadRevisions(automation, true);
+			const revisions = model.getRevisions(automation);
+			assert.deepStrictEqual({
+				sent: sent.length > 1 ? [sent[0][0] === sent[1][0], sent.map(entry => entry[1])] : sent,
+				tooLong: tooLong.status,
+				revisions: revisions?.kind === 'ready' ? [revisions.revisions.length > 0, new Set(revisions.revisions.map(r => r.revisionId)).size === revisions.revisions.length] : undefined,
+			}, { sent: [true, ['more', 'more']], tooLong: CloudProjectsWriteStatus.Failed, revisions: [true, true] });
+			model.dispose();
+		});
 	});
 
 	suite('model', () => {
