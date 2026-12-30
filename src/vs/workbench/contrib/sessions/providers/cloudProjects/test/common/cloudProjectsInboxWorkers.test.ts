@@ -7,7 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsDataProvider } from '../../common/cloudProjectsDataClient.js';
-import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxDefaultInputs, getCloudProjectInboxDraftClearing, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
+import { buildCloudProjectInboxAnswers, validateCloudProjectInboxAnswers, normalizeCloudProjectInboxReply, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxDefaultInputs, getCloudProjectInboxDraftClearing, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsInboxModel, getCloudProjectsInboxActionUrl } from '../../common/cloudProjectsInboxModel.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsPendingWrites } from '../../common/cloudProjectsViewModelBase.js';
@@ -252,8 +252,27 @@ suite('Cloud Projects inbox and workers', () => {
 		assert.deepStrictEqual({ flags: questions.map(q => q.allowFreeformInput), defaults, picked: withText.answers?.pick, typedOnly: typedOnly.answers?.pick }, {
 			flags: [true, false, false],
 			defaults: { pick: 'b', n: 3 },
-			picked: { state: 'submitted', value: { kind: 'selected', value: 'b', freeformValues: ['other'] } },
-			typedOnly: { state: 'submitted', value: { kind: 'text', value: 'mine' } },
+			picked: { state: 'submitted', value: { kind: 'selected', value: 'other', freeformValues: ['other'] } },
+			typedOnly: { state: 'submitted', value: { kind: 'selected', value: 'mine', freeformValues: ['mine'] } },
+		});
+	});
+
+	test('answers respect the response limits and replies reject forbidden characters', () => {
+		const question = (id: string, kind: 'text' | 'multi-select') => ({ id, kind, text: '', required: false, choices: [{ id: 'a', label: 'A' }], multiple: kind === 'multi-select', allowFreeformInput: true });
+		const long = 'x'.repeat(4001);
+		assert.deepStrictEqual({
+			longText: buildCloudProjectInboxAnswers([question('t', 'text')], { t: long }).invalid,
+			multi: buildCloudProjectInboxAnswers([question('m', 'multi-select')], { m: ['a'] }, { m: 'more' }).answers?.m,
+			tooMany: validateCloudProjectInboxAnswers(Object.fromEntries(['1', '2', '3', '4', '5', '6'].map(id => [id, { state: 'skipped' } as const]))) !== undefined,
+			tooLarge: validateCloudProjectInboxAnswers({ a: { state: 'submitted', value: { kind: 'text', value: 'y'.repeat(4000) } }, b: { state: 'submitted', value: { kind: 'text', value: 'y'.repeat(4000) } }, c: { state: 'submitted', value: { kind: 'text', value: 'y'.repeat(4000) } }, d: { state: 'submitted', value: { kind: 'text', value: 'y'.repeat(4000) } } }) !== undefined,
+			freeformOnText: validateCloudProjectInboxAnswers({ a: { state: 'submitted', value: { kind: 'text', value: 'y', freeformValues: ['z'] } } }) !== undefined,
+			duplicates: validateCloudProjectInboxAnswers({ a: { state: 'submitted', value: { kind: 'selected-many', value: ['a', 'a'] } } }) !== undefined,
+			replies: ['a\r\nb ', 'a\u202Eb', 'a\u2028b', 'a\u0000b', 'a\tb'].map(normalizeCloudProjectInboxReply),
+		}, {
+			longText: ['t'],
+			multi: { state: 'submitted', value: { kind: 'selected-many', value: ['a'], freeformValues: ['more'] } },
+			tooMany: true, tooLarge: true, freeformOnText: true, duplicates: true,
+			replies: ['a\nb', undefined, undefined, undefined, 'a\tb'],
 		});
 	});
 
