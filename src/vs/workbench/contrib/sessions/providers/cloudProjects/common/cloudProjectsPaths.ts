@@ -66,6 +66,12 @@ export const cloudProjectsPaths = {
 	automationEnabled: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}/enabled`,
 	automationRuns: (repositoryId: string, automationId: string, params: { readonly revision?: string; readonly limit?: number; readonly cursor?: string } = {}) =>
 		withQuery(`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/runs`, { ...params }),
+	automationUsage: (repositoryId: string, automationId: string, days: number) =>
+		withQuery(`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/usage`, { days: String(days) }),
+	automationRevisions: (repositoryId: string, automationId: string, params: { readonly limit?: number; readonly cursor?: string } = {}) =>
+		withQuery(`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/revisions`, { ...params }),
+	automationRevision: (repositoryId: string, automationId: string, revisionId: string) =>
+		`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/revisions/${segment(revisionId)}`,
 	automationRunStop: (repositoryId: string, runId: string) => `repositories/${segment(repositoryId)}/automation-runs/${segment(runId)}/stop`,
 	automationProposals: (projectId: string, params: { readonly state?: 'pending' | 'applying' | 'applied'; readonly owned?: boolean; readonly limit?: number; readonly cursor?: string } = {}) =>
 		withQuery(`projects/${segment(projectId)}/automation-proposals`, { ...params, owned: params.owned === undefined ? undefined : String(params.owned) }),

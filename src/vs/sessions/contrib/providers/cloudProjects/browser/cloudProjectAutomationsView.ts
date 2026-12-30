@@ -19,6 +19,7 @@ import {
 	canStopCloudProjectAutomationRun,
 	CloudProjectAutomationHistoryState,
 	CloudProjectAutomationProposalDetailState,
+	AUTOMATION_INSIGHTS_DAYS,
 	CloudProjectAutomationsModel,
 	describeCloudProjectTrigger,
 	getAutomationKey,
@@ -85,6 +86,9 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _buttons = new Map<string, Button>();
 	private readonly _expandedHistory = new Set<string>();
 	private readonly _expandedChanges = new Set<string>();
+	private readonly _expandedInsights = new Set<string>();
+	private readonly _expandedRevisions = new Set<string>();
+	private readonly _runStatusFilter = new Map<string, string>();
 	private _editing: { readonly automation: ICloudProjectAutomation | undefined } | undefined;
 
 	constructor(
@@ -416,12 +420,126 @@ export class CloudProjectAutomationsView extends Disposable {
 				this._button(actions, localize('cloudProjects.automations.edit', "Edit"), `edit:${key}`, () => void this._openForm(automation), { disabled: busy || readOnly });
 				this._button(actions, localize('cloudProjects.automations.delete', "Delete"), `delete:${key}`, () => void this._delete(automation), { disabled: busy || readOnly });
 			}
+			this._button(actions, localize('cloudProjects.automations.runWithInstructions', "Run With Instructions…"), `run-with:${key}`, () => void this._runWithInstructions(automation), { disabled: busy || readOnly || !executionEnabled, secondary: true });
+			const insightsOpen = this._expandedInsights.has(key);
+			this._button(actions, insightsOpen ? localize('cloudProjects.automations.hideInsights', "Hide Insights") : localize('cloudProjects.automations.showInsights', "Insights"), `insights:${key}`, () => this._toggleInsights(automation), { secondary: true });
+			const revisionsOpen = this._expandedRevisions.has(key);
+			this._button(actions, revisionsOpen ? localize('cloudProjects.automations.hideRevisions', "Hide Changes") : localize('cloudProjects.automations.showRevisions', "Changes"), `revisions:${key}`, () => this._toggleRevisions(automation), { secondary: true });
 			const expanded = this._expandedHistory.has(key);
 			this._button(actions, expanded ? localize('cloudProjects.automations.hideHistory', "Hide History") : localize('cloudProjects.automations.showHistory', "History"), `history:${key}`, () => this._toggleHistory(automation));
 			if (expanded) {
 				this._renderHistory(item, automation, history);
 			}
+			if (insightsOpen) {
+				this._renderInsights(item, automation);
+			}
+			if (revisionsOpen) {
+				this._renderRevisions(item, automation);
+			}
 		}
+	}
+
+	private _toggleInsights(automation: ICloudProjectAutomation): void {
+		const key = getAutomationKey(automation);
+		if (this._expandedInsights.delete(key)) {
+			this._render();
+			return;
+		}
+		this._expandedInsights.add(key);
+		void this._model.loadInsights(automation);
+	}
+
+	private _toggleRevisions(automation: ICloudProjectAutomation): void {
+		const key = getAutomationKey(automation);
+		if (this._expandedRevisions.delete(key)) {
+			this._render();
+			return;
+		}
+		this._expandedRevisions.add(key);
+		void this._model.loadRevisions(automation);
+	}
+
+	private _renderInsights(parent: HTMLElement, automation: ICloudProjectAutomation): void {
+		const section = dom.append(parent, dom.$('.automation-history', { role: 'group', 'aria-label': localize('cloudProjects.automations.insights.label', "Insights for {0}", automation.name) }));
+		const state = this._model.getInsights(automation);
+		if (!state || state.kind === 'loading') {
+			dom.append(section, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.insights.loading', "Loading insights…")));
+			return;
+		}
+		if (state.kind === 'error') {
+			dom.append(section, dom.$('.automation-note.error', { role: 'alert' }, state.message));
+			this._button(section, localize('cloudProjects.automations.insights.retry', "Retry"), `insights-retry:${getAutomationKey(automation)}`, () => void this._model.loadInsights(automation));
+			return;
+		}
+		const { usage } = state;
+		const format = (value: number | undefined) => value === undefined ? localize('cloudProjects.automations.insights.unknown', "Unknown") : value.toLocaleString();
+		dom.append(section, dom.$('.automation-note', undefined, localize('cloudProjects.automations.insights.title', "Last {0} days", AUTOMATION_INSIGHTS_DAYS)));
+		const list = dom.append(section, dom.$('ul', { role: 'list' }));
+		const rows: [string, string][] = [
+			[localize('cloudProjects.automations.insights.runs', "Runs"), format(usage.runs)],
+			[localize('cloudProjects.automations.insights.input', "Input tokens"), format(usage.inputTokens)],
+			[localize('cloudProjects.automations.insights.cache', "Cached input tokens"), format(usage.cacheReadTokens)],
+			[localize('cloudProjects.automations.insights.output', "Output tokens"), format(usage.outputTokens)],
+			[localize('cloudProjects.automations.insights.credits', "AI credits"), usage.aiCreditsNano === undefined ? format(undefined) : (usage.aiCreditsNano / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 })],
+		];
+		for (const [label, value] of rows) {
+			dom.append(list, dom.$('li.run-row', { role: 'listitem' }, `${label}: ${value}`));
+		}
+	}
+
+	private _renderRevisions(parent: HTMLElement, automation: ICloudProjectAutomation): void {
+		const key = getAutomationKey(automation);
+		const section = dom.append(parent, dom.$('.automation-history', { role: 'group', 'aria-label': localize('cloudProjects.automations.revisions.label', "Changes to {0}", automation.name) }));
+		const state = this._model.getRevisions(automation);
+		if (!state || state.kind === 'loading') {
+			dom.append(section, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.revisions.loading', "Loading changes…")));
+			return;
+		}
+		if (state.kind === 'error') {
+			dom.append(section, dom.$('.automation-note.error', { role: 'alert' }, state.message));
+			this._button(section, localize('cloudProjects.automations.revisions.retry', "Retry"), `revisions-retry:${key}`, () => void this._model.loadRevisions(automation));
+			return;
+		}
+		if (state.partial) {
+			dom.append(section, dom.$('.automation-note', undefined, localize('cloudProjects.automations.revisions.partial', "Some changes could not be read, so this list may be incomplete.")));
+		}
+		if (!state.revisions.length) {
+			dom.append(section, dom.$('.automation-note', undefined, localize('cloudProjects.automations.revisions.empty', "No changes have been recorded.")));
+		}
+		const list = dom.append(section, dom.$('ul', { role: 'list' }));
+		for (const revision of state.revisions) {
+			const row = dom.append(list, dom.$('li.run-row', { role: 'listitem' }));
+			const when = formatTime(revision.createdAt);
+			dom.append(row, dom.$('span', undefined, when ?? localize('cloudProjects.automations.revisions.unknownTime', "Unknown time")));
+			dom.append(row, dom.$('span', undefined, revision.changedFields.length
+				? localize('cloudProjects.automations.revisions.changed', "Changed: {0}", revision.changedFields.join(', '))
+				: localize('cloudProjects.automations.revisions.created', "Created")));
+			const detail = state.details.get(revision.revisionId);
+			if (detail === undefined || detail === 'error') {
+				this._button(row, detail === 'error' ? localize('cloudProjects.automations.revisions.retryOne', "Retry") : localize('cloudProjects.automations.revisions.view', "View"), `revision:${revision.revisionId}`, () => void this._model.loadRevision(automation, revision.revisionId), { secondary: true });
+			} else if (detail === 'loading') {
+				dom.append(row, dom.$('span', { role: 'status' }, localize('cloudProjects.automations.revisions.loadingOne', "Loading…")));
+			} else {
+				dom.append(row, dom.$('pre.automation-note', undefined, detail.prompt ?? ''));
+				dom.append(row, dom.$('span', undefined, detail.triggers.map(describeCloudProjectTrigger).join('; ') || localize('cloudProjects.automations.noTriggers', "No triggers")));
+			}
+		}
+		if (state.nextCursor) {
+			this._button(section, localize('cloudProjects.automations.revisions.older', "Show Older Changes"), `revisions-more:${key}`, () => void this._model.loadRevisions(automation, true), { disabled: state.loadingMore });
+		}
+	}
+
+	private async _runWithInstructions(automation: ICloudProjectAutomation): Promise<void> {
+		const result = await this._dialogService.input({
+			message: localize('cloudProjects.automations.runWithInstructions.title', "Run \"{0}\" with extra instructions", automation.name),
+			detail: localize('cloudProjects.automations.runWithInstructions.detail', "The instructions apply to this run only."),
+			primaryButton: localize({ key: 'cloudProjects.automations.runWithInstructions.run', comment: ['&& denotes a mnemonic'] }, "&&Run"),
+			inputs: [{ placeholder: localize('cloudProjects.automations.runWithInstructions.placeholder', "Extra instructions (optional)") }],
+		});
+		if (!result.confirmed) {
+			return;
+		}
+		await this._run(automation, result.values?.[0]);
 	}
 
 	private _toggleHistory(automation: ICloudProjectAutomation): void {
@@ -449,8 +567,30 @@ export class CloudProjectAutomationsView extends Disposable {
 			dom.append(history, dom.$('.automation-note', undefined, localize('cloudProjects.automations.history.empty', "This automation has not run yet.")));
 			return;
 		}
+		const key = getAutomationKey(automation);
+		const statuses = [...new Set(runs.runs.map(run => run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)))];
+		const filter = this._runStatusFilter.get(key);
+		if (statuses.length > 1 || filter) {
+			const bar = dom.append(history, dom.$('.automation-actions', { role: 'group', 'aria-label': localize('cloudProjects.automations.history.filter', "Filter runs by status") }));
+			for (const value of [undefined, ...statuses]) {
+				const label = value === undefined ? localize('cloudProjects.automations.history.all', "All") : describeRunStatus(value, undefined);
+				this._button(bar, label, `filter:${key}:${value ?? ''}`, () => {
+					if (value === undefined) {
+						this._runStatusFilter.delete(key);
+					} else {
+						this._runStatusFilter.set(key, value);
+					}
+					status(value === undefined ? localize('cloudProjects.automations.history.showingAll', "Showing all runs.") : localize('cloudProjects.automations.history.showingStatus', "Showing {0} runs.", label));
+					this._render();
+				}, { secondary: value !== filter });
+			}
+		}
+		const shown = filter ? runs.runs.filter(run => (run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)) === filter) : runs.runs;
+		if (!shown.length) {
+			dom.append(history, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.history.noMatch', "No loaded runs match this filter.")));
+		}
 		const list = dom.append(history, dom.$('ul', { role: 'list' }));
-		for (const run of runs.runs) {
+		for (const run of shown) {
 			const row = dom.append(list, dom.$('li.run-row', { role: 'listitem' }));
 			dom.append(row, dom.$('span.run-status', undefined, run.blocked && !run.outcome ? describeRunStatus('blocked', undefined) : describeRunStatus(run.state, run.outcome)));
 			const started = formatTime(run.createdAt);
@@ -473,8 +613,8 @@ export class CloudProjectAutomationsView extends Disposable {
 		}
 	}
 
-	private async _run(automation: ICloudProjectAutomation): Promise<void> {
-		const result = await this._model.run(automation);
+	private async _run(automation: ICloudProjectAutomation, prompt?: string): Promise<void> {
+		const result = await this._model.run(automation, prompt);
 		if (result.status === CloudProjectsWriteStatus.Succeeded) {
 			status(localize('cloudProjects.automations.run.requested', "Run requested for {0}.", automation.name));
 		}

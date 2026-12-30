@@ -17,6 +17,9 @@ import {
 	ICloudProjectAutomationInput,
 	ICloudProjectAutomationOriginal,
 	ICloudProjectAutomationSelection,
+	ICloudProjectAutomationUsage,
+	ICloudProjectAutomationRevision,
+	ICloudProjectAutomationRevisionSummary,
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
@@ -177,6 +180,22 @@ export type CloudProjectAutomationHistoryState =
 	| { readonly kind: 'error'; readonly message: string }
 	| { readonly kind: 'ready'; readonly runs: readonly ICloudProjectAutomationRun[]; readonly exhausted: boolean; readonly details: ICloudProjectAutomationDetails | undefined };
 
+export type CloudProjectAutomationInsightsState =
+	| { readonly kind: 'loading' }
+	| { readonly kind: 'error'; readonly message: string }
+	| { readonly kind: 'ready'; readonly usage: ICloudProjectAutomationUsage };
+
+export type CloudProjectAutomationRevisionsState =
+	| { readonly kind: 'loading' }
+	| { readonly kind: 'error'; readonly message: string }
+	| { readonly kind: 'ready'; readonly revisions: readonly ICloudProjectAutomationRevisionSummary[]; readonly nextCursor: string | undefined; readonly partial: boolean; readonly loadingMore: boolean; readonly details: ReadonlyMap<string, ICloudProjectAutomationRevision | 'loading' | 'error'> };
+
+/** The number of days the insights of an automation cover. */
+export const AUTOMATION_INSIGHTS_DAYS = 14;
+
+/** The longest the extra instructions of one run may be, in bytes. */
+export const MAX_RUN_PROMPT_BYTES = MAX_AUTOMATION_PROMPT_BYTES;
+
 export type CloudProjectAutomationProposalDetailState =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'error'; readonly message: string }
@@ -198,6 +217,8 @@ export class CloudProjectAutomationsModel extends Disposable {
 	private _state: CloudProjectAutomationsState = { kind: 'loading' };
 	private _generation = 0;
 	private readonly _history = new Map<string, CloudProjectAutomationHistoryState>();
+	private readonly _insights = new Map<string, CloudProjectAutomationInsightsState>();
+	private readonly _revisions = new Map<string, CloudProjectAutomationRevisionsState>();
 	private readonly _historyGeneration = new Map<string, number>();
 	private readonly _proposalDetails = new Map<string, CloudProjectAutomationProposalDetailState>();
 	private readonly _busy = new Set<string>();
@@ -344,9 +365,87 @@ export class CloudProjectAutomationsModel extends Disposable {
 		return this._write(getAutomationKey(automation), label, commandId => guardConflict(() => this._provider.setEnabled(automation, enabled, commandId)));
 	}
 
-	/** Starts a run. After an unknown outcome the same request identifier is sent again, so the run starts at most once. */
-	async run(automation: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<void>> {
-		const result = await this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.run', "Running the automation"), requestId => guardConflict(() => this._provider.runNow(automation, requestId)));
+	getInsights(automation: ICloudProjectAutomation): CloudProjectAutomationInsightsState | undefined {
+		return this._insights.get(getAutomationKey(automation));
+	}
+
+	getRevisions(automation: ICloudProjectAutomation): CloudProjectAutomationRevisionsState | undefined {
+		return this._revisions.get(getAutomationKey(automation));
+	}
+
+	async loadInsights(automation: ICloudProjectAutomation): Promise<void> {
+		const key = getAutomationKey(automation);
+		this._insights.set(key, { kind: 'loading' });
+		this._onDidChange.fire();
+		let next: CloudProjectAutomationInsightsState;
+		try {
+			next = { kind: 'ready', usage: await this._provider.getUsage(automation, AUTOMATION_INSIGHTS_DAYS) };
+		} catch (error) {
+			next = { kind: 'error', message: errorMessage(error) };
+		}
+		if (!this._store.isDisposed) {
+			this._insights.set(key, next);
+			this._onDidChange.fire();
+		}
+	}
+
+	/** Loads the newest changes, or with `more` the next older page. */
+	async loadRevisions(automation: ICloudProjectAutomation, more = false): Promise<void> {
+		const key = getAutomationKey(automation);
+		const previous = this._revisions.get(key);
+		const base = more && previous?.kind === 'ready' ? previous : undefined;
+		this._revisions.set(key, base ? { ...base, loadingMore: true } : { kind: 'loading' });
+		this._onDidChange.fire();
+		let next: CloudProjectAutomationRevisionsState;
+		try {
+			const page = await this._provider.listRevisions(automation, base?.nextCursor);
+			const known = new Set(base?.revisions.map(revision => revision.revisionId));
+			next = { kind: 'ready', revisions: [...(base?.revisions ?? []), ...page.revisions.filter(revision => !known.has(revision.revisionId))], nextCursor: page.nextCursor, partial: page.partial || !!base?.partial, loadingMore: false, details: base?.details ?? new Map() };
+		} catch (error) {
+			next = base ? { ...base, loadingMore: false } : { kind: 'error', message: errorMessage(error) };
+			if (base) {
+				this._ui.showError(errorMessage(error));
+			}
+		}
+		if (!this._store.isDisposed) {
+			this._revisions.set(key, next);
+			this._onDidChange.fire();
+		}
+	}
+
+	/** Loads one past version in full, to show what it said. */
+	async loadRevision(automation: ICloudProjectAutomation, revisionId: string): Promise<void> {
+		const key = getAutomationKey(automation);
+		const state = this._revisions.get(key);
+		if (state?.kind !== 'ready') {
+			return;
+		}
+		const set = (value: ICloudProjectAutomationRevision | 'loading' | 'error') => {
+			const current = this._revisions.get(key);
+			if (current?.kind === 'ready' && !this._store.isDisposed) {
+				this._revisions.set(key, { ...current, details: new Map(current.details).set(revisionId, value) });
+				this._onDidChange.fire();
+			}
+		};
+		set('loading');
+		try {
+			set(await this._provider.getRevision(automation, revisionId));
+		} catch {
+			set('error');
+		}
+	}
+
+	/**
+	 * Starts a run, optionally with extra instructions for this run only. After an unknown outcome the same request
+	 * identifier, revision and instructions are sent again, so the run starts at most once.
+	 */
+	async run(automation: ICloudProjectAutomation, prompt?: string): Promise<CloudProjectsWriteResult<void>> {
+		const extra = prompt?.trim() || undefined;
+		if (extra && getUtf8ByteLength(extra) > MAX_RUN_PROMPT_BYTES) {
+			this._ui.showError(localize('cloudProjects.automations.run.promptTooLong', "The extra instructions can be at most {0} bytes long.", MAX_RUN_PROMPT_BYTES));
+			return { status: CloudProjectsWriteStatus.Failed };
+		}
+		const result = await this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.run', "Running the automation"), requestId => guardConflict(() => this._provider.runNow(automation, requestId, extra)));
 		if (result.status === CloudProjectsWriteStatus.Succeeded && this._history.has(getAutomationKey(automation))) {
 			await this.loadHistory(automation);
 		}

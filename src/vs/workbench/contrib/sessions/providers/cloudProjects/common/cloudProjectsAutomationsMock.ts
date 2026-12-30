@@ -18,6 +18,9 @@ import {
 	ICloudProjectAutomationRunsPage,
 	ICloudProjectAutomationStopResult,
 	ICloudProjectAutomationSelection,
+	ICloudProjectAutomationUsage,
+	ICloudProjectAutomationRevision,
+	ICloudProjectAutomationRevisionsPage,
 } from './cloudProjectsAutomationsTypes.js';
 
 interface IMockAutomation {
@@ -143,7 +146,26 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 		entry.automation = { ...entry.automation, enabled, generation: entry.automation.generation + 1 };
 	}
 
-	async runNow(automation: ICloudProjectAutomation, requestId: string): Promise<void> {
+	async getUsage(automation: ICloudProjectAutomation, _days: number): Promise<ICloudProjectAutomationUsage> {
+		const entry = this._find(automation.automationId);
+		return { runs: entry.runs.length, inputTokens: 120_000 * entry.runs.length, cacheReadTokens: 40_000 * entry.runs.length, outputTokens: 9_000 * entry.runs.length, aiCreditsNano: 250_000_000 * entry.runs.length };
+	}
+
+	async listRevisions(automation: ICloudProjectAutomation, cursor?: string): Promise<ICloudProjectAutomationRevisionsPage> {
+		const entry = this._find(automation.automationId);
+		const generation = entry.automation.generation;
+		const all = Array.from({ length: generation }, (_, index) => generation - index).map(number => ({ revisionId: `revision-${number}`, baseRevisionId: number > 1 ? `revision-${number - 1}` : undefined, createdAt: `2025-01-${String(10 + number).padStart(2, '0')}T09:00:00Z`, changedFields: number > 1 ? ['prompt'] : [] }));
+		const start = cursor ? Number(cursor) : 0;
+		const page = all.slice(start, start + 2);
+		return { revisions: page, nextCursor: start + 2 < all.length ? String(start + 2) : undefined, partial: false };
+	}
+
+	async getRevision(automation: ICloudProjectAutomation, revisionId: string): Promise<ICloudProjectAutomationRevision> {
+		const entry = this._find(automation.automationId);
+		return { revisionId, prompt: entry.prompt, triggers: entry.automation.triggers };
+	}
+
+	async runNow(automation: ICloudProjectAutomation, requestId: string, _prompt?: string): Promise<void> {
 		const entry = this._find(automation.automationId);
 		if (entry.runs.some(run => run.runId === `run-${requestId}`)) {
 			return;
