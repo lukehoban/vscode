@@ -12,7 +12,9 @@ import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataC
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { CloudProjectAutonomy, canRemoveCloudProjectRepository, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
-import { CloudProjectCondition, CloudProjectsModel, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
+import { getCloudProjectDefaultAutonomy } from '../../common/cloudProjectsAutonomy.js';
+import { parseCloudProjectsSharedProject } from '../../common/cloudProjectsShared.js';
+import { CloudProjectCondition, CloudProjectsModel, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, runCloudProjectsWrite, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 const project = (projectId: string, extra: Record<string, unknown> = {}) => ({
@@ -351,5 +353,23 @@ suite('Cloud Projects pins and recent projects', () => {
 			recent: ['p5', 'p11', 'p10', 'p9', 'p8', 'p7', 'p6', 'p4', 'p3', 'p2'],
 			listed: ['p5', 'p11'],
 		});
+	});
+});
+
+suite('Cloud Projects list details', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('a shared project has a link only when the service gave an https one', () => {
+		const link = (value: unknown) => parseCloudProjectsSharedProject({ id: 'p', name: 'n', link: value })?.link;
+		assert.deepStrictEqual([link('https://example.com/p'), link('javascript:alert(1)'), link('http://example.com'), link(undefined), link('not a url')], ['https://example.com/p', undefined, undefined, undefined, undefined]);
+	});
+
+	test('new projects start at Suggest, and the project that runs the others cannot be deleted', () => {
+		assert.deepStrictEqual({
+			defaultAutonomy: getCloudProjectDefaultAutonomy(),
+			ordinary: getCloudProjectActionAvailability(true, false).delete,
+			orchestrator: getCloudProjectActionAvailability(true, false, true).delete,
+		}, { defaultAutonomy: CloudProjectAutonomy.L1, ordinary: true, orchestrator: false });
 	});
 });

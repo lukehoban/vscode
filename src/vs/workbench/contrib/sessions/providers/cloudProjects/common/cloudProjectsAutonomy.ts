@@ -22,6 +22,11 @@ export function getCloudProjectAutonomyOptions(): readonly ICloudProjectAutonomy
 	];
 }
 
+/** The level a new project starts with: the one where sessions only suggest. */
+export function getCloudProjectDefaultAutonomy(): string {
+	return CloudProjectAutonomy.L1;
+}
+
 /** Names a level. A value the service adds later is shown as it is. */
 export function getCloudProjectAutonomyLabel(value: string): string {
 	return getCloudProjectAutonomyOptions().find(option => option.value === value)?.label ?? value;

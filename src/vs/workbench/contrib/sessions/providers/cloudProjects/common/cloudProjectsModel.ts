@@ -58,9 +58,9 @@ export interface ICloudProjectActionAvailability {
  * deleting one's own project, which stays available so a project can always be removed. Shared
  * projects are read-only for the person they are shared with.
  */
-export function getCloudProjectActionAvailability(writable: boolean, shared: boolean): ICloudProjectActionAvailability {
+export function getCloudProjectActionAvailability(writable: boolean, shared: boolean, orchestrator = false): ICloudProjectActionAvailability {
 	const canChange = writable && !shared;
-	return { create: writable, rename: canChange, appearance: canChange, repositories: canChange, stop: canChange, settings: canChange, delete: !shared };
+	return { create: writable, rename: canChange, appearance: canChange, repositories: canChange, stop: canChange, settings: canChange, delete: !shared && !orchestrator };
 }
 
 export interface ICloudProjectDetails {

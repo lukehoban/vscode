@@ -13,11 +13,12 @@ import { INotificationService } from '../../../../../platform/notification/commo
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { getCloudProjectAutonomyOptions } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
+import { getCloudProjectAutonomyOptions, getCloudProjectDefaultAutonomy } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
 import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
 import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
 import { ICloudProjectsPinState, parseCloudProjectIdList, recordOpenedCloudProject, togglePinnedCloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
@@ -45,6 +46,8 @@ export interface ICloudProjectsActionsService {
 	readonly onDidChangePins: Event<void>;
 	getPinState(): ICloudProjectsPinState;
 	togglePinned(project: ICloudProject): void;
+	/** Copies the project's web link when the service gave one. */
+	copyLink(project: ICloudProject): Promise<void>;
 	recordOpened(project: ICloudProject): void;
 }
 
@@ -70,6 +73,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		@IQuickInputService private readonly quickInputService: IQuickInputService,
 		@IDialogService private readonly dialogService: IDialogService,
 		@INotificationService private readonly notificationService: INotificationService,
+		@IClipboardService private readonly clipboardService: IClipboardService,
 		@IStorageService private readonly storageService: IStorageService,
 	) {
 		super();
@@ -81,6 +85,12 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 			pinned: parseCloudProjectIdList(this.storageService.get(PINNED_STORAGE_KEY, StorageScope.PROFILE)),
 			recent: parseCloudProjectIdList(this.storageService.get(RECENT_STORAGE_KEY, StorageScope.PROFILE)),
 		};
+	}
+
+	async copyLink(project: ICloudProject): Promise<void> {
+		if (project.link) {
+			await this.clipboardService.writeText(project.link);
+		}
 	}
 
 	togglePinned(project: ICloudProject): void {
@@ -143,9 +153,10 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!repositories || this._reportRepositoryProblem([], repositories)) {
 			return;
 		}
+		const autonomyItems = getCloudProjectAutonomyOptions().map(option => ({ label: option.label, value: option.value }));
 		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: string }>(
-			getCloudProjectAutonomyOptions().map(option => ({ label: option.label, value: option.value })),
-			{ title: localize('cloudProjects.create.autonomy', "How Much Should Sessions Do on Their Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently sessions act") },
+			autonomyItems,
+			{ activeItem: autonomyItems.find(item => item.value === getCloudProjectDefaultAutonomy()), title: localize('cloudProjects.create.autonomy', "How Much Should Sessions Do on Their Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently sessions act") },
 		);
 		if (!autonomy) {
 			return;
@@ -311,6 +322,11 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 
 	/** Deleting stays available when the account can't change projects. */
 	async deleteProject(project: ICloudProject): Promise<void> {
+		if (project.orchestrator) {
+			// The project that runs the others is never offered for deletion.
+			this.notificationService.info(localize('cloudProjects.delete.notAllowed', "This project can't be deleted."));
+			return;
+		}
 		const { confirmed } = await this.dialogService.confirm({
 			type: 'warning',
 			message: localize('cloudProjects.delete.message', "Delete this project?"),

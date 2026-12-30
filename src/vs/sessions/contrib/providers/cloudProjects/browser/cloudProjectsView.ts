@@ -400,7 +400,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			return;
 		}
 		const project = element.project;
-		const availability = getCloudProjectActionAvailability(this.cloudProjectsService.model.writable, element.shared);
+		const availability = getCloudProjectActionAvailability(this.cloudProjectsService.model.writable, element.shared, project.orchestrator === true);
 		const canChange = availability.rename;
 		const action = (id: string, label: string, run: () => Promise<void>, enabled = canChange): IAction => toAction({ id, label, enabled, run });
 		const pinned = this.actionsService.getPinState().pinned.includes(project.projectId);
@@ -413,6 +413,10 @@ export class CloudProjectsViewPane extends ViewPane {
 				}),
 				new Separator(),
 			]),
+			...(element.shared && project.link ? [
+				toAction({ id: 'cloudProjects.copyLink', label: localize('cloudProjects.action.copyLink', "Copy Link"), run: () => this.actionsService.copyLink(project) }),
+				new Separator(),
+			] : []),
 			action('cloudProjects.rename', localize('cloudProjects.action.rename', "Rename…"), () => this.actionsService.renameProject(project)),
 			action('cloudProjects.appearance', localize('cloudProjects.action.appearance', "Change Icon and Color…"), () => this.actionsService.changeAppearance(project)),
 			new Separator(),
