@@ -142,6 +142,64 @@ export class CloudProjectsApiClient {
 		return body as T;
 	}
 
+	/**
+	 * Reads a binary resource, stopping as soon as it is larger than `maxBytes` so an oversized body is never held in memory.
+	 * The content type is whatever the service declared; callers decide how far to trust it.
+	 */
+	async getBytes(path: string, maxBytes: number): Promise<{ readonly bytes: Uint8Array; readonly contentType: string | undefined }> {
+		const token = await this.getAccessToken();
+		const response = await this.fetcher(this._url(path), {
+			method: 'GET',
+			headers: { Accept: '*/*', Authorization: `Bearer ${token}` },
+		});
+		if (!response.ok) {
+			const { body } = await parseResponseBody(response);
+			throw createHttpError(response, body, false);
+		}
+		const tooLarge = () => new CloudProjectsApiError(
+			localize('cloudProjects.tooLarge', "This file is too large to open here."),
+			'content_too_large',
+			response.status,
+			false,
+		);
+		const declared = Number(response.headers.get('Content-Length'));
+		if (Number.isFinite(declared) && declared > maxBytes) {
+			await response.body?.cancel();
+			throw tooLarge();
+		}
+		const chunks: Uint8Array[] = [];
+		let total = 0;
+		const reader = response.body?.getReader();
+		if (reader) {
+			for (; ;) {
+				const { done, value } = await reader.read();
+				if (done) {
+					break;
+				}
+				total += value.byteLength;
+				if (total > maxBytes) {
+					await reader.cancel();
+					throw tooLarge();
+				}
+				chunks.push(value);
+			}
+		} else {
+			const whole = new Uint8Array(await response.arrayBuffer());
+			if (whole.byteLength > maxBytes) {
+				throw tooLarge();
+			}
+			chunks.push(whole);
+			total = whole.byteLength;
+		}
+		const bytes = new Uint8Array(total);
+		let offset = 0;
+		for (const chunk of chunks) {
+			bytes.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		return { bytes, contentType: response.headers.get('Content-Type') ?? undefined };
+	}
+
 	/** Reads a resource together with its `ETag`, which a later conditional write sends as `If-Match`. */
 	async getWithEtag<T>(path: string): Promise<{ readonly body: T; readonly etag: string | undefined }> {
 		const token = await this.getAccessToken();

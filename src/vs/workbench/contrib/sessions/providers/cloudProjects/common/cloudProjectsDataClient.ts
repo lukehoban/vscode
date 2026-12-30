@@ -10,10 +10,8 @@ import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	CloudProjectInboxState,
 	filterCoordinatorWorkers,
-	ICloudProjectActivityRow,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
-	ICloudProjectLibraryItem,
 	ICloudProjectMemory,
 	ICloudProjectSessionSummary,
 	ICloudProjectSettings,
@@ -25,11 +23,9 @@ import {
 	ICloudProjectsUserGrant,
 	ICloudProjectWorkerLimit,
 	isCloudProjectSessionRunning,
-	parseCloudProjectActivityPage,
 	parseCloudProjectCommandResult,
 	parseCloudProjectInboxEntry,
 	parseCloudProjectInboxEntryEnvelope,
-	parseCloudProjectLibraryPage,
 	parseCloudProjectMemory,
 	parseCloudProjectSessionSummary,
 	parseCloudProjectSettings,
@@ -65,12 +61,6 @@ export interface ICloudProjectsInboxSettleResult {
 	readonly released: boolean;
 }
 
-export interface ICloudProjectsListActivityOptions {
-	readonly limit?: number;
-	/** Upper bound on pages fetched; a page may hold more rows than `limit`. */
-	readonly maxPages?: number;
-	readonly maxItems?: number;
-}
 
 export interface ICloudProjectsStopOptions extends ICloudProjectsWriteRequestOptions {
 	/** Sessions with a running turn; stopping a project does not cancel them. */
@@ -96,12 +86,6 @@ export interface ICloudProjectsDataProvider {
 	respondToInboxEntry(itemId: string, response: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult>;
 	replyToInboxEntry(itemId: string, text: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	snoozeInboxEntry(itemId: string, until: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult>;
-
-	// Overview and library
-	listActivityPage(projectId: string, page?: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectActivityRow>>;
-	listActivityRows(projectId: string, options?: ICloudProjectsListActivityOptions): Promise<readonly ICloudProjectActivityRow[]>;
-	listLibraryPage(projectId: string, page?: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectLibraryItem>>;
-
 
 	// Settings
 	getProjectSettings(projectId: string): Promise<ICloudProjectSettings>;
@@ -251,36 +235,6 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 			result = evaluate(item);
 		}
 		return result ?? { item, settled: false, released: false };
-	}
-
-	//#endregion
-
-	//#region Overview and library
-
-	async listActivityPage(projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectActivityRow>> {
-		return parseCloudProjectActivityPage(await this._api.get<unknown>(cloudProjectsPaths.activity(projectId, page)));
-	}
-
-	/** Pages on `nextCursor`, never on the row count: the first page can hold more rows than `limit`. */
-	async listActivityRows(projectId: string, options: ICloudProjectsListActivityOptions = {}): Promise<readonly ICloudProjectActivityRow[]> {
-		const rows: ICloudProjectActivityRow[] = [];
-		const seenCursors = new Set<string>();
-		let cursor: string | undefined;
-		const maxPages = options.maxPages ?? defaultActivityMaxPages;
-		for (let pages = 0; pages < maxPages; pages++) {
-			const page = await this.listActivityPage(projectId, { limit: options.limit, cursor });
-			rows.push(...page.items);
-			if (!page.nextCursor || seenCursors.has(page.nextCursor) || (options.maxItems !== undefined && rows.length >= options.maxItems)) {
-				break;
-			}
-			seenCursors.add(page.nextCursor);
-			cursor = page.nextCursor;
-		}
-		return options.maxItems !== undefined ? rows.slice(0, options.maxItems) : rows;
-	}
-
-	async listLibraryPage(projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectLibraryItem>> {
-		return parseCloudProjectLibraryPage(await this._api.get<unknown>(cloudProjectsPaths.outputs(projectId, page)));
 	}
 
 	//#endregion

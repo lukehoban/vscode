@@ -13,9 +13,7 @@ import {
 	isCloudProjectsInboxDeliveryFailed,
 	isCloudProjectsPreconditionFailed,
 	nextCloudProjectsCommandId,
-	parseCloudProjectActivityPage,
 	parseCloudProjectInboxEntry,
-	parseCloudProjectLibraryPage,
 	parseCloudProjectSessionSummary,
 	parseCloudProjectSettings,
 	sanitizeGitHubUrl,
@@ -51,26 +49,7 @@ function createClient(respond: (request: IRecordedRequest, requests: IRecordedRe
 suite('Cloud Projects data layer', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	test('one malformed entry does not drop the rest of a list', () => {
-		const page = parseCloudProjectActivityPage({
-			items: [
-				{ id: 'a', text: 'First', links: [{ url: 'https://github.com/octo/r/pull/1' }, { url: 'javascript:alert(1)' }, 7] },
-				{ id: 5 },
-				'nope',
-				{ id: 'b', summary: 'Second\u0000 row', issues: [{ url: 'https://github.com/octo/r/issues/2', number: 2 }] },
-			],
-			nextCursor: 'next',
-		});
-		assert.deepStrictEqual(page, {
-			items: [
-				{ activityId: 'a', kind: undefined, text: 'First', sessionId: undefined, createdAt: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: undefined, repository: undefined }] },
-				{ activityId: 'b', kind: undefined, text: 'Second row', sessionId: undefined, createdAt: undefined, links: [{ kind: 'issue', url: 'https://github.com/octo/r/issues/2', title: undefined, number: 2, repository: undefined }] },
-			],
-			nextCursor: 'next',
-		});
-	});
-
-	test('only GitHub URLs are exposed for inbox actions and library items', () => {
+	test('only GitHub URLs are exposed for inbox actions', () => {
 		assert.deepStrictEqual([
 			sanitizeGitHubUrl('https://github.com/octo/r/pull/1'),
 			sanitizeGitHubUrl('http://github.com/octo/r'),
@@ -85,9 +64,6 @@ suite('Cloud Projects data layer', () => {
 			],
 		});
 		assert.deepStrictEqual(entry?.actions, [{ kind: 'merge', url: 'https://github.com/octo/r/pull/1' }]);
-
-		const library = parseCloudProjectLibraryPage({ outputs: [{ id: 'o', title: 'Out', url: 'https://example.com/x' }], artifacts: [{ artifactId: 'a', name: 'Report', size: 5 }] });
-		assert.deepStrictEqual(library.items.map(item => [item.id, item.kind, item.url, item.bytes]), [['o', 'output', undefined, undefined], ['a', 'artifact', undefined, 5]]);
 	});
 
 	test('workers are the sessions whose parent is the coordinator', () => {
@@ -109,19 +85,6 @@ suite('Cloud Projects data layer', () => {
 			cloudProjectsPaths.sessions('archived', { cursor: 'a b' }),
 			cloudProjectsPaths.automationRuns('p', 'a'),
 		], ['inbox/projects/p%2F1?state=open', 'sessions?view=archived&cursor=a%20b', 'repositories/p/automations/a/runs']);
-	});
-
-	test('activity paging follows nextCursor even when a page exceeds the limit', async () => {
-		const { client, requests } = createClient(request => request.url.includes('cursor=c2')
-			? json({ items: [{ id: '4', text: 'd' }] })
-			: request.url.includes('cursor=c1')
-				? json({ items: [{ id: '3', text: 'c' }], nextCursor: 'c2' })
-				: json({ items: [{ id: '1', text: 'a' }, { id: '2', text: 'b' }, { id: 'x', text: 'extra' }], nextCursor: 'c1' }));
-		const rows = await client.listActivityRows('p', { limit: 1 });
-		assert.deepStrictEqual({ ids: rows.map(row => row.activityId), urls: requests.map(request => request.url) }, {
-			ids: ['1', '2', 'x', '3', '4'],
-			urls: ['projects/p/activity?limit=1', 'projects/p/activity?limit=1&cursor=c1', 'projects/p/activity?limit=1&cursor=c2'],
-		});
 	});
 
 	test('an accepted answer is re-read at 2, 4, 8 and 16 seconds until resolved', async () => {
