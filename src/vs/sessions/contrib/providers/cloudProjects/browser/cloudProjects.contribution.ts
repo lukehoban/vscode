@@ -79,7 +79,7 @@ registerAction2(class RefreshCloudProjectsAction extends Action2 {
 	}
 });
 
-/** Shows a project's coordinator conversation when the tree asks for it. Reading a conversation never starts a sandbox. */
+/** Shows a project's coordinator or worker conversation when the tree asks for it. Reading a conversation never starts a sandbox. */
 class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'sessions.contrib.cloudProjectsCoordinatorOpener';
@@ -90,10 +90,8 @@ class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchCon
 	) {
 		super();
 		this._register(cloudProjectsService.onDidRequestOpenSession(request => {
-			if (request.project.coordinator?.sessionId === request.sessionId) {
-				void chatWidgetService.openSession(getCloudProjectsCoordinatorResource(request.sessionId), ChatViewPaneTarget);
-			}
-			// Worker sessions are opened by the worker sessions slice through the same request.
+			// Coordinator and worker conversations share the chat resource; opening one only reads it.
+			void chatWidgetService.openSession(getCloudProjectsCoordinatorResource(request.sessionId), ChatViewPaneTarget);
 		}));
 	}
 }

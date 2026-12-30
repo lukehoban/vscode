@@ -24,7 +24,8 @@ import { CloudProjectsWriteOutcome } from '../common/cloudProjectsViewModelBase.
 import { CloudProjectsWorkersModel } from '../common/cloudProjectsWorkersModel.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
 
-const INBOX_SECTION_ID = 'cloudProjects.inbox';
+/** The tree shows the inbox row, with its open count, and opens the section with this identifier. */
+const INBOX_SECTION_ID = 'inbox';
 const WORKERS_SECTION_ID = 'cloudProjects.workers';
 
 interface IValueItem<T> extends IQuickPickItem {
@@ -95,7 +96,7 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 			open: project => void this._openInbox(project),
 		}));
 		store.add(this._cloudProjectsService.registerSection({
-			id: WORKERS_SECTION_ID, label: localize('cloudProjects.workers', "Workers"), icon: Codicon.organization, order: 20,
+			id: WORKERS_SECTION_ID, label: localize('cloudProjects.workers', "Manage Workers"), icon: Codicon.organization, order: 20,
 			open: project => void this._openWorkers(project),
 		}));
 	}
@@ -152,6 +153,8 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 			}
 		} finally {
 			model.dispose();
+			// Answers and snoozes change the count the tree shows.
+			void this._cloudProjectsService.model.refresh();
 		}
 	}
 
