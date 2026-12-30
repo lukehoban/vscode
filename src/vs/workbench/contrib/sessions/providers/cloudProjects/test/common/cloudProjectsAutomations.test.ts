@@ -735,7 +735,10 @@ suite('Cloud Projects automations', () => {
 		test('an older load of the outputs never replaces a newer one', async () => {
 			const mock = new CloudProjectAutomationsMock();
 			const releases: (() => void)[] = [];
-			mock.getRunOutputs = (_automation, _run) => new Promise(resolve => releases.push(() => resolve({ outputs: [{ title: `answer ${releases.length}` }], truncated: false })));
+			mock.getRunOutputs = (_automation, _run) => {
+				const index = releases.length + 1;
+				return new Promise(resolve => releases.push(() => resolve({ outputs: [{ title: `answer ${index}` }], truncated: false })));
+			};
 			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, new TestUi());
 			await model.refresh();
 			const automation = (model.state as Extract<typeof model.state, { kind: 'ready' }>).automations[0];
