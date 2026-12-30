@@ -115,13 +115,14 @@ export function buildCloudProjectAutomationSaveBody(request: ICloudProjectAutoma
 	};
 	const triggers = input.triggers.map(toWireTrigger);
 	// A change sends only what differs, so what was not touched keeps its stored value.
-	if (!automation || input.name !== automation.name) {
+	// Everything is compared with the values the form was opened with, so a change made elsewhere meanwhile is not overwritten.
+	if (!automation || input.name !== (original?.name ?? automation.name)) {
 		body.name = input.name;
 	}
 	if (!automation || original?.prompt === undefined || input.prompt !== original.prompt) {
 		body.prompt = input.prompt;
 	}
-	if (!automation || JSON.stringify(triggers) !== JSON.stringify(automation.triggers.map(toWireTrigger))) {
+	if (!automation || JSON.stringify(triggers) !== JSON.stringify((original?.triggers ?? automation.triggers).map(toWireTrigger))) {
 		body.triggers = triggers;
 	}
 	// Without the original values, whatever was chosen is sent.
@@ -240,7 +241,7 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 	}
 
 	async getProjectSelection(projectId: string): Promise<ICloudProjectAutomationSelection> {
-		return parseCloudProjectAutomationSelection(await this._api.write<unknown>(cloudProjectsPaths.projectSelectorsPreview(projectId), {}, { idField: 'none' }));
+		return parseCloudProjectAutomationSelection(await this._api.write<unknown>(cloudProjectsPaths.projectSelectorsPreview(projectId), {}, { idField: 'none' }), projectId);
 	}
 
 	async getAutomation(repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails> {

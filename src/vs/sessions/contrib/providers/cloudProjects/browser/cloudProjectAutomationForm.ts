@@ -13,7 +13,7 @@ import { localize } from '../../../../../nls.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation, withCloudProjectScheduleCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { describeCloudProjectCron, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 
 const keepModel = '\u0000keep';
@@ -36,11 +36,6 @@ export interface ICloudProjectAutomationFormCallbacks {
 	/** The events that can start an automation; the event picker is left out when this is absent or empty. */
 	getTriggerCatalog?(): Promise<readonly ICloudProjectTriggerCatalogEntry[]>;
 	cancel(): void;
-}
-
-/** A schedule changed in the form keeps the other fields it was read with; only its expression is replaced. */
-function withCron(raw: unknown, cron: string): unknown {
-	return raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw, cron } : undefined;
 }
 
 /** The form to create or edit one automation. Everything it shows is set as text, never as markup. */
@@ -378,7 +373,7 @@ export class CloudProjectAutomationForm extends Disposable {
 
 	private _collect(): ICloudProjectAutomationInput {
 		const triggers: CloudProjectAutomationTrigger[] = [
-			...this._schedules.map((row): CloudProjectAutomationTrigger => row.trigger?.kind === 'schedule' && row.trigger.cron === row.input.value.trim() ? row.trigger : { kind: 'schedule', cron: row.input.value.trim(), raw: withCron(row.trigger?.raw, row.input.value.trim()) }),
+			...this._schedules.map((row): CloudProjectAutomationTrigger => row.trigger?.kind === 'schedule' && row.trigger.cron === row.input.value.trim() ? row.trigger : { kind: 'schedule', cron: row.input.value.trim(), raw: withCloudProjectScheduleCron(row.trigger?.raw, row.input.value.trim()) }),
 			...this._eventTriggers,
 			...this._otherTriggers,
 		];

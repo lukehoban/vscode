@@ -67,9 +67,9 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 				}
 				entry.automation = this._toAutomation(request.definitionId, request.input, entry.automation.generation + 1, entry.automation);
 				entry.prompt = request.input.prompt;
-				entry.reasoningEffort = request.input.reasoningEffort ?? entry.reasoningEffort;
+				entry.reasoningEffort = request.input.modelId === '' ? undefined : request.input.reasoningEffort ?? entry.reasoningEffort;
 			} else {
-				this._automations.push({ automation: this._toAutomation(request.definitionId, request.input, 1), prompt: request.input.prompt, runs: [] });
+				this._automations.push({ automation: this._toAutomation(request.definitionId, request.input, 1), prompt: request.input.prompt, reasoningEffort: request.input.modelId ? request.input.reasoningEffort : undefined, runs: [] });
 			}
 			this._appliedCommands.add(request.commandId);
 		},
@@ -123,7 +123,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 	}
 
 	async getProjectSelection(_projectId: string): Promise<ICloudProjectAutomationSelection> {
-		return { members: new Set(this._automations.map(entry => getAutomationKey(entry.automation))), partial: false, tags: [] };
+		return { members: new Set(this._automations.map(entry => getAutomationKey(entry.automation))), partial: false, tags: [], includesProjectTag: true };
 	}
 
 	async getAutomation(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails> {

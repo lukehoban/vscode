@@ -322,34 +322,63 @@ export interface ICloudProjectTriggerValidation {
 
 /** Which automations belong to a project, as the service decides it. */
 export interface ICloudProjectAutomationSelection {
-	/** The automations of the project, as `repositoryId/automationId`. */
-	readonly members: ReadonlySet<string>;
+	/** The automations of the project, as `repositoryId/automationId`. Absent when the answer could not be read, so nothing can be told about membership. */
+	readonly members: ReadonlySet<string> | undefined;
 	/** Whether the service could not read everything, so the list is incomplete. */
 	readonly partial: boolean;
-	/** The tags a new automation gets, or empty when the selectors are not plain tags. */
+	/** The tags a new automation gets: only plain tags of the selectors. Empty when none of them is one. */
 	readonly tags: readonly string[];
+	/** Whether the selectors include the project's own tag, which is then a valid tag for a new automation. */
+	readonly includesProjectTag: boolean;
 }
 
-/** Reads the preview of a project's selectors. */
-export function parseCloudProjectAutomationSelection(value: unknown): ICloudProjectAutomationSelection {
+const plainTag = /^[\w.\-/:]+(?:=[\w.\-/:]+)?$/u;
+
+/** Reads the preview of a project's selectors. Selectors can be expressions; only a plain `key`, `key=value` or `project:<id>` term is usable as a tag. */
+export function parseCloudProjectAutomationSelection(value: unknown, projectId?: string): ICloudProjectAutomationSelection {
 	const record = asRecord(value);
-	const members = new Set<string>();
-	for (const item of Array.isArray(record?.automations) ? record.automations : []) {
-		const entry = asRecord(item);
-		const repositoryId = asRepositoryId(entry?.repositoryId);
-		const automationId = asString(entry?.automationId);
-		if (repositoryId && automationId) {
-			members.add(`${repositoryId}/${automationId}`);
+	let members: Set<string> | undefined;
+	if (Array.isArray(record?.automations)) {
+		members = new Set<string>();
+		for (const item of record.automations) {
+			const entry = asRecord(item);
+			const repositoryId = asRepositoryId(entry?.repositoryId);
+			const automationId = asString(entry?.automationId);
+			if (repositoryId && automationId) {
+				members.add(`${repositoryId}/${automationId}`);
+			}
 		}
 	}
-	const selectors = Array.isArray(record?.selectors) ? record.selectors : Array.isArray(record?.defaultSelectors) ? record.defaultSelectors : [];
-	const tags = selectors.map(selector => asString(selector) ?? asString(asRecord(selector)?.tag));
+	const selectors = Array.isArray(record?.selectors) && record.selectors.length ? record.selectors : Array.isArray(record?.defaultSelectors) ? record.defaultSelectors : [];
+	const expressions = selectors.flatMap(selector => asString(selector) ?? asString(asRecord(selector)?.tag) ?? []).map(selector => selector.trim());
+	const tags = expressions.filter(expression => plainTag.test(expression));
+	const ownTag = projectId ? `project:${projectId}` : undefined;
 	return {
 		members,
 		partial: record?.partial === true,
-		// Selectors that are not all plain tags cannot be sent as tags.
-		tags: tags.length && tags.every((tag): tag is string => !!tag) ? tags : [],
+		tags,
+		includesProjectTag: !!ownTag && expressions.some(expression => expression.split(',').some(term => term.trim() === ownTag)),
 	};
+}
+
+/** A schedule changed in the form keeps the other fields it was read with; only its expression is replaced. */
+export function withCloudProjectScheduleCron(raw: unknown, cron: string): unknown {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return undefined;
+	}
+	// The new expression goes back to the field it was read from, so no stale second value is left.
+	const record = raw as Record<string, unknown>;
+	const schedule = record.schedule && typeof record.schedule === 'object' && !Array.isArray(record.schedule) ? record.schedule as Record<string, unknown> : undefined;
+	if (typeof record.cron === 'string' && record.cron) {
+		return { ...record, cron };
+	}
+	if (typeof record.expression === 'string' && record.expression) {
+		return { ...record, expression: cron };
+	}
+	if (typeof schedule?.cron === 'string' && schedule.cron) {
+		return { ...record, schedule: { ...schedule, cron } };
+	}
+	return { ...record, cron };
 }
 
 /** One request to create or change an automation. The ids are kept by the caller so a repeat of the same form is the same request. */
@@ -369,6 +398,8 @@ export interface ICloudProjectAutomationSaveRequest {
 
 /** The values of an automation as they were read for editing. */
 export interface ICloudProjectAutomationOriginal {
+	readonly name?: string;
+	readonly triggers?: readonly CloudProjectAutomationTrigger[];
 	readonly prompt?: string;
 	readonly modelId?: string;
 	readonly reasoningEffort?: string;

@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -205,10 +205,49 @@ suite('Cloud Projects automations', () => {
 			}
 		});
 
-		test('the selectors preview decides membership, tags and whether the list is partial', () => {
-			const selection = parseCloudProjectAutomationSelection({ automations: [{ repositoryId: '7', automationId: 'a1' }], selectors: [{ tag: 'team:x' }], partial: true });
-			assert.deepStrictEqual({ members: [...selection.members], partial: selection.partial, tags: selection.tags }, { members: ['7/a1'], partial: true, tags: ['team:x'] });
-			assert.deepStrictEqual(parseCloudProjectAutomationSelection({ selectors: [{ labels: ['a'] }] }).tags, []);
+		test('only plain selector terms become tags, and empty selectors fall back to the defaults', () => {
+			const selection = parseCloudProjectAutomationSelection({ automations: [{ repositoryId: '7', automationId: 'a1' }], selectors: [{ tag: 'team:x' }, '!k', 'k!=v', 'k in (a,b)', 'a,b', 'env=prod', 'plain'], partial: true }, 'p1');
+			assert.deepStrictEqual({ members: [...selection.members!], partial: selection.partial, tags: selection.tags }, { members: ['7/a1'], partial: true, tags: ['team:x', 'env=prod', 'plain'] });
+			assert.deepStrictEqual(parseCloudProjectAutomationSelection({ automations: [], selectors: [], defaultSelectors: ['project:p1'] }, 'p1').tags, ['project:p1']);
+			const expression = parseCloudProjectAutomationSelection({ automations: [], selectors: ['project:p1,x!=y'] }, 'p1');
+			assert.deepStrictEqual({ tags: expression.tags, own: expression.includesProjectTag }, { tags: [], own: true });
+		});
+
+		test('a new automation is refused when the selectors give no usable tag', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const sent: unknown[] = [];
+			const provider: ICloudProjectAutomationsProvider = Object.assign(Object.create(mock), {
+				getProjectSelection: async () => parseCloudProjectAutomationSelection({ automations: [], selectors: ['!k'] }, 'p'),
+				authoring: { ...mock.authoring, save: async (request: unknown) => { sent.push(request); } },
+			});
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], provider, new TestUi());
+			await model.refresh();
+			assert.notStrictEqual((await model.save(input)).status, CloudProjectsWriteStatus.Succeeded);
+			assert.strictEqual(sent.length, 0);
+			model.dispose();
+		});
+
+		test('an unreadable preview never hides the list silently', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const provider: ICloudProjectAutomationsProvider = Object.assign(Object.create(mock), { getProjectSelection: async () => parseCloudProjectAutomationSelection({}, 'p') });
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], provider, new TestUi());
+			await model.refresh();
+			const state = model.state as { automations: readonly unknown[]; partial: boolean };
+			assert.deepStrictEqual({ some: state.automations.length > 0, partial: state.partial }, { some: true, partial: true });
+			model.dispose();
+		});
+
+		test('an edited cron is written back to the field it was read from', () => {
+			assert.deepStrictEqual(withCloudProjectScheduleCron({ event: 'cron', expression: '0 9 * * 1', x: 1 }, '5 4 * * *'), { event: 'cron', expression: '5 4 * * *', x: 1 });
+			assert.deepStrictEqual(withCloudProjectScheduleCron({ schedule: { cron: '0 9 * * 1', tz: 'u' } }, '5 4 * * *'), { schedule: { cron: '5 4 * * *', tz: 'u' } });
+			assert.deepStrictEqual(withCloudProjectScheduleCron({ event: 'cron', cron: '0 9 * * 1', x: 1 }, '5 4 * * *'), { event: 'cron', cron: '5 4 * * *', x: 1 });
+		});
+
+		test('after a conflict only what the person edited is sent, measured against the opened form', () => {
+			const opened = { name: 'Weekly', triggers: existing.triggers, prompt: 'Old' };
+			const refreshed = { ...existing, name: 'Renamed elsewhere', triggers: [{ kind: 'schedule' as const, cron: '1 1 * * *' }], generation: 9 };
+			const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'a1', projectId: 'p', input: { ...input, name: 'Weekly', prompt: 'Mine', triggers: existing.triggers }, automation: refreshed, original: opened });
+			assert.deepStrictEqual(body, { commandId: 'c', definitionId: 'a1', expectedGeneration: 9, prompt: 'Mine' });
 		});
 
 		test('limits are counted in bytes', () => {

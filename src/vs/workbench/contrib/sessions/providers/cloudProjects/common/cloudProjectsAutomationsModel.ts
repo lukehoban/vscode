@@ -16,6 +16,7 @@ import {
 	ICloudProjectAutomationDetails,
 	ICloudProjectAutomationInput,
 	ICloudProjectAutomationOriginal,
+	ICloudProjectAutomationSelection,
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
@@ -200,7 +201,8 @@ export class CloudProjectAutomationsModel extends Disposable {
 	private readonly _historyGeneration = new Map<string, number>();
 	private readonly _proposalDetails = new Map<string, CloudProjectAutomationProposalDetailState>();
 	private readonly _busy = new Set<string>();
-	private _selectionTags: readonly string[] | undefined;
+	/** What the last read of the selectors said, when it could be read. */
+	private _selection: ICloudProjectAutomationSelection | undefined;
 	/** The command of the last save of each automation, kept so that the same values are sent as the same command. */
 	private readonly _commands = new Map<string, { readonly signature: string; readonly commandId: string; readonly definitionId: string }>();
 
@@ -276,7 +278,8 @@ export class CloudProjectAutomationsModel extends Disposable {
 		if (generation !== this._generation || this._store.isDisposed) {
 			return;
 		}
-		this._selectionTags = selection.status === 'fulfilled' ? selection.value?.tags : undefined;
+		this._selection = selection.status === 'fulfilled' ? selection.value : undefined;
+		const members = selection.status === 'fulfilled' && selection.value ? selection.value.members : undefined;
 		if (automations.status === 'rejected') {
 			this._setState(classifyCloudProjectsError(automations.reason) === CloudProjectErrorKind.NotAuthorized
 				? { kind: 'notAuthorized' }
@@ -285,9 +288,9 @@ export class CloudProjectAutomationsModel extends Disposable {
 		}
 		this._setState({
 			kind: 'ready',
-			automations: selection.status === 'fulfilled' && selection.value ? automations.value.automations.filter(automation => selection.value!.members.has(getAutomationKey(automation))) : automations.value.automations,
+			automations: members ? automations.value.automations.filter(automation => members.has(getAutomationKey(automation))) : automations.value.automations,
 			// Without the project's own list, the list cannot be told apart from other automations.
-			partial: automations.value.partial || selection.status === 'rejected' || (selection.status === 'fulfilled' && !!selection.value?.partial),
+			partial: automations.value.partial || !members || (selection.status === 'fulfilled' && !!selection.value?.partial),
 			executionEnabled: automations.value.executionEnabled,
 			proposals: proposals.status === 'fulfilled' ? proposals.value.proposals : [],
 			proposalsUnavailable: proposals.status === 'rejected',
@@ -396,8 +399,15 @@ export class CloudProjectAutomationsModel extends Disposable {
 			this._commands.set(key, command);
 		}
 		const { commandId, definitionId } = command;
+		const tags = this._selection?.tags.length ? this._selection.tags : undefined;
+		const tagsRefused = !automation && !!this._selection?.members && !tags && !this._selection.includesProjectTag;
 		const label = automation ? localize('cloudProjects.automations.action.update', "Saving the automation") : localize('cloudProjects.automations.action.create', "Creating the automation");
-		return this._write(key, label, id => guardSave(() => authoring.save({ commandId: id, definitionId, projectId: this.projectId, input, automation, original, tags: this._selectionTags })), commandId).then(result => {
+		return this._write(key, label, id => guardSave(async () => {
+			if (tagsRefused) {
+				throw new CloudProjectsApiError(localize('cloudProjects.automations.save.noTags', "This project's selectors cannot be turned into tags for a new automation, so it was not created."), 'automation_tags_unavailable', 409, false);
+			}
+			return authoring.save({ commandId: id, definitionId, projectId: this.projectId, input, automation, original, tags });
+		}), commandId).then(result => {
 			if (result.status === CloudProjectsWriteStatus.Succeeded) {
 				this._commands.delete(key);
 			}

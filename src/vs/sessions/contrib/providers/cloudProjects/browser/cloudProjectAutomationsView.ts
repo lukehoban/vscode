@@ -163,7 +163,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		if (automation) {
 			try {
 				const details = await this._cloudProjectsService.automations.getAutomation(automation.repositoryId, automation.automationId);
-				original = { prompt: details.prompt, modelId: details.modelId, reasoningEffort: details.reasoningEffort };
+				original = { name: automation.name, triggers: automation.triggers, prompt: details.prompt, modelId: details.modelId, reasoningEffort: details.reasoningEffort };
 			} catch (error) {
 				this._notificationService.error(error instanceof Error ? error.message : String(error));
 				return;
