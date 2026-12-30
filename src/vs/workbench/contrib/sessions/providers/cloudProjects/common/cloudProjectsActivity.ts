@@ -215,12 +215,13 @@ export function isHiddenCloudProjectActivity(session: ICloudProjectActivitySessi
  * What a session did, in words, from the fields the response has: the state of its item, then the outcome of its latest run.
  * `undefined` means no field says more than the status, so the status label stays.
  */
-export function getCloudProjectActivityOutcome(session: ICloudProjectActivitySession): string | undefined {
+export function getCloudProjectActivityOutcome(session: ICloudProjectActivitySession, openedBySession = false): string | undefined {
 	const itemState = session.item?.state?.toLowerCase().replace(/[\s-]+/gu, '_');
 	const isPullRequest = /pull/iu.test(session.item?.kind ?? '');
 	switch (itemState) {
 		case 'merged': return localize('cloudProjects.activity.merged', "Merged");
-		case 'open': case 'opened': return localize('cloudProjects.activity.opened', "Opened");
+		// An open item may have been opened by somebody else, so "Opened" needs a sign that this session did it.
+		case 'open': case 'opened': return openedBySession ? localize('cloudProjects.activity.opened', "Opened") : undefined;
 		case 'not_planned': case 'closed_as_not_planned': return localize('cloudProjects.activity.notPlanned', "Closed as not planned");
 		case 'closed': return isPullRequest ? localize('cloudProjects.activity.closedWithoutMerging', "Closed without merging") : localize('cloudProjects.activity.closed', "Closed");
 	}
@@ -243,15 +244,15 @@ export interface ICloudProjectActivityRow {
 	readonly runs?: number;
 }
 
-function hasNothingToShow(session: ICloudProjectActivitySession): boolean {
-	return getCloudProjectWorkerStatus(session.status, session.state) === CloudProjectWorkerStatus.Completed && !session.item && session.linkedItems.length === 0 && !session.error && getCloudProjectActivityOutcome(session) === undefined;
+function hasNothingToShow(session: ICloudProjectActivitySession, openedBySession: boolean): boolean {
+	return getCloudProjectWorkerStatus(session.status, session.state) === CloudProjectWorkerStatus.Completed && !session.item && session.linkedItems.length === 0 && !session.error && getCloudProjectActivityOutcome(session, openedBySession) === undefined;
 }
 
 /**
- * The rows of the activity. Finished runs of an automation with nothing to show become one row per automation, such as
+ * The rows of the activity. `openedBySessionIds` are the sessions an output shows opened their item. Finished runs of an automation with nothing to show become one row per automation, such as
  * "Completed · name · 3 runs"; the others are one row per session. Hidden events are dropped.
  */
-export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActivitySession[]): readonly ICloudProjectActivityRow[] {
+export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActivitySession[], openedBySessionIds: ReadonlySet<string> = new Set()): readonly ICloudProjectActivityRow[] {
 	const rows: ICloudProjectActivityRow[] = [];
 	const folded = new Map<string, { row: ICloudProjectActivityRow; runs: number }>();
 	for (const session of sortCloudProjectActivity(sessions)) {
@@ -259,7 +260,8 @@ export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActi
 			continue;
 		}
 		const automation = session.groupName && /automation/iu.test(session.groupKind ?? '') ? getCloudProjectAutomationName(session.groupName) : undefined;
-		if (automation && hasNothingToShow(session)) {
+		const opened = openedBySessionIds.has(session.sessionId);
+		if (automation && hasNothingToShow(session, opened)) {
 			const existing = folded.get(automation);
 			if (existing) {
 				existing.runs++;
@@ -270,7 +272,7 @@ export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActi
 			rows.push(entry.row);
 			continue;
 		}
-		const outcome = getCloudProjectActivityOutcome(session);
+		const outcome = getCloudProjectActivityOutcome(session, opened);
 		const status = describeCloudProjectWorkerStatus(session.status, session.state);
 		const number = session.item?.number ? `#${session.item.number}` : undefined;
 		const isRunning = [CloudProjectWorkerStatus.Running, CloudProjectWorkerStatus.Starting, CloudProjectWorkerStatus.WaitingForAnswer].includes(getCloudProjectWorkerStatus(session.status, session.state));

@@ -23,7 +23,7 @@ import {
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
-import { CloudProjectHeaderLineKind, getCloudProjectHeaderLines } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
+import { CloudProjectHeaderLineKind, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { appendIcon, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
@@ -64,7 +64,7 @@ export class CloudProjectOverviewView extends Disposable {
 		@IOpenerService private readonly _openerService: IOpenerService,
 	) {
 		super();
-		this._model = this._register(new CloudProjectsOverviewModel(this._cloudProjectsService.overview, _project));
+		this._model = this._register(new CloudProjectsOverviewModel(this._cloudProjectsService.overview, _project, this._cloudProjectsService.automations));
 		this._root = dom.append(_container, dom.$('.cloud-project-view.cloud-project-overview'));
 		this._root.setAttribute('role', 'region');
 		this._root.setAttribute('aria-label', localize('cloudProjects.overview.regionLabel', "Overview of {0}", singleLine(_project.name)));
@@ -120,6 +120,7 @@ export class CloudProjectOverviewView extends Disposable {
 			this._renderMessage(message, model.status === CloudProjectsListStatus.Loading, canRetryListStatus(model.status));
 		} else {
 			this._renderSummary();
+			this._renderAutomations();
 			this._renderActivity();
 			this._renderOutputs();
 			this._renderCounts();
@@ -163,7 +164,8 @@ export class CloudProjectOverviewView extends Disposable {
 		const model = this._model;
 		const lines = getCloudProjectHeaderLines(model.condition, model.state, model.capacity);
 		const needsYou = model.needsYou;
-		if (lines.length === 0 && !needsYou) {
+		const waiting = getCloudProjectWaitingExplanation(model.condition, model.state, model.capacity);
+		if (lines.length === 0 && !needsYou && !waiting) {
 			return;
 		}
 		const list = dom.append(this._root, dom.$('ul.cloud-project-summary'));
@@ -172,12 +174,50 @@ export class CloudProjectOverviewView extends Disposable {
 			appendIcon(item, line.kind === CloudProjectHeaderLineKind.Notice ? Codicon.warning : Codicon.info);
 			dom.append(item, dom.$('span', undefined, line.text));
 		}
+		if (waiting) {
+			const item = dom.append(list, dom.$('li.cloud-project-summary-line'));
+			appendIcon(item, Codicon.clock);
+			dom.append(item, dom.$('span', undefined, waiting));
+		}
 		if (needsYou) {
 			const item = dom.append(list, dom.$('li.cloud-project-summary-line'));
 			appendIcon(item, Codicon.bell);
 			this._button(item, 'needs-you', localize('cloudProjects.overview.needsYou', "{0} waiting for you in the inbox", needsYou), () => {
 				this._cloudProjectsService.sections.find(section => section.id === inboxSectionId)?.open(this._project);
 			}, 'cloud-project-link-button');
+		}
+	}
+
+	/** The automations of the project: whether each is on, its last result, and whether it runs now. */
+	private _renderAutomations(): void {
+		const model = this._model;
+		const section = dom.append(this._root, dom.$('section.cloud-project-section'));
+		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.overview.automations', "Automations")));
+		const automations = model.automations;
+		if (!automations) {
+			this._renderInlineMessage(section, model.automationsFailed ? localize('cloudProjects.overview.automationsError', "Couldn't load automations.") : localize('cloudProjects.overview.automationsLoading', "Loading automations…"), model.automationsFailed, () => void model.refresh());
+			return;
+		}
+		const rows = getCloudProjectAutomationStrip(automations);
+		if (rows.length === 0) {
+			dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.noAutomations', "No automations yet.")));
+			return;
+		}
+		const list = dom.append(section, dom.$('ul.cloud-project-list'));
+		for (const row of rows) {
+			const item = dom.append(list, dom.$('li.cloud-project-row'));
+			item.tabIndex = 0;
+			item.dataset.key = `automation:${row.key}`;
+			const name = singleLine(row.name);
+			const state = row.enabled ? localize('cloudProjects.overview.automationOn', "On") : localize('cloudProjects.overview.automationOff', "Off");
+			const running = row.running > 0 ? localize('cloudProjects.overview.automationRunning', "{0} running now", row.running) : undefined;
+			const last = row.lastRun ? [row.lastRun, relativeTime(row.lastRunAt)].filter(part => !!part).join(' · ') : localize('cloudProjects.overview.automationNeverRun', "Never run");
+			const parts = [state, running, last].filter((part): part is string => !!part);
+			item.setAttribute('aria-label', [name, ...parts].join(', '));
+			appendIcon(item, row.running > 0 ? ThemeIcon.modify(Codicon.sync, 'spin') : row.enabled ? Codicon.check : Codicon.circleSlash);
+			const text = dom.append(item, dom.$('span.cloud-project-row-text'));
+			dom.append(text, dom.$('span.cloud-project-row-title', undefined, name));
+			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, parts.join(' · ')));
 		}
 	}
 
@@ -190,7 +230,7 @@ export class CloudProjectOverviewView extends Disposable {
 			this._renderInlineMessage(section, model.activityFailed ? localize('cloudProjects.overview.activityError', "Couldn't load activity.") : localize('cloudProjects.overview.activityLoading', "Loading activity…"), model.activityFailed);
 			return;
 		}
-		const rows = getCloudProjectActivityRows(activity.sessions);
+		const rows = getCloudProjectActivityRows(activity.sessions, model.openedBySessionIds);
 		if (rows.length === 0) {
 			dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.noActivity', "Nothing happened in the last 24 hours.")));
 		} else {

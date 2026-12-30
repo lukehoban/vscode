@@ -154,8 +154,13 @@
 
 .cloud-project-view .cloud-project-library-body {
 	display: grid;
-	grid-template-columns: minmax(240px, 1fr) minmax(240px, 1fr);
+	/* One column when the view is narrow, with the preview under the list. */
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 	gap: 16px;
+}
+
+.cloud-project-view .cloud-project-library-body > * {
+	min-width: 0;
 }
 
 .cloud-project-view .cloud-project-preview-text {
