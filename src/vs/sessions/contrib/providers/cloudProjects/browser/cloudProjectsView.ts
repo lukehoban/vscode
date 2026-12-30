@@ -8,11 +8,11 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
 import { IAsyncDataSource, ITreeContextMenuEvent, ITreeNode, ITreeRenderer } from '../../../../../base/browser/ui/tree/tree.js';
 import { IAction, toAction, Separator } from '../../../../../base/common/actions.js';
-import { IntervalTimer } from '../../../../../base/common/async.js';
-import { isCloudProjectsViewActive } from './cloudProjectsPolling.js';
+import { CloudProjectsPolling } from './cloudProjectsPolling.js';
 import { FuzzyScore } from '../../../../../base/common/filters.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
+import { MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -295,7 +295,7 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 export class CloudProjectsViewPane extends ViewPane {
 
 	private _tree: WorkbenchAsyncDataTree<Root, CloudProjectsTreeElement, FuzzyScore> | undefined;
-	private readonly _poll = this._register(new IntervalTimer());
+	private readonly _poll = this._register(new MutableDisposable());
 	private _loaded = false;
 
 	constructor(
@@ -348,13 +348,9 @@ export class CloudProjectsViewPane extends ViewPane {
 			if (visible) {
 				void this.refresh(!this._loaded);
 				// Polling only lists data, so it never wakes a sandbox. It stops as soon as the view is hidden.
-				this._poll.cancelAndSet(() => {
-					if (isCloudProjectsViewActive(container)) {
-						void this.cloudProjectsService.model.refresh({ background: true });
-					}
-				}, POLL_INTERVAL_MS);
+				this._poll.value = new CloudProjectsPolling(container, POLL_INTERVAL_MS, () => void this.cloudProjectsService.model.refresh({ background: true }));
 			} else {
-				this._poll.cancel();
+				this._poll.clear();
 			}
 		}));
 	}

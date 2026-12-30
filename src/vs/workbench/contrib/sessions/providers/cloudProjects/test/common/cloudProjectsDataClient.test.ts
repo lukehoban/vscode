@@ -307,7 +307,7 @@ suite('Cloud Projects data layer', () => {
 			environments: { environments: [{ environmentId: 'e', name: 'Laptop', enabled: undefined, kind: 'user-local', status: 'online' }], generation: undefined, statusUnavailable: undefined },
 			unsetLimit: { workerLimit: undefined, maxWorkerLimit: undefined, defaultLimit: 3, effectiveLimit: 3, source: 'default', version: 'w1' },
 			setLimit: { workerLimit: 5, maxWorkerLimit: undefined, defaultLimit: 3, effectiveLimit: 5, source: 'project', version: undefined },
-			stop: { stopped: true, stoppedAt: undefined, updatedAt: 'u', automationsPaused: true, enforces: true, version: 'e1' },
+			stop: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: true, enforces: true, version: 'e1' },
 			notStopped: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: false, enforces: false, version: undefined },
 		});
 	});

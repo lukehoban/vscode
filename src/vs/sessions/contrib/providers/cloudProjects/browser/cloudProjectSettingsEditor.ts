@@ -128,7 +128,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const writable = this.cloudProjectsService.model.writable;
 		if (target.kind === 'project') {
 			this._shared = target.shared;
-			const model = this._projectModel = this._inputStore.add(new CloudProjectSettingsModel({ projectId: target.project.projectId, writable: writable && !target.shared }, data, ui));
+			const model = this._projectModel = this._inputStore.add(new CloudProjectSettingsModel({ projectId: target.project.projectId, writable: writable && !target.shared, coordinatorSessionId: target.project.coordinator?.sessionId }, data, ui));
 			this._inputStore.add(model.onDidChange(() => this._render()));
 			const agents = this._agentsModel = this._inputStore.add(new CloudProjectSystemAgentsModel(target.project.projectId, writable && !target.shared, data, ui));
 			this._inputStore.add(agents.onDidChange(() => this._render()));
@@ -317,6 +317,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const section = this._section(page, localize('cloudProjects.settings.stop', "Stop and Resume"), data.stopped
 			? localize('cloudProjects.settings.stopped', "The project is stopped. New commands are held and automations are paused.")
 			: localize('cloudProjects.settings.running', "The project is running. Stopping it stops its running sessions and holds new ones."));
+		if (data.stopUnchecked) {
+			this._notice(section, localize('cloudProjects.settings.stopUnchecked', "Some sessions could not be checked and may still be running."), true);
+		}
 		if (data.stopIncomplete) {
 			this._notice(section, localize('cloudProjects.settings.stopIncomplete', "The last stop did not finish. Stop again to send the same request once more."), true);
 		}
