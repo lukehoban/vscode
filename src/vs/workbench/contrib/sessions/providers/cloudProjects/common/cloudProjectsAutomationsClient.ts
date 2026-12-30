@@ -84,7 +84,17 @@ export interface ICloudProjectAutomationsProvider {
 }
 
 const maxPages = 40;
-const maxValuePages = 50;
+/** The most pages of one value, pages of all values of one review, and bytes of one value and of a whole review that are read. */
+const maxValuePages = 20;
+const maxReviewPages = 40;
+const maxSideBytes = 1024 * 1024;
+const maxReviewBytes = 4 * 1024 * 1024;
+
+interface IReviewBudget {
+	pages: number;
+	bytes: number;
+	truncated: boolean;
+}
 
 /** A response the gateway did not serve is not data; it is reported as a failure to read. */
 function isGatewayMiss(error: unknown): boolean {
@@ -341,38 +351,60 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 		const changed = asRecord(body?.changes) ?? {};
 		const fields = Array.isArray(body?.changedFields) ? body.changedFields.filter((field): field is string => typeof field === 'string') : Object.keys(changed);
 		const changes: ICloudProjectAutomationProposalChange[] = [];
+		const budget: IReviewBudget = { pages: 0, bytes: 0, truncated: false };
 		for (const field of fields) {
 			const entry = asRecord(changed[field]);
 			const change = normalizeProposalChange(
 				field,
-				await this._readSide(proposal, field, 'before', entry?.before, comparisonComplete),
-				await this._readSide(proposal, field, 'after', entry?.after, comparisonComplete),
+				await this._readSide(proposal, field, 'before', entry?.before, comparisonComplete, budget),
+				await this._readSide(proposal, field, 'after', entry?.after, comparisonComplete, budget),
 			);
 			if (change) {
 				changes.push(change);
 			}
 		}
-		return { proposal: parseCloudProjectAutomationProposal(body) ?? proposal, comparisonComplete, changes };
+		return { proposal: parseCloudProjectAutomationProposal(body) ?? proposal, comparisonComplete, changes, truncated: budget.truncated };
 	}
 
 	/** Joins the pages of a value that did not arrive whole and checks the byte count; an unreadable side is `undefined`. */
-	private async _readSide(proposal: ICloudProjectAutomationProposal, field: string, side: 'before' | 'after', value: unknown, comparisonComplete: boolean): Promise<string | undefined> {
+	private async _readSide(proposal: ICloudProjectAutomationProposal, field: string, side: 'before' | 'after', value: unknown, comparisonComplete: boolean, budget: IReviewBudget): Promise<string | undefined> {
 		if (value === undefined) {
 			return side === 'before' && !comparisonComplete ? undefined : '';
 		}
 		const first = parseCloudProjectAutomationValue(value);
+		const fits = (bytes: number) => bytes <= maxSideBytes && budget.bytes + bytes <= maxReviewBytes;
 		if (first.complete) {
+			const bytes = new TextEncoder().encode(first.text ?? '').length;
+			if (!fits(bytes)) {
+				budget.truncated = true;
+				return undefined;
+			}
+			budget.bytes += bytes;
 			return first.text;
 		}
 		let joined = first.text ?? '';
 		let cursor = first.nextCursor;
 		try {
-			for (let page = 0; cursor && page < maxValuePages; page++) {
+			for (let page = 0; cursor; page++) {
+				if (page >= maxValuePages || budget.pages >= maxReviewPages) {
+					budget.truncated = true;
+					return undefined;
+				}
+				budget.pages++;
 				const body = asRecord(await this._api.get<unknown>(cloudProjectsPaths.automationProposal(proposal.repositoryId, proposal.proposalId, { cursor })));
 				const next = parseCloudProjectAutomationValue(asRecord(asRecord(body?.changes)?.[field])?.[side]);
 				joined += next.text ?? '';
+				const size = new TextEncoder().encode(joined).length;
+				if (!fits(size)) {
+					budget.truncated = true;
+					return undefined;
+				}
 				if (next.complete) {
-					return first.bytes === undefined || new TextEncoder().encode(joined).length === first.bytes ? joined : undefined;
+					if (first.bytes !== undefined && size !== first.bytes) {
+						return undefined;
+					}
+					budget.bytes += size;
+					return joined;
 				}
 				cursor = next.nextCursor;
 			}

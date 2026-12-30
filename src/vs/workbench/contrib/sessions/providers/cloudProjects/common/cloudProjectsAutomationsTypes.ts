@@ -31,7 +31,7 @@ export interface ICloudProjectAutomation {
 	readonly generation: number;
 	readonly revisionId: string;
 	readonly triggers: readonly CloudProjectAutomationTrigger[];
-	readonly activeRuns: { readonly running: number; readonly queued: number; readonly complete: number };
+	readonly activeRuns: { readonly running: number; readonly queued: number; /** Whether the counts are complete; when false they are lower bounds. */ readonly complete: boolean };
 	readonly lastRun?: ICloudProjectAutomationLastRun;
 	/** The tags a person put on the automation; tags the service uses for its own bookkeeping are left out. */
 	readonly tags: readonly string[];
@@ -119,6 +119,8 @@ export interface ICloudProjectAutomationProposalChange {
 }
 
 export interface ICloudProjectAutomationProposalDetail {
+	/** Whether a value was left out because the proposal is larger than what is read, so it can be seen on GitHub only. */
+	readonly truncated?: boolean;
 	readonly proposal: ICloudProjectAutomationProposal;
 	/** Whether the service could compare the proposal with the automation as it is now. */
 	readonly comparisonComplete: boolean;
@@ -189,7 +191,7 @@ export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutoma
 		generation: typeof record.generation === 'number' ? record.generation : 1,
 		revisionId: asString(record.activeRevisionId) ?? asString(record.revisionId) ?? '',
 		triggers: Array.isArray(record.triggers) ? record.triggers.flatMap(trigger => parseTrigger(trigger) ?? []) : [],
-		activeRuns: { running: count(activeRuns?.running), queued: count(activeRuns?.queued), complete: count(activeRuns?.complete) },
+		activeRuns: { running: count(activeRuns?.running), queued: count(activeRuns?.queued), complete: activeRuns?.complete !== false },
 		lastRun: lastRun && asString(lastRun.state) !== undefined ? {
 			state: asString(lastRun.state)!,
 			outcome: asString(lastRun.outcome),
@@ -297,7 +299,7 @@ export function parseCloudProjectAutomationValue(value: unknown): { readonly tex
 	}
 	const complete = record.complete === true;
 	const bytes = typeof record.bytes === 'number' ? record.bytes : undefined;
-	const nextCursor = asString(record.nextCursor);
+	const nextCursor = asCursor(record.nextCursor);
 	if (asString(record.text) !== undefined) {
 		return { text: asString(record.text), complete, bytes, nextCursor };
 	}
@@ -436,6 +438,8 @@ export interface ICloudProjectTriggerCatalogEntry {
 	readonly label: string;
 	/** The actions that can be used; empty when the event has none to choose. */
 	readonly actions: readonly string[];
+	/** The conclusions a completed check can be limited to, by event and action; empty when the service gives none. */
+	readonly conclusions: readonly string[];
 }
 
 /** Reads the trigger catalog, leaving out events and actions the service does not support. */
@@ -458,7 +462,9 @@ export function parseCloudProjectTriggerCatalog(value: unknown): readonly ICloud
 			const action = asString(item) ?? asString(asRecord(item)?.action);
 			return action && !unsupported.has(action) ? [action] : [];
 		});
-		return [{ event, label: text(record.label, maxName) || event, actions }];
+		const conclusionsByEvent = asRecord(asRecord(value)?.conclusions);
+		const conclusions = Object.entries(conclusionsByEvent ?? {}).filter(([key]) => key.split('.')[0] === event).flatMap(([, list]) => Array.isArray(list) ? list.flatMap(item => asString(item) ?? []) : []);
+		return [{ event, label: text(record.label, maxName) || event, actions, conclusions: [...new Set(conclusions)] }];
 	});
 }
 
@@ -470,6 +476,10 @@ export interface ICloudProjectAutomationUsage {
 	readonly outputTokens?: number;
 	/** In billionths of a credit. */
 	readonly aiCreditsNano?: number;
+	/** Whether the figures may be too low: some turns had no stored usage, or the scan did not finish. */
+	readonly atLeast: boolean;
+	/** Turns without stored usage. */
+	readonly notRecordedTurns?: number;
 }
 
 function optionalCount(value: unknown): number | undefined {
@@ -484,6 +494,8 @@ export function parseCloudProjectAutomationUsage(value: unknown): ICloudProjectA
 		cacheReadTokens: optionalCount(record?.cacheReadTokens),
 		outputTokens: optionalCount(record?.outputTokens),
 		aiCreditsNano: optionalCount(record?.aiCreditsNano),
+		atLeast: record?.lowerBound === true || record?.complete === false,
+		notRecordedTurns: optionalCount(asRecord(record?.turns)?.notRecorded),
 	};
 }
 
@@ -494,6 +506,33 @@ export interface ICloudProjectAutomationRevisionSummary {
 	readonly createdAt?: string;
 	/** The fields that changed, without the bookkeeping tags. */
 	readonly changedFields: readonly string[];
+	/** Whether the service said which fields changed at all. */
+	readonly fieldsKnown: boolean;
+	/** Whether tags are among the changed fields. */
+	readonly tagsChanged: boolean;
+}
+
+/** The longest cursor the service issues. A cursor goes back byte for byte, so it is never cut or sanitized. */
+const maxCursorLength = 8192;
+
+function asCursor(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length > 0 && value.length <= maxCursorLength ? value : undefined;
+}
+
+export type CloudProjectRevisionChangeKind = 'created' | 'changed' | 'tagsOnly' | 'unknown';
+
+/** The first revision has no base and lists every field as changed, but a page that is partial may hide the base. */
+export function classifyCloudProjectRevision(revision: ICloudProjectAutomationRevisionSummary, pagePartial: boolean): CloudProjectRevisionChangeKind {
+	if (!revision.baseRevisionId && !pagePartial) {
+		return 'created';
+	}
+	if (revision.changedFields.length) {
+		return 'changed';
+	}
+	if (revision.fieldsKnown && revision.tagsChanged) {
+		return 'tagsOnly';
+	}
+	return 'unknown';
 }
 
 export interface ICloudProjectAutomationRevisionsPage {
@@ -511,14 +550,17 @@ export function parseCloudProjectAutomationRevisions(value: unknown): ICloudProj
 		if (!revisionId) {
 			return [];
 		}
+		const fields = Array.isArray(entry?.changedFields) ? entry.changedFields.filter((field): field is string => typeof field === 'string') : undefined;
 		return [{
 			revisionId,
 			baseRevisionId: text(entry?.baseRevisionId, maxName) || undefined,
 			createdAt: text(entry?.createdAt, maxName),
-			changedFields: (Array.isArray(entry?.changedFields) ? entry.changedFields : []).flatMap(field => typeof field === 'string' && field !== 'tags' ? [sanitizeCloudProjectsText(field, maxName)] : []),
+			changedFields: (fields ?? []).flatMap(field => field !== 'tags' ? [sanitizeCloudProjectsText(field, maxName)] : []),
+			fieldsKnown: !!fields?.length,
+			tagsChanged: !!fields?.includes('tags'),
 		}];
 	});
-	return { revisions, nextCursor: text(record?.nextCursor, maxName) || undefined, partial: record?.partial === true };
+	return { revisions, nextCursor: asCursor(record?.nextCursor), partial: record?.partial === true };
 }
 
 /** A past version of an automation, in full. */

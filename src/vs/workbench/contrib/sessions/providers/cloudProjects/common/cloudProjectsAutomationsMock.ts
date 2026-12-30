@@ -40,7 +40,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 	private readonly _automations: IMockAutomation[] = [{
 		automation: {
 			repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, generation: 1, revisionId: 'revision-1',
-			triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: 1 }, tags: ['maintenance'],
+			triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: true }, tags: ['maintenance'],
 			lastRun: { state: 'completed', outcome: 'completed', source: 'cron', createdAt: '2025-01-13T09:00:00Z', updatedAt: '2025-01-13T09:05:00Z' },
 		},
 		prompt: 'Review outdated dependencies.',
@@ -95,16 +95,16 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 			{ id: 'model-deep', name: 'Deep Model', reasoningEfforts: ['low', 'medium', 'high'] },
 		],
 		getTriggerCatalog: async () => [
-			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'] },
-			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'] },
-			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'] },
+			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'], conclusions: [] },
+			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'], conclusions: [] },
+			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'], conclusions: ['success', 'failure', 'cancelled'] },
 		],
 	};
 
 	private _toAutomation(automationId: string, input: ICloudProjectAutomationInput, generation: number, previous?: ICloudProjectAutomation): ICloudProjectAutomation {
 		return {
 			repositoryId: input.repositoryId, automationId, name: input.name, enabled: previous ? previous.enabled : input.enabled, generation, revisionId: `revision-${generation}`,
-			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: 0 }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
+			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: true }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
 			modelId: input.modelId === undefined ? previous?.modelId : input.modelId || undefined,
 		};
 	}
@@ -148,13 +148,13 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 
 	async getUsage(automation: ICloudProjectAutomation, _days: number): Promise<ICloudProjectAutomationUsage> {
 		const entry = this._find(automation.automationId);
-		return { runs: entry.runs.length, inputTokens: 120_000 * entry.runs.length, cacheReadTokens: 40_000 * entry.runs.length, outputTokens: 9_000 * entry.runs.length, aiCreditsNano: 250_000_000 * entry.runs.length };
+		return { runs: entry.runs.length, inputTokens: 120_000 * entry.runs.length, cacheReadTokens: 40_000 * entry.runs.length, outputTokens: 9_000 * entry.runs.length, aiCreditsNano: 250_000_000 * entry.runs.length, atLeast: false };
 	}
 
 	async listRevisions(automation: ICloudProjectAutomation, cursor?: string): Promise<ICloudProjectAutomationRevisionsPage> {
 		const entry = this._find(automation.automationId);
 		const generation = entry.automation.generation;
-		const all = Array.from({ length: generation }, (_, index) => generation - index).map(number => ({ revisionId: `revision-${number}`, baseRevisionId: number > 1 ? `revision-${number - 1}` : undefined, createdAt: `2025-01-${String(10 + number).padStart(2, '0')}T09:00:00Z`, changedFields: number > 1 ? ['prompt'] : [] }));
+		const all = Array.from({ length: generation }, (_, index) => generation - index).map(number => ({ revisionId: `revision-${number}`, baseRevisionId: number > 1 ? `revision-${number - 1}` : undefined, createdAt: `2025-01-${String(10 + number).padStart(2, '0')}T09:00:00Z`, changedFields: number > 1 ? ['prompt'] : ['name', 'prompt', 'enabled'], fieldsKnown: true, tagsChanged: false }));
 		const start = cursor ? Number(cursor) : 0;
 		const page = all.slice(start, start + 2);
 		return { revisions: page, nextCursor: start + 2 < all.length ? String(start + 2) : undefined, partial: false };

@@ -14,7 +14,8 @@ import { IContextViewService } from '../../../../../platform/contextview/browser
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation, withCloudProjectScheduleCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
-import { describeCloudProjectCron, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
+import { describeCloudProjectCron, describeCloudProjectTrigger, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 
 const keepModel = '\u0000keep';
 
@@ -234,7 +235,7 @@ export class CloudProjectAutomationForm extends Disposable {
 		dom.clearNode(this._eventsContainer);
 		for (const trigger of [...this._eventTriggers, ...this._otherTriggers]) {
 			const item = dom.append(this._eventsContainer, dom.$('li'));
-			dom.append(item, dom.$('span', undefined, trigger.kind === 'event' ? trigger.event : localize('cloudProjects.automations.form.otherTrigger', "Other trigger")));
+			dom.append(item, dom.$('span', undefined, trigger.kind === 'event' ? describeCloudProjectTrigger(trigger) : localize('cloudProjects.automations.form.otherTrigger', "Other trigger")));
 			const remove = this._eventsStore.add(new Button(item, { ...defaultButtonStyles, secondary: true }));
 			remove.label = localize('cloudProjects.automations.form.removeEvent', "Remove");
 			this._eventsStore.add(remove.onDidClick(() => {
@@ -258,6 +259,16 @@ export class CloudProjectAutomationForm extends Disposable {
 			placeholder: localize('cloudProjects.automations.form.conclusionsPlaceholder', "Conclusions, for example failure, success"),
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
+		const conclusionChoices = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { multiple: 'true', 'aria-label': localize('cloudProjects.automations.form.conclusionChoices', "Conclusions") }));
+		const labels = this._register(new InputBox(picker, this._contextViewService, {
+			ariaLabel: localize('cloudProjects.automations.form.labels', "Labels, separated by commas"),
+			placeholder: localize('cloudProjects.automations.form.labelsPlaceholder', "Only for these labels, separated by commas (optional)"),
+			inputBoxStyles: defaultInputBoxStyles,
+		}));
+		const draftSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.draft', "Draft pull requests") }));
+		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: '' }, localize('cloudProjects.automations.form.draftAny', "Drafts and ready for review")));
+		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: 'true' }, localize('cloudProjects.automations.form.draftOnly', "Drafts only")));
+		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: 'false' }, localize('cloudProjects.automations.form.draftNo', "Ready for review only")));
 		for (const entry of catalog) {
 			dom.append(eventSelect, dom.$<HTMLOptionElement>('option', { value: entry.event }, entry.label));
 		}
@@ -274,7 +285,16 @@ export class CloudProjectAutomationForm extends Disposable {
 			actionSelect.style.display = entry.actions.length ? '' : 'none';
 			const joined = entry.actions.length ? `${entry.event}.${actionSelect.value}` : entry.event;
 			mergedSelect.style.display = joined === 'pull_request.closed' ? '' : 'none';
-			conclusions.element.style.display = joined === 'workflow_run.completed' ? '' : 'none';
+			const needsConclusions = joined === 'workflow_run.completed';
+			const hasChoices = entry.conclusions.length > 0;
+			conclusions.element.style.display = needsConclusions && !hasChoices ? '' : 'none';
+			dom.clearNode(conclusionChoices);
+			for (const choice of entry.conclusions) {
+				dom.append(conclusionChoices, dom.$<HTMLOptionElement>('option', { value: choice }, sanitizeCloudProjectsText(choice, 100)));
+			}
+			conclusionChoices.style.display = needsConclusions && hasChoices ? '' : 'none';
+			labels.element.style.display = entry.event === 'issues' || entry.event === 'pull_request' ? (['labeled', 'unlabeled'].includes(actionSelect.value) ? '' : 'none') : 'none';
+			draftSelect.style.display = entry.event === 'pull_request' ? '' : 'none';
 		};
 		this._register(dom.addDisposableListener(eventSelect, dom.EventType.CHANGE, refresh));
 		this._register(dom.addDisposableListener(actionSelect, dom.EventType.CHANGE, refresh));
@@ -288,12 +308,23 @@ export class CloudProjectAutomationForm extends Disposable {
 			if (event === 'pull_request.closed') {
 				filters.merged = mergedSelect.value === 'true';
 			} else if (event === 'workflow_run.completed') {
-				const values = conclusions.value.split(',').map(value => value.trim()).filter(value => value);
+				const values = conclusionChoices.style.display === 'none'
+					? conclusions.value.split(',').map(value => value.trim()).filter(value => value)
+					: [...conclusionChoices.selectedOptions].map(option => option.value);
 				if (!values.length) {
-					conclusions.focus();
+					(conclusionChoices.style.display === 'none' ? conclusions : conclusionChoices).focus();
 					return;
 				}
 				filters.conclusions = values;
+			}
+			if (labels.element.style.display !== 'none') {
+				const values = labels.value.split(',').map(value => value.trim()).filter(value => value);
+				if (values.length) {
+					filters.labels = values;
+				}
+			}
+			if (draftSelect.style.display !== 'none' && draftSelect.value) {
+				filters.draft = draftSelect.value === 'true';
 			}
 			this._eventTriggers = [...this._eventTriggers, { kind: 'event', event, filters }];
 			this._renderEvents();

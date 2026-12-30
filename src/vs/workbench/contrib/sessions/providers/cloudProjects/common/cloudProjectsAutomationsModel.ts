@@ -8,6 +8,7 @@ import { generateUuid } from '../../../../../../base/common/uuid.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../../nls.js';
 import { describeAutomationCron, validateAutomationCron } from '../../../../../../platform/agentHost/common/automationCron.js';
+import { sanitizeCloudProjectsText } from './cloudProjectsDataModels.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
 import {
@@ -20,6 +21,7 @@ import {
 	ICloudProjectAutomationUsage,
 	ICloudProjectAutomationRevision,
 	ICloudProjectAutomationRevisionSummary,
+	ICloudProjectAutomationRevisionsPage,
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
@@ -109,7 +111,31 @@ export function validateCloudProjectAutomationInput(input: ICloudProjectAutomati
 
 /** A short, plain description of when an automation starts. */
 export function describeCloudProjectTrigger(trigger: CloudProjectAutomationTrigger): string {
-	return trigger.kind === 'schedule' ? describeCloudProjectCron(trigger.cron) : trigger.kind === 'event' ? trigger.event : localize('cloudProjects.automations.trigger.other', "Other trigger");
+	if (trigger.kind === 'schedule') {
+		return describeCloudProjectCron(trigger.cron);
+	}
+	if (trigger.kind !== 'event') {
+		return localize('cloudProjects.automations.trigger.other', "Other trigger");
+	}
+	const filters = trigger.filters ?? {};
+	const list = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').map(item => sanitizeCloudProjectsText(item, 100)).join(', ') : '';
+	const parts: string[] = [];
+	const labels = list(filters.labels);
+	if (labels) {
+		parts.push(localize('cloudProjects.automations.trigger.labels', "labels: {0}", labels));
+	}
+	const conclusions = list(filters.conclusions);
+	if (conclusions) {
+		parts.push(localize('cloudProjects.automations.trigger.conclusions', "conclusions: {0}", conclusions));
+	}
+	if (typeof filters.merged === 'boolean') {
+		parts.push(filters.merged ? localize('cloudProjects.automations.trigger.merged', "merged") : localize('cloudProjects.automations.trigger.notMerged', "not merged"));
+	}
+	if (typeof filters.draft === 'boolean') {
+		parts.push(filters.draft ? localize('cloudProjects.automations.trigger.draft', "drafts only") : localize('cloudProjects.automations.trigger.ready', "ready for review only"));
+	}
+	const event = sanitizeCloudProjectsText(trigger.event, 100);
+	return parts.length ? `${event} (${parts.join('; ')})` : event;
 }
 
 /** Whether a run is still going and so can be stopped. Run states are an open set, so only the known active one counts. */
@@ -398,9 +424,20 @@ export class CloudProjectAutomationsModel extends Disposable {
 		this._onDidChange.fire();
 		let next: CloudProjectAutomationRevisionsState;
 		try {
-			const page = await this._provider.listRevisions(automation, base?.nextCursor);
-			const known = new Set(base?.revisions.map(revision => revision.revisionId));
-			next = { kind: 'ready', revisions: [...(base?.revisions ?? []), ...page.revisions.filter(revision => !known.has(revision.revisionId))], nextCursor: page.nextCursor, partial: page.partial || !!base?.partial, loadingMore: false, details: base?.details ?? new Map() };
+			let page: ICloudProjectAutomationRevisionsPage;
+			let from = base;
+			try {
+				page = await this._provider.listRevisions(automation, base?.nextCursor);
+			} catch (error) {
+				// A cursor the service no longer accepts is started over from the first page.
+				if (!base || !(error instanceof CloudProjectsApiError) || error.code !== 'invalid_request') {
+					throw error;
+				}
+				from = undefined;
+				page = await this._provider.listRevisions(automation);
+			}
+			const known = new Set(from?.revisions.map(revision => revision.revisionId));
+			next = { kind: 'ready', revisions: [...(from?.revisions ?? []), ...page.revisions.filter(revision => !known.has(revision.revisionId))], nextCursor: page.nextCursor, partial: page.partial || !!from?.partial, loadingMore: false, details: from?.details ?? new Map() };
 		} catch (error) {
 			next = base ? { ...base, loadingMore: false } : { kind: 'error', message: errorMessage(error) };
 			if (base) {

@@ -9,8 +9,8 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
+import { CloudProjectAutomationsModel, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -39,7 +39,7 @@ function createClient(respond: (request: IRequest) => Response) {
 	return { client: new CloudProjectAutomationsClient(new CloudProjectsApiClient(async () => 'token', fetcher)), requests };
 }
 
-const rawAutomation = { id: 'a1', name: 'Weekly', repositoryId: 7, enabled: true, generation: 3, revisionId: 'rev', triggers: [], tags: ['project:x', 'ops'], activeRuns: { running: 0, queued: 0, complete: 0 } };
+const rawAutomation = { id: 'a1', name: 'Weekly', repositoryId: 7, enabled: true, generation: 3, revisionId: 'rev', triggers: [], tags: ['project:x', 'ops'], activeRuns: { running: 0, queued: 0, complete: true } };
 
 suite('Cloud Projects automations', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -109,8 +109,95 @@ suite('Cloud Projects automations', () => {
 		}, {
 			bodies: [{ requestId: 'req', prompt: 'be brief', expectedRevisionId: 'rev', expectedGeneration: 3 }, { requestId: 'req2', expectedRevisionId: 'rev', expectedGeneration: 3 }],
 			urls: ['repositories/7/automations/a1/usage?days=14', 'repositories/7/automations/a1/revisions?limit=20&cursor=cur'],
-			usage: { runs: 4, inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined, aiCreditsNano: 5 },
-			page: { revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt'] }], nextCursor: 'c', partial: true },
+			usage: { runs: 4, inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined, aiCreditsNano: 5, atLeast: false, notRecordedTurns: undefined },
+			page: { revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt'], fieldsKnown: true, tagsChanged: true }], nextCursor: 'c', partial: true },
+		});
+	});
+
+	test('the catalog gives conclusions per event and trigger filters are described', () => {
+		const catalog = parseCloudProjectTriggerCatalog({ entries: [{ event: 'workflow_run', label: 'Runs', actions: ['completed'] }, { event: 'check_run', supported: false }], conclusions: { 'workflow_run.completed': ['success', 'failure'] } });
+		assert.deepStrictEqual({
+			catalog,
+			text: [
+				describeCloudProjectTrigger({ kind: 'event', event: 'pull_request.labeled', filters: { labels: ['bug', 'p1'], draft: false } }),
+				describeCloudProjectTrigger({ kind: 'event', event: 'pull_request.closed', filters: { merged: true } }),
+			],
+		}, {
+			catalog: [{ event: 'workflow_run', label: 'Runs', actions: ['completed'], conclusions: ['success', 'failure'] }],
+			text: ['pull_request.labeled (labels: bug, p1; ready for review only)', 'pull_request.closed (merged)'],
+		});
+	});
+
+	test('a proposal is read with a limit on pages and bytes, and what is cut is said so', async () => {
+		const big = 'x'.repeat(600 * 1024);
+		let pages = 0;
+		const { client } = createClient(request => {
+			if (request.url.includes('cursor=')) {
+				pages++;
+				return json({ changes: { prompt: { before: { text: big, complete: false, nextCursor: 'n' + pages }, after: { text: 'ok', complete: true } } } });
+			}
+			return json({ id: 'p', comparisonComplete: true, changedFields: ['prompt', 'name'], changes: { prompt: { before: { text: 'a', complete: false, nextCursor: 'n0' }, after: { text: 'ok', complete: true } }, name: { before: { text: 'old', complete: true }, after: { text: 'new', complete: true } } } });
+		});
+		const detail = await client.getProposal({ proposalId: 'p', repositoryId: '7', automationId: 'a1', state: 'pending', etag: '"e"', isNew: false });
+		assert.deepStrictEqual({ truncated: detail.truncated, changes: detail.changes.map(c => [c.field, c.before, c.after]), pages }, { truncated: true, changes: [['prompt', undefined, 'ok'], ['name', 'old', 'new']], pages: 2 });
+	});
+
+	test('revisions keep long cursors whole, tell created from tags-only and unknown, and usage can be a lower bound', () => {
+		const cursor = 'c'.repeat(8000);
+		const page = parseCloudProjectAutomationRevisions({ nextCursor: cursor, revisions: [
+			{ revisionId: 'r1', changedFields: ['name', 'prompt', 'tags'] },
+			{ revisionId: 'r2', baseRevisionId: 'r1', changedFields: ['tags'] },
+			{ revisionId: 'r3', baseRevisionId: 'r2', changedFields: null },
+			{ revisionId: 'r4', baseRevisionId: 'r3', changedFields: ['prompt'] },
+		] });
+		const kinds = (partial: boolean) => page.revisions.map(revision => classifyCloudProjectRevision(revision, partial));
+		const usage = parseCloudProjectAutomationUsage({ runs: 3, lowerBound: true, turns: { notRecorded: 2 } });
+		assert.deepStrictEqual({
+			cursor: page.nextCursor === cursor,
+			tooLong: parseCloudProjectAutomationRevisions({ nextCursor: 'c'.repeat(8193), revisions: [] }).nextCursor,
+			kinds: kinds(false),
+			partialKinds: kinds(true),
+			atLeast: [usage.atLeast, usage.notRecordedTurns, usage.inputTokens, parseCloudProjectAutomationUsage({ complete: false }).atLeast, parseCloudProjectAutomationUsage({ runs: 1 }).atLeast],
+		}, {
+			cursor: true,
+			tooLong: undefined,
+			kinds: ['created', 'tagsOnly', 'unknown', 'changed'],
+			partialKinds: ['changed', 'tagsOnly', 'unknown', 'changed'],
+			atLeast: [true, 2, undefined, true, false],
+		});
+	});
+
+	test('active run counts are a lower bound only when the service says they are incomplete', () => {
+		const parse = (activeRuns: object) => parseCloudProjectAutomation({ ...rawAutomation, activeRuns })?.activeRuns;
+		assert.deepStrictEqual([parse({ running: 2, queued: 1, complete: false }), parse({ running: 1, complete: true })], [{ running: 2, queued: 1, complete: false }, { running: 1, queued: 0, complete: true }]);
+	});
+
+	test('a run with the prompt_delivered state and a completed outcome is finished and cannot be stopped', () => {
+		const run = parseCloudProjectAutomationRun({ id: 'r', definitionId: 'a', revisionId: 'v', state: 'prompt_delivered', outcome: 'completed' })!;
+		assert.deepStrictEqual({ outcome: run.outcome, stop: canStopCloudProjectAutomationRun(run) }, { outcome: 'completed', stop: false });
+	});
+
+	suite('revision paging', () => {
+		test('a cursor the service refuses starts again from the first page', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const cursors: (string | undefined)[] = [];
+			const original = mock.listRevisions.bind(mock);
+			mock.listRevisions = async (automation, cursor) => {
+				cursors.push(cursor);
+				if (cursor === '2') {
+					throw new CloudProjectsApiError('stale', 'invalid_request', 400, false);
+				}
+				const page = await original(automation, cursor);
+				return cursor === undefined ? { ...page, nextCursor: '2' } : page;
+			};
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, new TestUi());
+			await model.refresh();
+			const automation = (model.state as Extract<typeof model.state, { kind: 'ready' }>).automations[0];
+			await model.loadRevisions(automation);
+			await model.loadRevisions(automation, true);
+			const state = model.getRevisions(automation);
+			assert.deepStrictEqual({ cursors, kind: state?.kind, ids: state?.kind === 'ready' ? state.revisions.map(r => r.revisionId) : [] }, { cursors: [undefined, '2', undefined], kind: 'ready', ids: ['revision-1'] });
+			model.dispose();
 		});
 	});
 
@@ -400,7 +487,7 @@ suite('Cloud Projects automations', () => {
 				{ event: 'issues', label: 'Issues', actions: ['opened', 'edited'], unsupportedActions: [{ action: 'edited', supported: false }] },
 				{ event: 'deployment', label: 'Deployment', supported: false, actions: ['created'] },
 			] });
-			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'] }]);
+			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'], conclusions: [] }]);
 		});
 
 		test('refusals of a save are worded clearly', async () => {
