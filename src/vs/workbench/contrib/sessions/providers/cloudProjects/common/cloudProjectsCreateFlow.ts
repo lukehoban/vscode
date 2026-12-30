@@ -127,6 +127,24 @@ export async function runCloudProjectCreate(plan: ICloudProjectCreatePlan, steps
 	return { kind: 'done', projectId };
 }
 
+/**
+ * The name of a new project: the first non-empty line of its first message, shortened to `maxLength` characters,
+ * or else "New project" followed by the smallest number that no existing project already uses.
+ */
+export function getCloudProjectNameFromMessage(message: string, existingNames: readonly string[], maxLength: number): string {
+	const firstLine = message.split(/\r\n|\r|\n/).map(line => line.replace(/[\u0000-\u001F\u007F-\u009F]/gu, ' ').trim()).find(line => line.length > 0);
+	if (firstLine) {
+		return Array.from(firstLine).slice(0, maxLength).join('').trim();
+	}
+	const taken = new Set(existingNames.map(name => name.trim().toLowerCase()));
+	for (let number = 1; ; number++) {
+		const name = number === 1 ? localize('cloudProjects.name.default', "New project") : localize('cloudProjects.name.defaultNumbered', "New project {0}", number);
+		if (!taken.has(name.toLowerCase())) {
+			return name;
+		}
+	}
+}
+
 /** Checks a project name: not empty, at most `maxLength` characters, no control characters and no surrounding spaces. */
 export function validateCloudProjectName(name: string, maxLength: number): string | undefined {
 	if (!name.trim()) {
