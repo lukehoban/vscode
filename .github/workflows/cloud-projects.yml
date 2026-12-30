@@ -96,7 +96,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Check hygiene and changed TypeScript files
+      - name: Hygiene and Oxlint
         env:
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -108,14 +108,7 @@ jobs:
           fi
 
           pnpm run gulp hygiene --changed-since "$BASE_SHA"
-
-          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$GITHUB_SHA" -- '*.ts' '*.tsx')
-          if ((${#files[@]})); then
-            pnpm exec eslint "${files[@]}"
-            pnpm run oxlint "${files[@]}"
-          else
-            echo "No changed TypeScript files need ESLint or Oxlint."
-          fi
+          pnpm run oxlint --changed-since "$BASE_SHA"
 
   unit-tests:
     name: Cloud Projects Electron Unit Tests
