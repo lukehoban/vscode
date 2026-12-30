@@ -8,8 +8,8 @@ import { sanitizeCloudProjectsText } from './cloudProjectsDataModels.js';
 
 /** Enumerations from the service are open: every `state`, `outcome` and similar field may hold a value not listed here. */
 export type CloudProjectAutomationTrigger =
-	| { readonly kind: 'schedule'; readonly cron: string }
-	| { readonly kind: 'event'; readonly event: string };
+	| { readonly kind: 'schedule'; readonly cron: string; readonly raw?: unknown }
+	| { readonly kind: 'event'; readonly event: string; readonly raw?: unknown };
 
 export interface ICloudProjectAutomationLastRun {
 	readonly state: string;
@@ -44,7 +44,7 @@ export interface ICloudProjectAutomationList {
 
 export interface ICloudProjectAutomationDetails {
 	readonly automation: ICloudProjectAutomation;
-	/** Never log this: the prompt of an automation is private. Only the mock service supplies it. */
+	/** Never log this: the prompt of an automation is private. */
 	readonly prompt?: string;
 	readonly scheduleStartsAt?: string;
 	readonly scheduleHealth?: string;
@@ -119,7 +119,7 @@ export interface ICloudProjectAutomationProposalDetail {
 	readonly changes: readonly ICloudProjectAutomationProposalChange[];
 }
 
-/** The values entered to create or edit an automation. The service does not support this yet, so only the sample data does. */
+/** The values entered to create or edit an automation. */
 export interface ICloudProjectAutomationInput {
 	readonly name: string;
 	readonly prompt: string;
@@ -152,10 +152,10 @@ function parseTrigger(value: unknown): CloudProjectAutomationTrigger | undefined
 	}
 	const cron = text(record.cron, maxName) ?? text(record.expression, maxName) ?? text(asRecord(record.schedule)?.cron, maxName);
 	if (cron) {
-		return { kind: 'schedule', cron };
+		return { kind: 'schedule', cron, raw: value };
 	}
 	const event = text(record.event, maxName) ?? text(record.type, maxName) ?? text(record.kind, maxName);
-	return event ? { kind: 'event', event } : undefined;
+	return event ? { kind: 'event', event, raw: value } : undefined;
 }
 
 export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutomation | undefined {
@@ -295,4 +295,22 @@ export function normalizeProposalChange(field: string, before: string | undefine
 		return visibleBefore === visibleAfter ? undefined : { field, before: visibleBefore, after: visibleAfter };
 	}
 	return { field, before, after };
+}
+
+/** What the service says about a set of triggers before they are saved. */
+export interface ICloudProjectTriggerValidation {
+	/** When the automation would start next, if the service says. */
+	readonly next?: string;
+	readonly warnings: readonly string[];
+}
+
+/** One request to create or change an automation. The ids are kept by the caller so a repeat of the same form is the same request. */
+export interface ICloudProjectAutomationSaveRequest {
+	readonly commandId: string;
+	/** The id of the automation being changed, or a new id when creating. */
+	readonly definitionId: string;
+	readonly projectId: string;
+	readonly input: ICloudProjectAutomationInput;
+	/** Present when changing an automation: the version the changes are based on. */
+	readonly automation?: ICloudProjectAutomation;
 }

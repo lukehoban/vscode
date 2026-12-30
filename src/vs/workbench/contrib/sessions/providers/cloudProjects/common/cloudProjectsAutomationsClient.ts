@@ -6,10 +6,13 @@
 import { asRecord, asString } from './cloudProjects.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+import { sanitizeCloudProjectsText } from './cloudProjectsDataModels.js';
 import {
+	CloudProjectAutomationTrigger,
+	ICloudProjectAutomationSaveRequest,
+	ICloudProjectTriggerValidation,
 	ICloudProjectAutomation,
 	ICloudProjectAutomationDetails,
-	ICloudProjectAutomationInput,
 	ICloudProjectAutomationList,
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalChange,
@@ -28,11 +31,14 @@ import {
 } from './cloudProjectsAutomationsTypes.js';
 import { cloudProjectsPaths } from './cloudProjectsPaths.js';
 
-/** Creating, changing and deleting automations; the service does not offer these yet, so only the sample data does. */
+/** Creating, changing and deleting automations. */
 export interface ICloudProjectAutomationAuthoring {
-	create(input: ICloudProjectAutomationInput): Promise<ICloudProjectAutomation>;
-	update(automation: ICloudProjectAutomation, input: ICloudProjectAutomationInput): Promise<ICloudProjectAutomation>;
+	/** Creates an automation, or changes `request.automation`. Sending the same request again is safe after an unknown outcome. */
+	save(request: ICloudProjectAutomationSaveRequest): Promise<void>;
+	/** Deleting again after an unknown outcome is safe. */
 	delete(automation: ICloudProjectAutomation): Promise<void>;
+	/** Checks triggers with the service and previews when they would start. Absent when only local checks are possible. */
+	validateTriggers?(repositoryId: string, triggers: readonly CloudProjectAutomationTrigger[], automationId?: string): Promise<ICloudProjectTriggerValidation>;
 }
 
 export interface ICloudProjectAutomationsProvider {
@@ -66,9 +72,91 @@ function isForbidden(error: unknown): boolean {
 	return error instanceof CloudProjectsApiError && error.code === 'not_authorized' && error.status === 403;
 }
 
+/** The trigger as the service takes it: one that was read from the service is sent back unchanged. */
+function toWireTrigger(trigger: CloudProjectAutomationTrigger): unknown {
+	if (trigger.raw !== undefined) {
+		return trigger.raw;
+	}
+	return trigger.kind === 'schedule' ? { type: 'cron', cron: trigger.cron } : { type: trigger.event };
+}
+
+/** The tag that ties an automation to its project. It is sent to the service and never shown. */
+function projectTag(projectId: string): string {
+	return `project:${projectId}`;
+}
+
+/**
+ * The body of a save. Creating sends the project tag and the enabled flag; changing never sends either,
+ * because enabling and tagging have their own paths.
+ */
+export function buildCloudProjectAutomationSaveBody(request: ICloudProjectAutomationSaveRequest): Record<string, unknown> {
+	const { input, automation } = request;
+	const body: Record<string, unknown> = {
+		commandId: request.commandId,
+		definitionId: request.definitionId,
+		expectedGeneration: automation ? automation.generation : 0,
+		name: input.name,
+		prompt: input.prompt,
+		triggers: input.triggers.map(toWireTrigger),
+	};
+	if (!automation) {
+		body.tags = [projectTag(request.projectId)];
+		body.enabled = input.enabled;
+	}
+	return body;
+}
+
+/** The service answers a DELETE that deleted the automation but is still stopping its runs with this code. */
+const deleteRunsStillStopping = 'automation_runs_stop_incomplete';
+const deleteUnavailable = 'automation_delete_unavailable';
+
+function parseTriggerValidation(value: unknown): ICloudProjectTriggerValidation {
+	const record = asRecord(value);
+	const first = Array.isArray(record?.next) ? record.next[0] : record?.next;
+	const next = asString(first) ?? asString(asRecord(first)?.at) ?? asString(asRecord(first)?.nextRun);
+	const warnings = Array.isArray(record?.warnings) ? record.warnings.flatMap(warning => {
+		const message = asString(warning) ?? asString(asRecord(warning)?.message);
+		return message ? [sanitizeCloudProjectsText(message, 500)] : [];
+	}) : [];
+	return { next, warnings };
+}
+
 export class CloudProjectAutomationsClient implements ICloudProjectAutomationsProvider {
 
-	readonly authoring = undefined;
+	readonly authoring: ICloudProjectAutomationAuthoring = {
+		save: async request => {
+			await this._api.write(cloudProjectsPaths.automationsSave(request.automation?.repositoryId ?? request.input.repositoryId), buildCloudProjectAutomationSaveBody(request), {
+				method: 'PUT',
+				headers: request.automation ? { 'If-Match': String(request.automation.generation) } : undefined,
+			});
+		},
+		delete: async automation => {
+			try {
+				await this._api.write(cloudProjectsPaths.automation(automation.repositoryId, automation.automationId), {}, {
+					method: 'DELETE',
+					idField: 'none',
+					omitBody: true,
+					refusalCodes: [deleteUnavailable],
+					headers: { 'If-Match': String(automation.generation) },
+				});
+			} catch (error) {
+				if (error instanceof CloudProjectsApiError && error.code === deleteRunsStillStopping) {
+					// It is deleted and some runs are still stopping: the same request has to be sent again.
+					throw new CloudProjectsApiError(error.message, error.code, error.status, true);
+				}
+				if (error instanceof CloudProjectsApiError && error.code === deleteUnavailable) {
+					// Nothing was deleted, so this is a refusal and not an unknown outcome.
+					throw new CloudProjectsApiError(error.message, error.code, error.status, false);
+				}
+				throw error;
+			}
+		},
+		validateTriggers: async (repositoryId, triggers, automationId) => parseTriggerValidation(await this._api.write(cloudProjectsPaths.automationTriggerValidation(repositoryId), {
+			triggers: triggers.map(toWireTrigger),
+			automationId,
+		}, { idField: 'none' })),
+	};
+
 
 	constructor(private readonly _api: CloudProjectsApiClient) { }
 

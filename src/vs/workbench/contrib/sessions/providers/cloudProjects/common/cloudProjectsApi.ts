@@ -19,8 +19,12 @@ export interface ICloudProjectsWriteOptions {
 	readonly idField?: 'commandId' | 'requestId' | 'none';
 	/** Returns a body whose `status` is `rejected` instead of throwing, for writes that report it as a settled outcome. */
 	readonly returnRejectedBody?: boolean;
+	/** Sends no body, for a DELETE. The idempotency check is skipped as well. */
+	readonly omitBody?: boolean;
 	readonly method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 	readonly headers?: Readonly<Record<string, string>>;
+	/** Error codes that are definite refusals even though the status suggests an unknown outcome; these are not retried. */
+	readonly refusalCodes?: readonly string[];
 	/** Number of additional attempts after an unknown outcome. Each attempt reuses the same serialized body. */
 	readonly retries?: number;
 }
@@ -171,10 +175,10 @@ export class CloudProjectsApiClient {
 	async write<T>(path: string, body: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteOptions = {}): Promise<T> {
 		const idField = options.idField ?? 'commandId';
 		const method = options.method ?? 'POST';
-		if (idField !== 'none' && (typeof body[idField] !== 'string' || !body[idField])) {
+		if (idField !== 'none' && !options.omitBody && (typeof body[idField] !== 'string' || !body[idField])) {
 			throw new TypeError(`Cloud Projects writes require a non-empty ${idField}.`);
 		}
-		const serializedBody = JSON.stringify(body);
+		const serializedBody = options.omitBody ? undefined : JSON.stringify(body);
 		const requestedRetries = options.retries;
 		const retries = requestedRetries !== undefined && Number.isSafeInteger(requestedRetries) && requestedRetries >= 0
 			? Math.min(requestedRetries, 3)
@@ -183,7 +187,9 @@ export class CloudProjectsApiClient {
 		const headers = new Headers(options.headers);
 		headers.set('Accept', 'application/json');
 		headers.set('Authorization', `Bearer ${token}`);
-		headers.set('Content-Type', 'application/json');
+		if (!options.omitBody) {
+			headers.set('Content-Type', 'application/json');
+		}
 
 		for (let attempt = 0; ; attempt++) {
 			let response: Response;
@@ -239,7 +245,7 @@ export class CloudProjectsApiClient {
 
 			const unknownOutcome = response.status === 408 || response.status >= 500;
 			const error = createHttpError(response, responseBody, unknownOutcome);
-			if (error.outcomeUnknown && attempt < retries) {
+			if (error.outcomeUnknown && attempt < retries && !options.refusalCodes?.includes(error.code)) {
 				continue;
 			}
 			throw error;

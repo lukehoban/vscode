@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { generateUuid } from '../../../../../../base/common/uuid.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../../nls.js';
 import { describeAutomationCron, validateAutomationCron } from '../../../../../../platform/agentHost/common/automationCron.js';
@@ -17,12 +18,23 @@ import {
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
+	ICloudProjectTriggerValidation,
 } from './cloudProjectsAutomationsTypes.js';
+import { createCloudProjectsCommandId } from './cloudProjects.js';
 import { classifyCloudProjectsError, CloudProjectErrorKind } from './cloudProjectsManagement.js';
 import { CloudProjectsWriteResult, CloudProjectsWriteStatus, ICloudProjectsWriteUi, runCloudProjectsWrite } from './cloudProjectsWriteRunner.js';
 
-export const MAX_AUTOMATION_NAME_LENGTH = 100;
-export const MAX_AUTOMATION_PROMPT_LENGTH = 20_000;
+/** The service counts the size of text in UTF-8 bytes. */
+export const MAX_AUTOMATION_NAME_BYTES = 256;
+export const MAX_AUTOMATION_PROMPT_BYTES = 24_000;
+export const MAX_AUTOMATION_TRIGGERS = 100;
+
+const textEncoder = new TextEncoder();
+
+/** The number of bytes of `value` in UTF-8. */
+export function getUtf8ByteLength(value: string): number {
+	return textEncoder.encode(value).length;
+}
 /** The key under which creating an automation is tracked as in flight. */
 export const CREATE_AUTOMATION_KEY = 'create';
 
@@ -53,26 +65,33 @@ export function describeCloudProjectCron(expression: string): string {
 export interface ICloudProjectAutomationInputErrors {
 	readonly name?: string;
 	readonly prompt?: string;
-	/** One entry per schedule trigger, in order; `undefined` for a valid expression. */
+	readonly triggers?: string;
+	/** One entry per schedule trigger, in order; `undefined` for a valid expression. Empty when the service checks the expressions. */
 	readonly cron: readonly (string | undefined)[];
 	readonly hasErrors: boolean;
 }
 
-export function validateCloudProjectAutomationInput(input: ICloudProjectAutomationInput): ICloudProjectAutomationInputErrors {
+/** Checks the input. The expressions are checked here only when `checkCron` is set; otherwise the service does that. */
+export function validateCloudProjectAutomationInput(input: ICloudProjectAutomationInput, checkCron = true): ICloudProjectAutomationInputErrors {
 	const name = input.name.trim();
 	const nameError = !name
 		? localize('cloudProjects.automations.name.empty', "Enter a name for the automation.")
-		: name.length > MAX_AUTOMATION_NAME_LENGTH
-			? localize('cloudProjects.automations.name.tooLong', "The name can be at most {0} characters long.", MAX_AUTOMATION_NAME_LENGTH)
+		: getUtf8ByteLength(name) > MAX_AUTOMATION_NAME_BYTES
+			? localize('cloudProjects.automations.name.tooLong', "The name can be at most {0} bytes long.", MAX_AUTOMATION_NAME_BYTES)
 			: undefined;
 	const prompt = input.prompt.trim();
 	const promptError = !prompt
 		? localize('cloudProjects.automations.prompt.empty', "Enter the instructions the automation runs with.")
-		: prompt.length > MAX_AUTOMATION_PROMPT_LENGTH
-			? localize('cloudProjects.automations.prompt.tooLong', "The instructions can be at most {0} characters long.", MAX_AUTOMATION_PROMPT_LENGTH)
+		: getUtf8ByteLength(prompt) > MAX_AUTOMATION_PROMPT_BYTES
+			? localize('cloudProjects.automations.prompt.tooLong', "The instructions can be at most {0} bytes long.", MAX_AUTOMATION_PROMPT_BYTES)
 			: undefined;
-	const cron = input.triggers.flatMap(trigger => trigger.kind === 'schedule' ? [validateCloudProjectCron(trigger.cron)] : []);
-	return { name: nameError, prompt: promptError, cron, hasErrors: !!nameError || !!promptError || cron.some(error => error !== undefined) };
+	const triggersError = input.triggers.length === 0
+		? localize('cloudProjects.automations.triggers.empty', "Add at least one trigger.")
+		: input.triggers.length > MAX_AUTOMATION_TRIGGERS
+			? localize('cloudProjects.automations.triggers.tooMany', "An automation can have at most {0} triggers.", MAX_AUTOMATION_TRIGGERS)
+			: undefined;
+	const cron = checkCron ? input.triggers.flatMap(trigger => trigger.kind === 'schedule' ? [validateCloudProjectCron(trigger.cron)] : []) : [];
+	return { name: nameError, prompt: promptError, triggers: triggersError, cron, hasErrors: !!nameError || !!promptError || !!triggersError || cron.some(error => error !== undefined) };
 }
 
 /** A short, plain description of when an automation starts. */
@@ -151,6 +170,8 @@ export class CloudProjectAutomationsModel extends Disposable {
 	private readonly _historyGeneration = new Map<string, number>();
 	private readonly _proposalDetails = new Map<string, CloudProjectAutomationProposalDetailState>();
 	private readonly _busy = new Set<string>();
+	/** The command of the last save of each automation, kept so that the same values are sent as the same command. */
+	private readonly _commands = new Map<string, { readonly signature: string; readonly commandId: string; readonly definitionId: string }>();
 
 	constructor(
 		readonly projectId: string,
@@ -165,7 +186,16 @@ export class CloudProjectAutomationsModel extends Disposable {
 		return this._state;
 	}
 
-	/** Whether automations can be created, edited and deleted. The service does not support that yet. */
+	/** Whether the service can check triggers and preview their next run. */
+	get canValidateTriggers(): boolean {
+		return !!this._provider.authoring?.validateTriggers;
+	}
+
+	validateTriggers(repositoryId: string, triggers: readonly CloudProjectAutomationTrigger[], automationId?: string): Promise<ICloudProjectTriggerValidation> {
+		return this._provider.authoring!.validateTriggers!(repositoryId, triggers, automationId);
+	}
+
+	/** Whether automations can be created, edited and deleted.  */
 	get canAuthor(): boolean {
 		return !!this._provider.authoring;
 	}
@@ -297,15 +327,30 @@ export class CloudProjectAutomationsModel extends Disposable {
 		return this._write(proposal.proposalId, localize('cloudProjects.automations.action.dismiss', "Dismissing the proposal"), () => guardConflict(() => this._provider.dismissProposal(proposal, reason)));
 	}
 
-	/** Creates an automation, or updates `automation` when given. Only available when {@link canAuthor}. */
-	save(input: ICloudProjectAutomationInput, automation?: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<ICloudProjectAutomation>> {
+	/**
+	 * Creates an automation, or changes `automation` when given. Only available when {@link canAuthor}.
+	 * Saving the same values again after a failure repeats the same command; changed values are a new command.
+	 */
+	save(input: ICloudProjectAutomationInput, automation?: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<void>> {
 		const authoring = this._provider.authoring;
 		if (!authoring) {
 			return Promise.resolve({ status: CloudProjectsWriteStatus.Failed });
 		}
-		return automation
-			? this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.update', "Saving the automation"), () => guardConflict(() => authoring.update(automation, input)))
-			: this._write(CREATE_AUTOMATION_KEY, localize('cloudProjects.automations.action.create', "Creating the automation"), () => authoring.create(input));
+		const key = automation ? getAutomationKey(automation) : CREATE_AUTOMATION_KEY;
+		const signature = JSON.stringify([input, automation?.generation]);
+		let command = this._commands.get(key);
+		if (command?.signature !== signature) {
+			command = { signature, commandId: createCloudProjectsCommandId(), definitionId: automation?.automationId ?? generateUuid() };
+			this._commands.set(key, command);
+		}
+		const { commandId, definitionId } = command;
+		const label = automation ? localize('cloudProjects.automations.action.update', "Saving the automation") : localize('cloudProjects.automations.action.create', "Creating the automation");
+		return this._write(key, label, id => guardConflict(() => authoring.save({ commandId: id, definitionId, projectId: this.projectId, input, automation })), commandId).then(result => {
+			if (result.status === CloudProjectsWriteStatus.Succeeded) {
+				this._commands.delete(key);
+			}
+			return result;
+		});
 	}
 
 	delete(automation: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<void>> {
@@ -313,17 +358,17 @@ export class CloudProjectAutomationsModel extends Disposable {
 		if (!authoring) {
 			return Promise.resolve({ status: CloudProjectsWriteStatus.Failed });
 		}
-		return this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.delete', "Deleting the automation"), () => authoring.delete(automation));
+		return this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.delete', "Deleting the automation"), () => guardConflict(() => authoring.delete(automation)));
 	}
 
-	private async _write<T>(key: string, label: string, perform: (id: string) => Promise<T>): Promise<CloudProjectsWriteResult<T>> {
+	private async _write<T>(key: string, label: string, perform: (id: string) => Promise<T>, commandId?: string): Promise<CloudProjectsWriteResult<T>> {
 		if (this._busy.has(key)) {
 			return { status: CloudProjectsWriteStatus.Failed };
 		}
 		this._busy.add(key);
 		this._onDidChange.fire();
 		try {
-			const result = await runCloudProjectsWrite(this._ui, label, perform);
+			const result = await runCloudProjectsWrite(this._ui, label, perform, commandId);
 			if (result.status === CloudProjectsWriteStatus.Succeeded || result.status === CloudProjectsWriteStatus.Conflict || result.status === CloudProjectsWriteStatus.Unknown) {
 				await this.refresh();
 			}
