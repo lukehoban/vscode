@@ -1,0 +1,249 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { asGitHubAccount } from '../../../../../../base/common/defaultAccount.js';
+import { localize } from '../../../../../../nls.js';
+import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+
+export const CLOUD_PROJECTS_API_BASE_URL = 'https://api.github.com/takeoff/api/v1';
+
+export type CloudProjectsAccessTokenProvider = () => Promise<string>;
+export type CloudProjectsFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+export interface ICloudProjectsWriteOptions {
+	readonly idField?: 'commandId' | 'requestId';
+	readonly method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+	readonly headers?: Readonly<Record<string, string>>;
+	/** Number of additional attempts after an unknown outcome. Each attempt reuses the same serialized body. */
+	readonly retries?: number;
+}
+
+function getErrorEnvelope(value: unknown): { code: string; message: string } | undefined {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return undefined;
+	}
+	const error = (value as { error?: unknown }).error;
+	if (typeof error !== 'object' || error === null || Array.isArray(error)) {
+		return undefined;
+	}
+	const record = error as { code?: unknown; message?: unknown };
+	return typeof record.code === 'string' && typeof record.message === 'string'
+		? { code: record.code, message: record.message }
+		: undefined;
+}
+
+async function parseResponseBody(response: Response): Promise<{ body: unknown; invalid: boolean }> {
+	const text = await response.text();
+	if (!text) {
+		return { body: undefined, invalid: false };
+	}
+	try {
+		return { body: JSON.parse(text) as unknown, invalid: false };
+	} catch {
+		return { body: undefined, invalid: true };
+	}
+}
+
+function createHttpError(response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
+	if (response.status === 401 || response.status === 403) {
+		return new CloudProjectsApiError(
+			localize('cloudProjects.notAuthorized', "Not authorized to access Cloud Projects. Check that your signed-in GitHub account has access."),
+			'not_authorized',
+			response.status,
+			false,
+		);
+	}
+	const envelope = getErrorEnvelope(body);
+	if (response.status === 404 && !envelope) {
+		return new CloudProjectsApiError(
+			localize('cloudProjects.gatewayMiss', "The Cloud Projects service could not be reached."),
+			'gateway_miss',
+			response.status,
+			false,
+		);
+	}
+	if (envelope?.code === 'inbox_delivery_failed') {
+		return new CloudProjectsApiError(envelope.message, envelope.code, response.status, false);
+	}
+	return new CloudProjectsApiError(
+		envelope?.message ?? localize('cloudProjects.httpFailure', "Cloud Projects request failed with status {0}.", response.status),
+		envelope?.code ?? `http_${response.status}`,
+		response.status,
+		outcomeUnknown,
+	);
+}
+
+/** Provides the selected VS Code GitHub sign-in token without requesting additional OAuth scopes. */
+export function createCloudProjectsAccessTokenProvider(
+	authenticationService: IAuthenticationService,
+	defaultAccountService: IDefaultAccountService,
+): CloudProjectsAccessTokenProvider {
+	return async () => {
+		const account = asGitHubAccount(defaultAccountService.currentDefaultAccount ?? await defaultAccountService.getDefaultAccount());
+		if (!account || account.authenticationProvider.id !== 'github') {
+			throw new CloudProjectsApiError(
+				localize('cloudProjects.signInRequired', "Sign in to GitHub in VS Code to use Cloud Projects."),
+				'not_signed_in',
+				undefined,
+				false,
+			);
+		}
+		const sessions = await authenticationService.getSessions('github', [], { silent: true });
+		const session = sessions.find(candidate => candidate.id === account.sessionId);
+		if (!session) {
+			throw new CloudProjectsApiError(
+				localize('cloudProjects.signInRequired', "Sign in to GitHub in VS Code to use Cloud Projects."),
+				'not_signed_in',
+				undefined,
+				false,
+			);
+		}
+		return session.accessToken;
+	};
+}
+
+/**
+ * HTTP transport for the Cloud Projects service. The access token provider and
+ * fetch implementation are injectable so callers can use a different service
+ * credential or deterministic tests without changing request behavior.
+ */
+export class CloudProjectsApiClient {
+	constructor(
+		private readonly getAccessToken: CloudProjectsAccessTokenProvider,
+		private readonly fetcher: CloudProjectsFetch = globalThis.fetch,
+		private readonly baseUrl = CLOUD_PROJECTS_API_BASE_URL,
+	) { }
+
+	async get<T>(path: string): Promise<T> {
+		const token = await this.getAccessToken();
+		const response = await this.fetcher(this._url(path), {
+			method: 'GET',
+			headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+		});
+		const { body, invalid } = await parseResponseBody(response);
+		if (!response.ok) {
+			throw createHttpError(response, body, false);
+		}
+		if (invalid) {
+			throw new CloudProjectsApiError(
+				localize('cloudProjects.invalidResponse', "The Cloud Projects service returned an invalid response."),
+				'invalid_response',
+				response.status,
+				false,
+			);
+		}
+		return body as T;
+	}
+
+	/**
+	 * Sends a JSON write with a stable idempotency identifier. Network failures,
+	 * timeouts, and server failures are retried with the identical serialized body.
+	 */
+	async write<T>(path: string, body: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteOptions = {}): Promise<T> {
+		const idField = options.idField ?? 'commandId';
+		const method = options.method ?? 'POST';
+		if (typeof body[idField] !== 'string' || !body[idField]) {
+			throw new TypeError(`Cloud Projects writes require a non-empty ${idField}.`);
+		}
+		const serializedBody = JSON.stringify(body);
+		const requestedRetries = options.retries;
+		const retries = requestedRetries !== undefined && Number.isSafeInteger(requestedRetries) && requestedRetries >= 0
+			? Math.min(requestedRetries, 3)
+			: 1;
+		const token = await this.getAccessToken();
+		const headers = new Headers(options.headers);
+		headers.set('Accept', 'application/json');
+		headers.set('Authorization', `Bearer ${token}`);
+		headers.set('Content-Type', 'application/json');
+
+		for (let attempt = 0; ; attempt++) {
+			let response: Response;
+			let parsedBody: { body: unknown; invalid: boolean };
+			try {
+				response = await this.fetcher(this._url(path), {
+					method,
+					headers,
+					body: serializedBody,
+				});
+				parsedBody = await parseResponseBody(response);
+			} catch (error) {
+				if (!(error instanceof TypeError)) {
+					throw error;
+				}
+				if (attempt < retries) {
+					continue;
+				}
+				throw new CloudProjectsApiError(
+					localize('cloudProjects.unknownOutcome', "The request outcome is unknown. Retry with the same command identifier."),
+					'unknown_outcome',
+					undefined,
+					true,
+				);
+			}
+
+			const responseBody = parsedBody.body;
+			if (response.ok) {
+				if (parsedBody.invalid) {
+					const error = new CloudProjectsApiError(
+						localize('cloudProjects.invalidResponse', "The Cloud Projects service returned an invalid response."),
+						'invalid_response',
+						response.status,
+						true,
+					);
+					if (attempt < retries) {
+						continue;
+					}
+					throw error;
+				}
+				if (typeof responseBody === 'object' && responseBody !== null && !Array.isArray(responseBody)
+					&& (responseBody as { status?: unknown }).status === 'rejected') {
+					const envelope = getErrorEnvelope(responseBody);
+					throw new CloudProjectsApiError(
+						envelope?.message ?? localize('cloudProjects.writeRejected', "The Cloud Projects request was rejected."),
+						envelope?.code ?? 'rejected',
+						response.status,
+						false,
+					);
+				}
+				return responseBody as T;
+			}
+
+			const unknownOutcome = response.status === 408 || response.status >= 500;
+			const error = createHttpError(response, responseBody, unknownOutcome);
+			if (error.outcomeUnknown && attempt < retries) {
+				continue;
+			}
+			throw error;
+		}
+	}
+
+	async postRaw<T>(path: string, contentType: string, body: Uint8Array): Promise<T> {
+		const token = await this.getAccessToken();
+		const response = await this.fetcher(this._url(path), {
+			method: 'POST',
+			headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'Content-Type': contentType },
+			body: body as BodyInit,
+		});
+		const { body: responseBody, invalid } = await parseResponseBody(response);
+		if (!response.ok) {
+			throw createHttpError(response, responseBody, false);
+		}
+		if (invalid) {
+			throw new CloudProjectsApiError(
+				localize('cloudProjects.invalidResponse', "The Cloud Projects service returned an invalid response."),
+				'invalid_response',
+				response.status,
+				false,
+			);
+		}
+		return responseBody as T;
+	}
+
+	private _url(path: string): string {
+		return `${this.baseUrl.replace(/\/+$/u, '')}/${path.replace(/^\/+/u, '')}`;
+	}
+}
