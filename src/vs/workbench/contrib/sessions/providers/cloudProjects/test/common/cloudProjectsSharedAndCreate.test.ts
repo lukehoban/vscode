@@ -269,10 +269,12 @@ suite('Cloud Projects shared chat display', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('people\'s messages keep their sender prefix and are not hidden by the coordinator rules', () => {
-		const { messages } = parseCloudProjectsSharedEvents({ events: [
-			{ id: 'a', kind: 'user_message', sender: { login: 'ann' }, text: '<local_work_ready>x' },
-			{ id: 'b', kind: 'user_message', text: 'Project coordinator v2. hello' },
-		] });
+		const { messages } = parseCloudProjectsSharedEvents({
+			events: [
+				{ id: 'a', kind: 'user_message', sender: { login: 'ann' }, text: '<local_work_ready>x' },
+				{ id: 'b', kind: 'user_message', text: 'Project coordinator v2. hello' },
+			]
+		});
 		assert.deepStrictEqual(presentCloudProjectsMessages(messages, { isStartOfHistory: true }).map(m => m.text), ['ann: <local_work_ready>x', 'Project coordinator v2. hello']);
 	});
 
