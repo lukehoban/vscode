@@ -158,6 +158,8 @@ export interface ICloudProjectAutomationStripRow {
 	readonly name: string;
 	readonly enabled: boolean;
 	readonly running: number;
+	/** Whether {@link running} is exact; when false it is a lower bound. */
+	readonly runningComplete: boolean;
 	/** The result of the last run in words, or `undefined` when it never ran. */
 	readonly lastRun?: string;
 	readonly lastRunAt?: string;
@@ -184,6 +186,16 @@ function describeLastRun(lastRun: NonNullable<ICloudProjectAutomation['lastRun']
 	return localize('cloudProjects.automationRun.other', "Ran");
 }
 
+/** The running-now text of a strip row; counts that are not complete are lower bounds and never read as none running. */
+export function getCloudProjectAutomationRunningText(row: Pick<ICloudProjectAutomationStripRow, 'running' | 'runningComplete'>): string | undefined {
+	if (row.runningComplete) {
+		return row.running > 0 ? localize('cloudProjects.overview.automationRunning', "{0} running now", row.running) : undefined;
+	}
+	return row.running > 0
+		? localize('cloudProjects.overview.automationRunningAtLeast', "At least {0} running now", row.running)
+		: localize('cloudProjects.overview.automationRunningUnknown', "Running count unknown");
+}
+
 /** The strip: every automation with whether it is on, its last result and whether it runs now, newest run first. */
 export function getCloudProjectAutomationStrip(automations: readonly ICloudProjectAutomation[]): readonly ICloudProjectAutomationStripRow[] {
 	return automations.map(automation => ({
@@ -191,6 +203,7 @@ export function getCloudProjectAutomationStrip(automations: readonly ICloudProje
 		name: getCloudProjectAutomationName(automation.name),
 		enabled: automation.enabled,
 		running: automation.activeRuns.running,
+		runningComplete: automation.activeRuns.complete,
 		lastRun: automation.lastRun ? describeLastRun(automation.lastRun) : undefined,
 		lastRunAt: automation.lastRun?.updatedAt ?? automation.lastRun?.createdAt,
 	})).sort((a, b) => (b.running - a.running) || (Date.parse(b.lastRunAt ?? '') || 0) - (Date.parse(a.lastRunAt ?? '') || 0));

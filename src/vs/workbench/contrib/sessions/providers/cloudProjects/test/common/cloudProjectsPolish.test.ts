@@ -10,7 +10,7 @@ import { CloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock.js';
 import { CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
-import { getCloudProjectAutomationStrip, getCloudProjectWaitingExplanation } from '../../common/cloudProjectsOverviewPresentation.js';
+import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectWaitingExplanation } from '../../common/cloudProjectsOverviewPresentation.js';
 import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
 import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
@@ -93,6 +93,18 @@ suite('Cloud Projects wording and chart', () => {
 		assert.strictEqual(automation.activeRuns.complete, true);
 		const [row] = getCloudProjectAutomationStrip([automation]);
 		assert.deepStrictEqual({ name: row.name, enabled: row.enabled, running: row.running, lastRun: row.lastRun }, { name: 'Sweep', enabled: true, running: 1, lastRun: 'Failed' });
+	});
+
+	test('an incomplete running count never reads as nothing running', () => {
+		const texts = [
+			{ running: 0, runningComplete: true },
+			{ running: 2, runningComplete: true },
+			{ running: 2, runningComplete: false },
+			{ running: 0, runningComplete: false },
+		].map(getCloudProjectAutomationRunningText);
+		assert.deepStrictEqual(texts, [undefined, '2 running now', 'At least 2 running now', 'Running count unknown']);
+		const automation = parseCloudProjectAutomation({ id: 'a', repositoryId: 7, name: 'x', activeRuns: { running: 0, complete: false } })!;
+		assert.strictEqual(getCloudProjectAutomationStrip([automation])[0].runningComplete, false);
 	});
 
 	test('a poll does not fire when only observedAt moves, and does when a row is edited', async () => {

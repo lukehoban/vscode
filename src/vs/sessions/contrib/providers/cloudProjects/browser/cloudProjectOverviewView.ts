@@ -23,7 +23,7 @@ import {
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
-import { CloudProjectHeaderLineKind, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
+import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { appendIcon, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
@@ -206,18 +206,20 @@ export class CloudProjectOverviewView extends Disposable {
 		const list = dom.append(section, dom.$('ul.cloud-project-list'));
 		for (const row of rows) {
 			const item = dom.append(list, dom.$('li.cloud-project-row'));
-			item.tabIndex = 0;
-			item.dataset.key = `automation:${row.key}`;
+			const content = dom.append(item, dom.$<HTMLButtonElement>('button.cloud-project-row-button', { type: 'button' }));
+			content.dataset.key = `automation:${row.key}`;
 			const name = singleLine(row.name);
 			const state = row.enabled ? localize('cloudProjects.overview.automationOn', "On") : localize('cloudProjects.overview.automationOff', "Off");
-			const running = row.running > 0 ? localize('cloudProjects.overview.automationRunning', "{0} running now", row.running) : undefined;
+			const running = getCloudProjectAutomationRunningText(row);
 			const last = row.lastRun ? [row.lastRun, relativeTime(row.lastRunAt)].filter(part => !!part).join(' · ') : localize('cloudProjects.overview.automationNeverRun', "Never run");
 			const parts = [state, running, last].filter((part): part is string => !!part);
-			item.setAttribute('aria-label', [name, ...parts].join(', '));
-			appendIcon(item, row.running > 0 ? ThemeIcon.modify(Codicon.sync, 'spin') : row.enabled ? Codicon.check : Codicon.circleSlash);
-			const text = dom.append(item, dom.$('span.cloud-project-row-text'));
+			content.setAttribute('aria-label', [name, ...parts].join(', '));
+			appendIcon(content, row.running > 0 || !row.runningComplete ? ThemeIcon.modify(Codicon.sync, 'spin') : row.enabled ? Codicon.check : Codicon.circleSlash);
+			const text = dom.append(content, dom.$('span.cloud-project-row-text'));
 			dom.append(text, dom.$('span.cloud-project-row-title', undefined, name));
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, parts.join(' · ')));
+			// Opening the view only reads; it never resumes a sandbox.
+			this._renderStore.add(dom.addDisposableListener(content, dom.EventType.CLICK, () => this._cloudProjectsService.sections.find(section => section.id === 'automations')?.open(this._project)));
 		}
 	}
 
