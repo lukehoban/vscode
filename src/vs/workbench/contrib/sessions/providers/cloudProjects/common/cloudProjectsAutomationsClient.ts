@@ -19,6 +19,8 @@ import {
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationProposalList,
 	ICloudProjectAutomationModelOption,
+	ICloudProjectAutomationSelection,
+	parseCloudProjectAutomationSelection,
 	ICloudProjectTriggerCatalogEntry,
 	parseCloudProjectAutomationModels,
 	parseCloudProjectTriggerCatalog,
@@ -55,6 +57,8 @@ export interface ICloudProjectAutomationsProvider {
 
 	/** Lists the automations of every given repository, merged. A repository that cannot be read makes the list partial. */
 	listAutomations(repositoryIds: readonly string[]): Promise<ICloudProjectAutomationList>;
+	/** Which automations belong to the project, as the service decides it. */
+	getProjectSelection?(projectId: string): Promise<ICloudProjectAutomationSelection>;
 	getAutomation(repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails>;
 	/** Reads the whole run history, following pages until the service reports it is exhausted or the bound is reached. */
 	listRuns(repositoryId: string, automationId: string): Promise<ICloudProjectAutomationRunsPage>;
@@ -85,7 +89,12 @@ function toWireTrigger(trigger: CloudProjectAutomationTrigger): unknown {
 	if (trigger.raw !== undefined) {
 		return trigger.raw;
 	}
-	return trigger.kind === 'schedule' ? { event: 'cron', cron: trigger.cron } : { ...trigger.filters, event: trigger.event };
+	return trigger.kind === 'other' ? trigger.raw : trigger.kind === 'schedule' ? { event: 'cron', cron: trigger.cron } : { ...trigger.filters, event: trigger.event };
+}
+
+/** The generation as a precondition header: in quotes, as an entity tag is. */
+function quoteGeneration(generation: number): string {
+	return `"${generation}"`;
 }
 
 /** The tag that ties an automation to its project. It is sent to the service and never shown. */
@@ -98,24 +107,35 @@ function projectTag(projectId: string): string {
  * because enabling and tagging have their own paths.
  */
 export function buildCloudProjectAutomationSaveBody(request: ICloudProjectAutomationSaveRequest): Record<string, unknown> {
-	const { input, automation } = request;
+	const { input, automation, original } = request;
 	const body: Record<string, unknown> = {
 		commandId: request.commandId,
 		definitionId: request.definitionId,
 		expectedGeneration: automation ? automation.generation : 0,
-		name: input.name,
-		prompt: input.prompt,
-		triggers: input.triggers.map(toWireTrigger),
 	};
-	if (input.modelId !== undefined) {
+	const triggers = input.triggers.map(toWireTrigger);
+	// A change sends only what differs, so what was not touched keeps its stored value.
+	if (!automation || input.name !== automation.name) {
+		body.name = input.name;
+	}
+	if (!automation || original?.prompt === undefined || input.prompt !== original.prompt) {
+		body.prompt = input.prompt;
+	}
+	if (!automation || JSON.stringify(triggers) !== JSON.stringify(automation.triggers.map(toWireTrigger))) {
+		body.triggers = triggers;
+	}
+	// Without the original values, whatever was chosen is sent.
+	const originalModel = automation ? original && (original.modelId ?? '') : '';
+	const originalEffort = automation ? original && (original.reasoningEffort ?? '') : '';
+	if (input.modelId !== undefined && input.modelId !== originalModel) {
 		body.modelId = input.modelId;
 		// Clearing the model clears its reasoning effort too.
-		body.reasoningEffort = input.modelId === '' ? '' : input.reasoningEffort;
-	} else if (input.reasoningEffort !== undefined) {
+		body.reasoningEffort = input.modelId === '' ? '' : input.reasoningEffort ?? '';
+	} else if (input.reasoningEffort !== undefined && input.reasoningEffort !== originalEffort) {
 		body.reasoningEffort = input.reasoningEffort;
 	}
 	if (!automation) {
-		body.tags = [projectTag(request.projectId)];
+		body.tags = request.tags?.length ? request.tags : [projectTag(request.projectId)];
 		body.enabled = input.enabled;
 	}
 	return body;
@@ -146,7 +166,7 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 		save: async request => {
 			await this._api.write(cloudProjectsPaths.automationsSave(request.automation?.repositoryId ?? request.input.repositoryId), buildCloudProjectAutomationSaveBody(request), {
 				method: 'PUT',
-				headers: request.automation ? { 'If-Match': String(request.automation.generation) } : undefined,
+				headers: request.automation ? { 'If-Match': quoteGeneration(request.automation.generation) } : undefined,
 			});
 		},
 		delete: async automation => {
@@ -156,7 +176,7 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 					idField: 'none',
 					omitBody: true,
 					refusalCodes: [deleteUnavailable],
-					headers: { 'If-Match': String(automation.generation) },
+					headers: { 'If-Match': quoteGeneration(automation.generation) },
 				});
 			} catch (error) {
 				if (error instanceof CloudProjectsApiError && error.code === deleteRunsStillStopping) {
@@ -219,6 +239,10 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 		return { automations, executionEnabled };
 	}
 
+	async getProjectSelection(projectId: string): Promise<ICloudProjectAutomationSelection> {
+		return parseCloudProjectAutomationSelection(await this._api.write<unknown>(cloudProjectsPaths.projectSelectorsPreview(projectId), {}, { idField: 'none' }));
+	}
+
 	async getAutomation(repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails> {
 		const details = parseCloudProjectAutomationDetails(await this._api.get<unknown>(cloudProjectsPaths.automation(repositoryId, automationId)));
 		if (!details) {
@@ -248,7 +272,7 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 			commandId,
 			expectedGeneration: automation.generation,
 			enabled,
-		});
+		}, { headers: { 'If-Match': quoteGeneration(automation.generation) } });
 	}
 
 	async runNow(automation: ICloudProjectAutomation, requestId: string): Promise<void> {

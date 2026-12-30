@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -165,7 +165,50 @@ suite('Cloud Projects automations', () => {
 				return json({});
 			}));
 			await client.authoring!.save({ commandId: 'c2', definitionId: 'a1', projectId: 'proj', input, automation: existing });
-			assert.strictEqual((headers[0] as Headers).get('If-Match'), '3');
+			assert.strictEqual((headers[0] as Headers).get('If-Match'), '"3"');
+		});
+
+		test('an edit sends only what changed, and the enable header is quoted too', async () => {
+			const unchanged = { ...input, name: existing.name, triggers: existing.triggers };
+			const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'a1', projectId: 'p', input: { ...unchanged, prompt: 'New', modelId: 'm' }, automation: existing, original: { prompt: 'Old', modelId: 'm' } });
+			assert.deepStrictEqual(Object.keys(body).sort(), ['commandId', 'definitionId', 'expectedGeneration', 'prompt']);
+			const headers: (HeadersInit | undefined)[] = [];
+			const client = new CloudProjectAutomationsClient(new CloudProjectsApiClient(async () => 'token', async (_url, init) => {
+				headers.push(init?.headers);
+				return json({});
+			}));
+			await client.setEnabled(existing, false, 'c1');
+			assert.strictEqual((headers[0] as Headers).get('If-Match'), '"3"');
+		});
+
+		test('unreadable triggers are kept and sent back unchanged', () => {
+			const parsed = parseCloudProjectAutomation({ ...rawAutomation, triggers: [{ event: 'cron', cron: '0 9 * * 1' }, { future: 1 }, 'odd'] })!;
+			assert.deepStrictEqual(parsed.triggers.map(trigger => trigger.kind), ['schedule', 'other', 'other']);
+			const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'd', projectId: 'p', input: { ...input, triggers: parsed.triggers } });
+			assert.deepStrictEqual(body.triggers, [{ event: 'cron', cron: '0 9 * * 1' }, { future: 1 }, 'odd']);
+		});
+
+		test('values sent back to the service are raw and the whole record is limited', () => {
+			const catalog = parseCloudProjectTriggerCatalog({ entries: [{ event: 'issues', label: 'Issues', actions: ['opened'] }] });
+			assert.deepStrictEqual([catalog[0].event, catalog[0].actions], ['issues', ['opened']]);
+			const trigger = { kind: 'event' as const, event: 'issues.labeled', filters: { labels: ['x'.repeat(9000)] } };
+			assert.notStrictEqual(validateCloudProjectAutomationInput({ ...input, prompt: '€'.repeat(7900), triggers: [trigger] }).record, undefined);
+		});
+
+		test('a revision conflict is handled like a generation conflict, other refusals are worded', async () => {
+			for (const code of ['automation_revision_conflict', 'write_access_required']) {
+				const { client } = createClient(() => json({ error: { code, message: 'x' } }, 409));
+				const model = new CloudProjectAutomationsModel('p', () => ['7'], client, new TestUi());
+				const result = await model.save(input, existing);
+				assert.notStrictEqual(result.status, CloudProjectsWriteStatus.Succeeded);
+				model.dispose();
+			}
+		});
+
+		test('the selectors preview decides membership, tags and whether the list is partial', () => {
+			const selection = parseCloudProjectAutomationSelection({ automations: [{ repositoryId: '7', automationId: 'a1' }], selectors: [{ tag: 'team:x' }], partial: true });
+			assert.deepStrictEqual({ members: [...selection.members], partial: selection.partial, tags: selection.tags }, { members: ['7/a1'], partial: true, tags: ['team:x'] });
+			assert.deepStrictEqual(parseCloudProjectAutomationSelection({ selectors: [{ labels: ['a'] }] }).tags, []);
 		});
 
 		test('limits are counted in bytes', () => {
