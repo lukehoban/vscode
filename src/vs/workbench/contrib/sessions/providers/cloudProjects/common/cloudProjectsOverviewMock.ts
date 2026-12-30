@@ -5,6 +5,7 @@
 
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
+import { ICloudProjectActivity } from './cloudProjectsActivity.js';
 import { ICloudProjectOverviewProvider } from './cloudProjectsOverviewClient.js';
 import {
 	createCloudProjectArtifactContent,
@@ -51,6 +52,17 @@ export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 
 	async getDigest(): Promise<ICloudProjectDigest> {
 		return { fingerprint: '{"version":1}' };
+	}
+
+	async getActivity(): Promise<ICloudProjectActivity> {
+		return {
+			partial: false, queued: 0,
+			sessions: [
+				{ sessionId: 'session-review', title: 'Review accessibility', status: 'working', repositoryFullName: 'octo/aster-editor', step: { label: 'Reading panels', done: 2, total: 5 }, linkedItems: [], lastActivityAt: '2025-01-18T16:22:00Z', archived: false },
+				{ sessionId: 'session-tests', title: 'Add keyboard tests', status: 'needs_answer', repositoryFullName: 'octo/aster-editor', item: { kind: 'pullRequest', number: '42', title: 'Improve keyboard navigation' }, linkedItems: [{ url: 'https://github.com/octo/aster-editor/pull/42' }], lastActivityAt: '2025-01-18T16:24:00Z', archived: false },
+				{ sessionId: 'session-docs', title: 'Update the docs', status: 'completed', linkedItems: [], lastActivityAt: '2025-01-18T15:00:00Z', archived: false },
+			],
+		};
 	}
 
 	async getOutputCounts(): Promise<ICloudProjectOutputCounts> {

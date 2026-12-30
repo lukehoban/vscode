@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { localize } from '../../../../../../nls.js';
+import { ICloudProjectActivity, parseCloudProjectActivity } from './cloudProjectsActivity.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
@@ -44,6 +45,8 @@ export interface ICloudProjectOverviewProvider {
 	getDigest(projectId: string, since?: string): Promise<ICloudProjectDigest>;
 	/** The outputs of the project, newest first. */
 	listOutputs(projectId: string, page?: ICloudProjectsPageParams): Promise<ICloudProjectOutputsPage>;
+	/** The sessions of the project, a page at a time. */
+	getActivity(projectId: string, page?: ICloudProjectsPageParams): Promise<ICloudProjectActivity>;
 	getOutputCounts(projectId: string, options: ICloudProjectOutputCountsOptions): Promise<ICloudProjectOutputCounts>;
 	/** Counts the open inbox items of the project. There is no route that is specific to them, so this reads the inbox summary. */
 	getNeedsYouCount(projectId: string): Promise<number>;
@@ -72,6 +75,10 @@ export class CloudProjectOverviewClient implements ICloudProjectOverviewProvider
 
 	async listOutputs(projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectOutputsPage> {
 		return parseCloudProjectOutputsPage(await this._api.get<unknown>(cloudProjectsPaths.projectOutputs(projectId, { order: 'newest', limit: page.limit, cursor: page.cursor })));
+	}
+
+	async getActivity(projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectActivity> {
+		return parseCloudProjectActivity(await this._api.get<unknown>(cloudProjectsPaths.projectActivity(projectId, page)));
 	}
 
 	async getOutputCounts(projectId: string, options: ICloudProjectOutputCountsOptions): Promise<ICloudProjectOutputCounts> {
