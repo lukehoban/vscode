@@ -766,6 +766,10 @@ export interface ICloudProjectsEnvironments {
 export interface ICloudProjectsModel {
 	readonly modelId: string;
 	readonly name: string;
+	/** The reasoning efforts the model offers; empty when it does not say. */
+	readonly reasoningEfforts: readonly string[];
+	readonly category?: string;
+	readonly preview?: boolean;
 }
 
 function parseVersion(record: Record<string, unknown> | undefined): string | undefined {
@@ -777,34 +781,50 @@ function parseLimit(value: unknown): number | undefined {
 	return num(value) ?? num(asRecord(value)?.limit);
 }
 
+/** Reads a string that may be nested under a record first and sit flat after that. */
+function firstString(...values: unknown[]): string | undefined {
+	for (const value of values) {
+		const text = asString(value);
+		if (text !== undefined) {
+			return text;
+		}
+	}
+	return undefined;
+}
+
 export function parseCloudProjectSettings(value: unknown): ICloudProjectSettings {
 	const record = asRecord(value);
+	// The service nests the values under `project`; a flat answer is still accepted.
+	const project = asRecord(record?.project);
+	const effective = asRecord(project?.effective) ?? asRecord(record?.effective);
 	const repositories = Array.isArray(record?.repositories)
 		? parseCloudProjectsList(record.repositories, [], entry => {
 			const repository = asRecord(entry);
 			const repositoryId = asRepositoryId(repository?.repositoryId) ?? asRepositoryId(repository?.id);
+			const override = asRecord(repository?.override);
+			const repositoryEffective = asRecord(repository?.effective);
 			return repositoryId ? {
 				repositoryId,
 				fullName: asString(repository?.fullName),
-				autonomy: asString(repository?.autonomy),
-				factoryAutonomy: asString(repository?.factoryAutonomy),
-				effectiveAutonomy: asString(repository?.effectiveAutonomy),
-				effectiveFactoryAutonomy: asString(repository?.effectiveFactoryAutonomy),
-				etag: parseVersion(repository),
+				autonomy: firstString(override?.autonomy, repository?.autonomy),
+				factoryAutonomy: firstString(override?.factoryAutonomy, repository?.factoryAutonomy),
+				effectiveAutonomy: firstString(repositoryEffective?.autonomy, repository?.effectiveAutonomy),
+				effectiveFactoryAutonomy: firstString(repositoryEffective?.factoryAutonomy, repository?.effectiveFactoryAutonomy),
+				etag: parseVersion(override) ?? parseVersion(repository),
 			} : undefined;
 		})
 		: undefined;
 	return {
-		stopped: bool(record?.stopped) ?? false,
-		autonomy: asString(record?.autonomy),
-		factoryAutonomy: asString(record?.factoryAutonomy),
-		effectiveAutonomy: asString(record?.effectiveAutonomy) ?? asString(asRecord(record?.effective)?.autonomy),
-		effectiveFactoryAutonomy: asString(record?.effectiveFactoryAutonomy) ?? asString(asRecord(record?.effective)?.factoryAutonomy),
+		stopped: bool(record?.stopped) ?? bool(project?.stopped) ?? false,
+		autonomy: firstString(project?.autonomy, record?.autonomy),
+		factoryAutonomy: firstString(project?.factoryAutonomy, record?.factoryAutonomy),
+		effectiveAutonomy: firstString(effective?.autonomy, record?.effectiveAutonomy),
+		effectiveFactoryAutonomy: firstString(effective?.factoryAutonomy, record?.effectiveFactoryAutonomy),
 		readOnlyReason: asString(record?.readOnlyReason),
 		workerLimit: parseLimit(record?.workerLimit),
 		memory: text(asRecord(record?.memory)?.text) ?? text(record?.memory),
 		repositories,
-		version: parseVersion(record),
+		version: parseVersion(project) ?? parseVersion(record),
 	};
 }
 
@@ -866,7 +886,8 @@ export function parseCloudProjectsModels(value: unknown): readonly ICloudProject
 	return parseCloudProjectsList(value, ['models', 'items'], entry => {
 		const record = asRecord(entry);
 		const modelId = asString(record?.modelId) ?? asString(record?.id);
-		return modelId ? { modelId, name: title(record?.name) ?? modelId } : undefined;
+		const efforts = Array.isArray(record?.reasoningEfforts) ? record.reasoningEfforts.map(asString).filter((effort): effort is string => !!effort) : [];
+		return modelId ? { modelId, name: title(record?.name) ?? modelId, reasoningEfforts: efforts, category: asString(record?.category), preview: bool(record?.preview) } : undefined;
 	});
 }
 

@@ -221,8 +221,8 @@ export class CloudProjectSettingsModel extends Disposable {
 		if (!ready) {
 			return Promise.resolve('readOnly');
 		}
-		const version = ready.settings.version;
-		if (!this._etagUsable(ready.settings.autonomy !== undefined || ready.settings.factoryAutonomy !== undefined, version)) {
+		const version = this._autonomyVersion(ready.settings.autonomy !== undefined || ready.settings.factoryAutonomy !== undefined, ready.settings.version);
+		if (version === false) {
 			return Promise.resolve('readOnly');
 		}
 		return this._write(localize('cloudProjects.settings.projectAutonomy.action', "Changing the autonomy of the project"),
@@ -233,14 +233,14 @@ export class CloudProjectSettingsModel extends Disposable {
 	setRepositoryAutonomy(repositoryId: string, change: ICloudProjectsAutonomyChange): Promise<CloudProjectSettingsWriteOutcome> {
 		const ready = this._readyData();
 		const repository = ready?.settings.repositories?.find(candidate => candidate.repositoryId === repositoryId);
-		if (!ready || !repository || !this._etagUsable(repository.autonomy !== undefined || repository.factoryAutonomy !== undefined, repository.etag)) {
+		const version = repository && this._autonomyVersion(repository.autonomy !== undefined || repository.factoryAutonomy !== undefined, repository.etag);
+		if (!ready || !repository || version === false) {
 			return Promise.resolve('readOnly');
 		}
 		// A repository can use a lower level than the project, never a higher one.
 		if (change.autonomy && !isCloudProjectAutonomyAllowedFor(change.autonomy, ready.settings.effectiveAutonomy ?? ready.settings.autonomy)) {
 			return Promise.resolve('invalid');
 		}
-		const version = repository.etag;
 		return this._write(localize('cloudProjects.settings.autonomy.action', "Changing the autonomy"),
 			commandId => this._data.setRepositoryAutonomy(this._options.projectId, repositoryId, change, { commandId, version }));
 	}
@@ -370,6 +370,18 @@ export class CloudProjectSettingsModel extends Disposable {
 
 	private _readyData(): ICloudProjectSettingsData | undefined {
 		return this._options.writable && !this._busy && this._state.kind === 'ready' && !this._state.data.settings.readOnlyReason ? this._state.data : undefined;
+	}
+
+	/**
+	 * The etag to send with an autonomy change, `undefined` for none, or `false` when the change must not be sent. A saved value needs
+	 * a usable etag. Defaults that were never overridden have an empty or absent etag and are written without one; an etag that is
+	 * present but cannot be sent is refused either way.
+	 */
+	private _autonomyVersion(saved: boolean, etag: string | undefined): string | undefined | false {
+		if (isValidCloudProjectsEtag(etag)) {
+			return etag;
+		}
+		return !saved && !etag ? undefined : false;
 	}
 
 	/** A value that is already saved is only replaced against its etag, so it needs one that can be sent back. */

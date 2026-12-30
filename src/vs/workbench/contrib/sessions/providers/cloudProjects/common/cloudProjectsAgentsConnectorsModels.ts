@@ -83,6 +83,19 @@ export function parseCloudProjectSystemAgents(value: unknown): ICloudProjectSyst
 	return { agents, maxPromptBytes: typeof asRecord(value)?.maxPromptBytes === 'number' ? asRecord(value)?.maxPromptBytes as number : undefined };
 }
 
+/** The service reports `status` and no `connected` flag; only statuses that are known to mean one or the other decide it. */
+function getConnectedFromStatus(status: string | undefined): boolean | undefined {
+	switch (status?.trim().toLowerCase().replace(/[\s-]+/g, '_')) {
+		case 'connected':
+			return true;
+		case 'not_connected':
+		case 'disconnected':
+			return false;
+		default:
+			return undefined;
+	}
+}
+
 /** Reads the connectors leniently. Assumed names: `connectors`, `name`, `displayName`/`title`, `description`, `connected`, `status`. */
 export function parseCloudProjectConnectors(value: unknown): readonly ICloudProjectConnector[] {
 	const connectors: ICloudProjectConnector[] = [];
@@ -96,7 +109,7 @@ export function parseCloudProjectConnectors(value: unknown): readonly ICloudProj
 			name,
 			displayName: asString(record.displayName, 500) ?? asString(record.title, 500),
 			description: asString(record.description, 5000),
-			connected: asBool(record.connected),
+			connected: asBool(record.connected) ?? getConnectedFromStatus(asString(record.status, 200)),
 			status: asString(record.status, 200),
 		});
 	}
