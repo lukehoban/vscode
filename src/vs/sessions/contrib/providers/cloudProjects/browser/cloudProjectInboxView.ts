@@ -317,10 +317,19 @@ export class CloudProjectInboxView extends Disposable {
 			input.dataset.focusKey = `${name}:${label}`;
 			dom.append(row, dom.$('span', undefined, singleLine(label)));
 			this._itemStore.add(dom.addDisposableListener(input, dom.EventType.CHANGE, () => onChange(input.checked)));
+			return input;
 		};
+		let skipInput: HTMLInputElement | undefined;
+		let freeformInput: HTMLInputElement | undefined;
 		const skip = () => {
 			if (!question.required) {
-				choice(localize('cloudProjects.inbox.skip', "Skip This Question"), 'radio', draft.inputs[question.id] === undefined, () => { delete draft.inputs[question.id]; });
+				skipInput = choice(localize('cloudProjects.inbox.skip', "Skip This Question"), 'radio', draft.inputs[question.id] === undefined && !draft.freeform[question.id]?.trim(), () => {
+					delete draft.inputs[question.id];
+					delete draft.freeform[question.id];
+					if (freeformInput) {
+						freeformInput.value = '';
+					}
+				});
 			}
 		};
 		const freeform = () => {
@@ -329,7 +338,13 @@ export class CloudProjectInboxView extends Disposable {
 				input.value = draft.freeform[question.id] ?? '';
 				input.setAttribute('aria-label', localize('cloudProjects.inbox.otherAnswer', "Other answer for {0}", singleLine(question.text || question.title || question.id)));
 				input.dataset.focusKey = `${name}:freeform`;
-				this._itemStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => { draft.freeform[question.id] = input.value; }));
+				freeformInput = input;
+				this._itemStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => {
+					draft.freeform[question.id] = input.value;
+					if (skipInput && input.value.trim()) {
+						skipInput.checked = false;
+					}
+				}));
 			}
 		};
 		switch (question.kind) {

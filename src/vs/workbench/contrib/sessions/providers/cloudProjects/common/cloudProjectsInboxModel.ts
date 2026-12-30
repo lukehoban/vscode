@@ -148,7 +148,7 @@ export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 		}
 		const { answers, missing, invalid } = buildCloudProjectInboxAnswers(item.questions, inputs, options.freeform);
 		if (invalid.length > 0) {
-			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.inbox.outOfRange', "A number is outside the allowed range.") });
+			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.inbox.outOfRange', "An answer is outside the allowed range or length.") });
 		}
 		if (missing.length > 0) {
 			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.inbox.required', "Answer every required question first.") });

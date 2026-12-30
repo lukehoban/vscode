@@ -170,6 +170,20 @@ suite('Cloud Projects inbox and workers', () => {
 		});
 	});
 
+	test('text limits bound the length and defaults naming unknown options are dropped', () => {
+		const entry = parseCloudProjectInboxEntry({
+			id: 'i', kind: 'question', state: 'open', elicitation: { kind: 'inputRequest', request: { id: 'r', questions: [
+				{ id: 't', kind: 'text', min: 3, max: 5 },
+				{ id: 'one', kind: 'single-select', defaultValue: 'gone', options: [{ id: 'a', label: 'A' }] },
+				{ id: 'many', kind: 'multi-select', defaultValue: ['a', 'gone'], options: [{ id: 'a', label: 'A' }] },
+			] } },
+		})!;
+		const tooShort = buildCloudProjectInboxAnswers(entry.questions, { t: 'ab' });
+		const tooLong = buildCloudProjectInboxAnswers(entry.questions, { t: 'abcdef' });
+		const fine = buildCloudProjectInboxAnswers(entry.questions, { t: 'abcd' });
+		assert.deepStrictEqual({ defaults: getCloudProjectInboxDefaultInputs(entry.questions), tooShort: tooShort.invalid, tooLong: tooLong.invalid, fine: fine.invalid }, { defaults: { many: ['a'] }, tooShort: ['t'], tooLong: ['t'], fine: [] });
+	});
+
 	test('a number outside its range is reported and nothing is sent', async () => {
 		const provider = new CloudProjectsMockDataClient();
 		let sent = 0;

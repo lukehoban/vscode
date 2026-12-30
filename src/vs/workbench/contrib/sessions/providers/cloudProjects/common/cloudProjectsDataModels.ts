@@ -212,6 +212,7 @@ export interface ICloudProjectInboxQuestion {
 	readonly allowFreeformInput: boolean;
 	/** The answer to start from; its shape follows the question kind. */
 	readonly defaultValue?: CloudProjectInboxQuestionInput;
+	/** Bounds a number's value or a text answer's length. */
 	readonly minimum?: number;
 	readonly maximum?: number;
 }
@@ -300,16 +301,17 @@ function parseInboxQuestion(value: unknown): ICloudProjectInboxQuestion | undefi
 		return undefined;
 	}
 	const kind = parseInboxQuestionKind(record.kind);
+	const choices = parseInboxChoices(record.options ?? record.choices);
 	return {
 		id,
 		kind,
 		title: title(record.title),
 		text: title(record.message) ?? title(record.question) ?? title(record.text) ?? title(record.header) ?? title(record.title) ?? '',
 		required: bool(record.required) ?? false,
-		choices: parseInboxChoices(record.options ?? record.choices),
+		choices,
 		multiple: kind === 'multi-select' || (bool(record.multiSelect) ?? bool(record.multiple) ?? false),
 		allowFreeformInput: bool(record.allowFreeformInput) ?? false,
-		defaultValue: parseInboxDefaultValue(kind, record.defaultValue ?? record.default),
+		defaultValue: dropUnknownChoices(kind, choices, parseInboxDefaultValue(kind, record.defaultValue ?? record.default)),
 		minimum: num(record.minimum ?? record.min),
 		maximum: num(record.maximum ?? record.max),
 	};
@@ -331,6 +333,19 @@ function parseInboxDefaultValue(kind: CloudProjectInboxQuestionKind, value: unkn
 		default:
 			return undefined;
 	}
+}
+
+/** A default that names an option the question doesn't have is dropped. */
+function dropUnknownChoices(kind: CloudProjectInboxQuestionKind, choices: readonly ICloudProjectInboxChoice[], value: CloudProjectInboxQuestionInput): CloudProjectInboxQuestionInput {
+	const known = (id: string) => choices.some(choice => choice.id === id);
+	if (kind === 'single-select') {
+		return typeof value === 'string' && known(value) ? value : undefined;
+	}
+	if (kind === 'multi-select' && Array.isArray(value)) {
+		const kept = value.filter(known);
+		return kept.length > 0 ? kept : undefined;
+	}
+	return value;
 }
 
 /** The starting answers of an item's questions, taken from their default values. */
@@ -497,7 +512,8 @@ export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectI
 	const invalid: string[] = [];
 	for (const question of questions) {
 		const input = inputs[question.id];
-		if ((question.kind === 'number' || question.kind === 'integer') && typeof input === 'number' && !isNumberInRange(question, input)) {
+		const measured = question.kind === 'text' && typeof input === 'string' ? input.trim().length : (question.kind === 'number' || question.kind === 'integer') && typeof input === 'number' ? input : undefined;
+		if (measured !== undefined && !isInLimits(question, measured)) {
 			invalid.push(question.id);
 			continue;
 		}
@@ -519,7 +535,8 @@ export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectI
 	return { answers, missing, invalid };
 }
 
-function isNumberInRange(question: ICloudProjectInboxQuestion, value: number): boolean {
+/** `minimum`/`maximum` bound a number's value, or a text answer's length. */
+function isInLimits(question: ICloudProjectInboxQuestion, value: number): boolean {
 	return (question.minimum === undefined || value >= question.minimum) && (question.maximum === undefined || value <= question.maximum);
 }
 
