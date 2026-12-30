@@ -120,7 +120,7 @@ suite('Cloud Projects project settings', () => {
 			stopped: model.state.data.stopped,
 			repositories: model.state.data.settings.repositories?.map(r => r.autonomy),
 		}, {
-			workerLimit: { workerLimit: 3, maxWorkerLimit: 10, version: 'w1' },
+			workerLimit: { workerLimit: 3, defaultLimit: 3, effectiveLimit: 3, source: 'project', version: 'w1' },
 			memory: 'Prefer small, focused pull requests.',
 			stopped: false,
 			repositories: ['L2', 'L3'],
@@ -196,9 +196,8 @@ suite('Cloud Projects project settings', () => {
 			await model.saveMemory('x'.repeat(CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES + 1)),
 			await model.setWorkerLimit(0),
 			await model.setWorkerLimit(1.5),
-			await model.setWorkerLimit(11),
 		];
-		assert.deepStrictEqual({ outcomes, calls: data.calls }, { outcomes: ['invalid', 'invalid', 'invalid', 'invalid'], calls: [] });
+		assert.deepStrictEqual({ outcomes, calls: data.calls }, { outcomes: ['invalid', 'invalid', 'invalid'], calls: [] });
 	});
 
 	test('stopping cancels running turns and resends the same request until it completes', async () => {

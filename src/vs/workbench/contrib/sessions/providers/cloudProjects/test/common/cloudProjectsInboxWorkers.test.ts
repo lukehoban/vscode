@@ -97,15 +97,35 @@ suite('Cloud Projects inbox and workers', () => {
 	});
 
 	test('workers list the coordinator children and toggle archived', async () => {
-		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator'));
+		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator', 'project-aster'));
 		await model.refresh();
 		const active = model.workers.map(worker => worker.sessionId);
 		await model.setView('archived');
 		assert.deepStrictEqual({ active, archived: model.workers.map(worker => worker.sessionId) }, { active: ['session-review', 'session-tests'], archived: ['session-old'] });
 	});
 
+	test('a partial worker list is reported, shows only the coordinator children, and nothing is archived from it', async () => {
+		const archived: string[] = [];
+		const provider = new Proxy(new CloudProjectsMockDataClient(), {
+			get(target, property, receiver) {
+				if (property === 'listProjectWorkers') {
+					return async () => ({ complete: false, workers: [{ sessionId: 'w', status: 'idle', parentSessionId: 'c' }, { sessionId: 'nested', status: 'idle', parentSessionId: 'w' }] });
+				}
+				if (property === 'archiveSession') {
+					return async (session: { sessionId: string }) => { archived.push(session.sessionId); };
+				}
+				const value = Reflect.get(target, property, receiver);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		}) as ICloudProjectsDataProvider;
+		const model = store.add(new CloudProjectsWorkersModel(provider, 'c', 'p'));
+		await model.refresh();
+		const result = await model.archiveFinished(['w']);
+		assert.deepStrictEqual({ shown: model.workers.map(worker => worker.sessionId), complete: model.complete, readFailed: result.readFailed, archived }, { shown: ['w'], complete: false, readFailed: true, archived: [] });
+	});
+
 	test('archiving a running worker cancels it first and removes it from the active list', async () => {
-		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator'));
+		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator', 'project-aster'));
 		await model.refresh();
 		const running = model.workers.find(worker => worker.sessionId === 'session-review')!;
 		const outcome = await model.archive(running);
@@ -124,13 +144,13 @@ suite('Cloud Projects inbox and workers', () => {
 			const provider = new Proxy(new CloudProjectsMockDataClient(), {
 				get(target, property, receiver) {
 					const value = Reflect.get(target, property, receiver);
-					if (property === 'listSessionSummaries') {
+					if (property === 'listProjectWorkers') {
 						return async () => {
 							const next = reads[Math.min(read++, reads.length - 1)];
 							if (next instanceof Error) {
 								throw next;
 							}
-							return next;
+							return { workers: next, complete: true };
 						};
 					}
 					if (property === 'archiveSession') {
@@ -147,7 +167,7 @@ suite('Cloud Projects inbox and workers', () => {
 					return typeof value === 'function' ? value.bind(target) : value;
 				}
 			});
-			return { model: store.add(new CloudProjectsWorkersModel(provider, 'session-coordinator')), archived, cancelled };
+			return { model: store.add(new CloudProjectsWorkersModel(provider, 'session-coordinator', 'project')), archived, cancelled };
 		}
 
 		test('only workers still finished are archived, nothing is cancelled and failures are reported', async () => {
@@ -199,7 +219,7 @@ suite('Cloud Projects inbox and workers', () => {
 	});
 
 	test('opening a worker targets its chat without sending anything', () => {
-		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator'));
+		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator', 'project-aster'));
 		assert.strictEqual(model.getChatResource({ sessionId: 'session-review' }).path.endsWith('session-review'), true);
 	});
 

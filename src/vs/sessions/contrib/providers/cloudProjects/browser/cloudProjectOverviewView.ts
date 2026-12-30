@@ -5,7 +5,7 @@
 
 import * as dom from '../../../../../base/browser/dom.js';
 import { alert, status } from '../../../../../base/browser/ui/aria/aria.js';
-import { IntervalTimer } from '../../../../../base/common/async.js';
+import { CloudProjectsPolling } from './cloudProjectsPolling.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
@@ -18,6 +18,7 @@ import {
 	describeCloudProjectWorkerStatus,
 	getCloudProjectActivityLabel,
 	getCloudProjectActivityRows,
+	getCloudProjectSessionRepositoryName,
 	getCloudProjectWorkerStatus,
 	ICloudProjectActivityRow,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
@@ -73,12 +74,7 @@ export class CloudProjectOverviewView extends Disposable {
 		this._register({ dispose: () => this._disposed = true });
 
 		this._register(this._model.onDidChange(() => this._render()));
-		const timer = this._register(new IntervalTimer());
-		timer.cancelAndSet(() => {
-			if (!dom.getWindow(this._root).document.hidden) {
-				void this._model.poll();
-			}
-		}, pollIntervalMs);
+		this._register(new CloudProjectsPolling(this._root, pollIntervalMs, () => void this._model.poll()));
 		this._render();
 		void this._refresh();
 	}
@@ -262,7 +258,8 @@ export class CloudProjectOverviewView extends Disposable {
 		const session = row.session;
 		const label = singleLine(row.title);
 		const step = session?.step?.label ? `${singleLine(session.step.label)}${session.step.done !== undefined && session.step.total ? ` (${session.step.done}/${session.step.total})` : ''}` : undefined;
-		const repository = session?.repositoryFullName ? singleLine(session.repositoryFullName) : undefined;
+		const repositoryName = session ? getCloudProjectSessionRepositoryName(session, this._project.repositories.repositories) : undefined;
+		const repository = repositoryName ? singleLine(repositoryName) : undefined;
 		const when = session ? relativeTime(session.lastActivityAt ?? session.startedAt) : undefined;
 		const details = [repository, step, when].filter((part): part is string => !!part);
 		// A folded row already says its automation and the number of runs.

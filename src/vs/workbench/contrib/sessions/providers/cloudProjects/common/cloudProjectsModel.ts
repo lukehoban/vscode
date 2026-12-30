@@ -87,6 +87,8 @@ export interface ICloudProjectDetails {
 	readonly inboxCount: number | undefined;
 	/** Whether the workers could not be read. */
 	readonly workersUnavailable: boolean;
+	/** Whether the workers read were only part of the list, so the tree shows that more may exist. */
+	readonly workersPartial?: boolean;
 }
 
 /**
@@ -204,11 +206,12 @@ export class CloudProjectsModel extends Disposable {
 		const management = this.management();
 		const coordinatorSessionId = project.coordinator?.sessionId;
 		const [workers, inbox] = await Promise.allSettled([
-			coordinatorSessionId ? management.listWorkerSessions(coordinatorSessionId) : Promise.resolve([]),
+			coordinatorSessionId ? management.listWorkerSessions(project.projectId, coordinatorSessionId) : Promise.resolve({ workers: [], complete: true }),
 			management.getOpenInboxCount(project.projectId),
 		]);
 		return {
-			workers: workers.status === 'fulfilled' ? workers.value : [],
+			workers: workers.status === 'fulfilled' ? workers.value.workers : [],
+			workersPartial: workers.status === 'fulfilled' && !workers.value.complete,
 			workersUnavailable: workers.status === 'rejected',
 			inboxCount: inbox.status === 'fulfilled' ? inbox.value : undefined,
 		};

@@ -256,6 +256,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 				void this._refresh();
 			}
 		}));
+		this._register(addDisposableListener(mainWindow, 'focus', () => void this._refresh()));
 		this._register(toDisposable(() => this._poller.cancel()));
 		if (this._options.needsYou) {
 			this._register(this._options.needsYou);
@@ -672,7 +673,12 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		if (this._isDisposed || this._poller.isScheduled() || mainWindow.document.hidden) {
 			return;
 		}
-		const base = this._state.kind === 'working' || this._streamingSends > 0 ? activePollIntervalMs : idlePollIntervalMs;
+		const isWorking = this._state.kind === 'working' || this._streamingSends > 0;
+		if (!isWorking && !mainWindow.document.hasFocus()) {
+			// An idle conversation in an unfocused window has nothing to catch up on until the window is focused again.
+			return;
+		}
+		const base = isWorking ? activePollIntervalMs : idlePollIntervalMs;
 		const backedOff = Math.min(base * 2 ** Math.min(this._pollFailures, 10), maxPollIntervalMs);
 		this._poller.schedule(Math.max(backedOff, this._retryAfterMs ?? 0));
 	}

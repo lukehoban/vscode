@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { localize } from '../../../../../../nls.js';
-import { asRecord, asString } from './cloudProjects.js';
+import { asRecord, asRepositoryId, asString } from './cloudProjects.js';
 import { parseCloudProjectsList, sanitizeCloudProjectsText, sanitizeGitHubUrl } from './cloudProjectsDataModels.js';
 
 const maxTitleLength = 500;
@@ -95,6 +95,8 @@ export interface ICloudProjectActivitySession {
 	readonly status?: string;
 	readonly state?: string;
 	readonly repositoryFullName?: string;
+	/** Sessions report the repository by identifier; its name is looked up among the project's repositories. */
+	readonly repositoryId?: string;
 	readonly step?: { readonly label?: string; readonly done?: number; readonly total?: number };
 	readonly groupName?: string;
 	readonly groupKind?: string;
@@ -138,6 +140,7 @@ export function parseCloudProjectActivitySession(value: unknown): ICloudProjectA
 		status: title(record.status),
 		state: title(record.state),
 		repositoryFullName: title(record.repositoryFullName),
+		repositoryId: asRepositoryId(record.repositoryId),
 		step: step ? { label: title(step.label), done: num(step.done), total: num(step.total) } : undefined,
 		groupName: title(asRecord(record.group)?.name),
 		groupKind: title(asRecord(record.group)?.kind),
@@ -283,4 +286,9 @@ export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActi
 		const entry = row.session ? undefined : folded.get(row.title);
 		return entry ? { ...row, runs: entry.runs, detail: entry.runs === 1 ? `${row.detail} · ${row.title}` : `${row.detail} · ${row.title} · ${localize('cloudProjects.activity.runs', "{0} runs", entry.runs)}` } : row;
 	});
+}
+
+/** The repository name of a session: the one it reports, or the name of its repository among the project's. */
+export function getCloudProjectSessionRepositoryName(session: Pick<ICloudProjectActivitySession, 'repositoryFullName' | 'repositoryId'>, repositories: readonly { readonly repositoryId: string; readonly fullName: string }[]): string | undefined {
+	return session.repositoryFullName ?? (session.repositoryId === undefined ? undefined : repositories.find(repository => repository.repositoryId === session.repositoryId)?.fullName);
 }

@@ -11,12 +11,13 @@ import {
 	ICloudProjectsAutonomyChange,
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
+	ICloudProjectsWorkersScope,
 	ICloudProjectsStopOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
 import { ICloudProjectConnector, ICloudProjectConnectorChange, ICloudProjectSystemAgent, ICloudProjectSystemAgents } from './cloudProjectsAgentsConnectorsModels.js';
 import {
-	filterCoordinatorWorkers,
+	ICloudProjectsWorkerList,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
 	ICloudProjectMemory,
@@ -88,16 +89,9 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 
 	//#region Workers and sessions
 
-	async listWorkerSessions(projectId: string): Promise<readonly ICloudProjectSessionSummary[]> {
-		return this._sessions.filter(session => session.projectId === projectId && session.parentSessionId !== undefined && !session.archived);
-	}
-
-	async listCoordinatorWorkers(coordinatorSessionId: string, view: 'active' | 'archived' = 'active'): Promise<readonly ICloudProjectSessionSummary[]> {
-		return filterCoordinatorWorkers(await this.listSessionSummaries(view), coordinatorSessionId);
-	}
-
-	async listSessionSummaries(view: 'active' | 'archived'): Promise<readonly ICloudProjectSessionSummary[]> {
-		return this._sessions.filter(session => !!session.archived === (view === 'archived'));
+	async listProjectWorkers(scope: ICloudProjectsWorkersScope): Promise<ICloudProjectsWorkerList> {
+		const archived = scope.view === 'archived';
+		return { workers: this._sessions.filter(session => !!session.archived === archived && session.projectId === scope.projectId && session.parentSessionId !== undefined), complete: true };
 	}
 
 	async sendSessionMessage(sessionId: string, _message: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
@@ -187,7 +181,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async getWorkerLimit(): Promise<ICloudProjectWorkerLimit> {
-		return { workerLimit: this._workerLimit, maxWorkerLimit: 10 };
+		return { workerLimit: this._workerLimit, defaultLimit: 3, effectiveLimit: this._workerLimit ?? 3, source: this._workerLimit === undefined ? 'default' : 'project' };
 	}
 
 	async setWorkerLimit(_projectId: string, workerLimit: number | null): Promise<void> {
@@ -224,7 +218,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async getStopState(): Promise<ICloudProjectStopState> {
-		return { stopped: this._stopped };
+		return { stopped: this._stopped, automationsPaused: this._stopped, enforces: this._stopped };
 	}
 
 	async stopProject(_projectId: string, options: ICloudProjectsStopOptions = {}): Promise<void> {

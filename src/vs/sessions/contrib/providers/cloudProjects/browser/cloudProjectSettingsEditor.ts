@@ -346,7 +346,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const running = data.running;
 		const current = data.workerLimit.workerLimit;
 		if (running?.running !== undefined) {
-			const limit = current ?? running.limit;
+			const limit = current ?? data.workerLimit.effectiveLimit ?? running.limit;
 			dom.append(section, dom.$('p.muted')).textContent = running.partial
 				? localize('cloudProjects.settings.running.partial', "At least {0} running", running.running)
 				: limit !== undefined
@@ -775,6 +775,15 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		}
 		if (!shown.length) {
 			dom.append(section, dom.$('.muted')).textContent = localize('cloudProjects.account.environments.none', "No environments.");
+			return;
+		}
+		if (environments.generation === undefined && shown.every(environment => environment.enabled === undefined)) {
+			// Which environments are enabled isn't reported, so no checkbox is shown that would claim they are all off.
+			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.account.environments.selectionUnknown', "Which environments are enabled isn't reported right now.");
+			const plain = dom.append(section, dom.$('ul'));
+			for (const environment of shown) {
+				dom.append(plain, dom.$('li')).textContent = environment.name;
+			}
 			return;
 		}
 		const enabled = new Set(this._enabledEnvironmentsDraft ?? shown.filter(environment => environment.enabled).map(environment => environment.environmentId));

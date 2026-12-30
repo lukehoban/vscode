@@ -18,7 +18,7 @@ import {
 	normalizeCloudProjectSessionTitle,
 	parseCloudProjectsInboxSummary,
 	ICloudProjectsInboxSummary,
-	filterCoordinatorWorkers,
+	ICloudProjectsWorkerList,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
 	ICloudProjectMemory,
@@ -129,9 +129,11 @@ export interface ICloudProjectsStopOptions extends ICloudProjectsWriteRequestOpt
 /** The data surface UI features build on. Implemented by the service client and by the mock. */
 export interface ICloudProjectsDataProvider {
 	// Workers and sessions
-	listWorkerSessions(projectId: string): Promise<readonly ICloudProjectSessionSummary[]>;
-	listCoordinatorWorkers(coordinatorSessionId: string, view?: 'active' | 'archived'): Promise<readonly ICloudProjectSessionSummary[]>;
-	listSessionSummaries(view: 'active' | 'archived'): Promise<readonly ICloudProjectSessionSummary[]>;
+	/**
+	 * The workers of a project. The active list comes from the project's own route; the archived list is not served
+	 * by it, so it falls back to the account's archived sessions filtered by coordinator, once and on request only.
+	 */
+	listProjectWorkers(scope: ICloudProjectsWorkersScope): Promise<ICloudProjectsWorkerList>;
 	sendSessionMessage(sessionId: string, message: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult>;
 	/** Cancels the running turn; nothing is sent (and `status` is `no_active_turn`) when the session has none. */
 	cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult>;
@@ -202,6 +204,13 @@ function isReleased(entry: ICloudProjectInboxEntry): boolean {
 const maxStopAttempts = 3;
 const defaultActivityMaxPages = 20;
 
+/** Which workers to list: those of one project, and for the archived list also those of its coordinator. */
+export interface ICloudProjectsWorkersScope {
+	readonly projectId: string;
+	readonly coordinatorSessionId?: string;
+	readonly view?: 'active' | 'archived';
+}
+
 export interface ICloudProjectsDataClientOptions {
 	/** Injectable so tests do not wait in real time. */
 	readonly delay?: (milliseconds: number) => Promise<void>;
@@ -212,6 +221,7 @@ export interface ICloudProjectsDataClientOptions {
 export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	private readonly _delay: (milliseconds: number) => Promise<void>;
 	private readonly _createCommandId: () => string;
+	private readonly _inFlight = new Map<string, Promise<unknown>>();
 
 	constructor(private readonly _api: CloudProjectsApiClient, options: ICloudProjectsDataClientOptions = {}) {
 		this._delay = options.delay ?? (milliseconds => timeout(milliseconds));
@@ -220,28 +230,58 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 	//#region Workers and sessions
 
-	async listWorkerSessions(projectId: string): Promise<readonly ICloudProjectSessionSummary[]> {
-		return parseCloudProjectsPage(await this._api.get<unknown>(cloudProjectsPaths.workers(projectId)), ['workers', 'sessions', 'items'], parseCloudProjectSessionSummary).items;
+	listProjectWorkers(scope: ICloudProjectsWorkersScope): Promise<ICloudProjectsWorkerList> {
+		const view = scope.view ?? 'active';
+		const key = `workers:${scope.projectId}:${view}:${scope.coordinatorSessionId ?? ''}`;
+		return this._shared(key, () => view === 'archived' ? this._listArchivedWorkers(scope) : this._listActiveWorkers(scope.projectId));
 	}
 
-	async listCoordinatorWorkers(coordinatorSessionId: string, view: 'active' | 'archived' = 'active'): Promise<readonly ICloudProjectSessionSummary[]> {
-		return filterCoordinatorWorkers(await this.listSessionSummaries(view), coordinatorSessionId);
+	private async _listActiveWorkers(projectId: string): Promise<ICloudProjectsWorkerList> {
+		return this._readSessionPages(cursor => cloudProjectsPaths.workers(projectId, { cursor }), ['workers', 'sessions', 'items'], session => session.archived !== true);
 	}
 
-	async listSessionSummaries(view: 'active' | 'archived'): Promise<readonly ICloudProjectSessionSummary[]> {
-		const sessions: ICloudProjectSessionSummary[] = [];
+	private async _listArchivedWorkers(scope: ICloudProjectsWorkersScope): Promise<ICloudProjectsWorkerList> {
+		const coordinatorSessionId = scope.coordinatorSessionId;
+		return this._readSessionPages(cursor => cloudProjectsPaths.sessions('archived', { cursor }), ['sessions', 'items'], session => coordinatorSessionId !== undefined && session.parentSessionId === coordinatorSessionId);
+	}
+
+	/** Follows the cursor to the end. A later page that fails, or too many pages, leave the list incomplete instead of failing it. */
+	private async _readSessionPages(path: (cursor: string | undefined) => string, keys: readonly string[], include: (session: ICloudProjectSessionSummary) => boolean): Promise<ICloudProjectsWorkerList> {
+		const workers: ICloudProjectSessionSummary[] = [];
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		for (let pages = 0; pages < defaultActivityMaxPages; pages++) {
-			const page = parseCloudProjectsPage(await this._api.get<unknown>(cloudProjectsPaths.sessions(view, { cursor })), ['sessions', 'items'], parseCloudProjectSessionSummary);
-			sessions.push(...page.items);
-			if (!page.nextCursor || seen.has(page.nextCursor)) {
-				break;
+			let page: ICloudProjectsPage<ICloudProjectSessionSummary>;
+			try {
+				page = parseCloudProjectsPage(await this._api.get<unknown>(path(cursor)), keys, parseCloudProjectSessionSummary);
+			} catch (error) {
+				if (pages === 0) {
+					throw error;
+				}
+				return { workers, complete: false };
+			}
+			workers.push(...page.items.filter(include));
+			if (!page.nextCursor) {
+				return { workers, complete: true };
+			}
+			if (seen.has(page.nextCursor)) {
+				return { workers, complete: false };
 			}
 			seen.add(page.nextCursor);
 			cursor = page.nextCursor;
 		}
-		return sessions;
+		return { workers, complete: false };
+	}
+
+	/** Callers that ask for the same read at the same time share one request. */
+	private _shared<T>(key: string, read: () => Promise<T>): Promise<T> {
+		const running = this._inFlight.get(key) as Promise<T> | undefined;
+		if (running) {
+			return running;
+		}
+		const promise = read().finally(() => this._inFlight.delete(key));
+		this._inFlight.set(key, promise);
+		return promise;
 	}
 
 	sendSessionMessage(sessionId: string, message: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
@@ -332,9 +372,11 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	private _inboxFlags = { snoozeCommands: false, seen: false };
 
 	async getInboxSummary(): Promise<ICloudProjectsInboxSummary> {
-		const summary = parseCloudProjectsInboxSummary(await this._api.get<unknown>(cloudProjectsPaths.inbox()));
-		this._inboxFlags = { snoozeCommands: summary.snoozeCommands === true, seen: summary.seen === true };
-		return summary;
+		return this._shared('inbox', async () => {
+			const summary = parseCloudProjectsInboxSummary(await this._api.get<unknown>(cloudProjectsPaths.inbox()));
+			this._inboxFlags = { snoozeCommands: summary.snoozeCommands === true, seen: summary.seen === true };
+			return summary;
+		});
 	}
 
 	async listInboxEntries(projectId: string, state: 'open' | 'resolved' | 'snoozed', page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>> {

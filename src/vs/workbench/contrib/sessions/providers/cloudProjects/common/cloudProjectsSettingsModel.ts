@@ -325,8 +325,8 @@ export class CloudProjectSettingsModel extends Disposable {
 		}
 		const projectId = this._options.projectId;
 		return this._write(localize('cloudProjects.settings.stop.action', "Stopping the project"), async () => {
-			const running = await this._data.listSessionSummaries('active');
-			const runningSessionIds = running.filter(session => session.projectId === projectId && session.activeTurnId !== undefined).map(session => session.sessionId);
+			const running = (await this._data.listProjectWorkers({ projectId })).workers;
+			const runningSessionIds = running.filter(session => session.activeTurnId !== undefined).map(session => session.sessionId);
 			const commandId = this._stopCommandId ??= createCloudProjectsCommandId();
 			try {
 				await this._data.stopProject(projectId, { commandId, runningSessionIds });

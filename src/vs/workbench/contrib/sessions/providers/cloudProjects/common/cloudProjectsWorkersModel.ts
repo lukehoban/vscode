@@ -32,10 +32,12 @@ const archiveRereadEvery = 5;
 export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 	private _view: CloudProjectsWorkersView = 'active';
 	private _workers: readonly ICloudProjectSessionSummary[] = [];
+	private _complete = true;
 
 	constructor(
 		private readonly _provider: ICloudProjectsDataProvider,
 		readonly coordinatorSessionId: string,
+		readonly projectId: string,
 	) {
 		super();
 	}
@@ -48,6 +50,11 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		return this._workers;
 	}
 
+	/** False when the list was cut short or a page failed, so the workers and any count of them may be incomplete. */
+	get complete(): boolean {
+		return this._complete;
+	}
+
 	async setView(view: CloudProjectsWorkersView): Promise<void> {
 		this._view = view;
 		await this.refresh();
@@ -56,9 +63,11 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 	async refresh(): Promise<void> {
 		const view = this._view;
 		await this._load(async () => {
-			const workers = await this._provider.listCoordinatorWorkers(this.coordinatorSessionId, view);
+			const list = await this._provider.listProjectWorkers({ projectId: this.projectId, coordinatorSessionId: this.coordinatorSessionId, view });
 			if (view === this._view) {
-				this._workers = workers;
+				// The project's route also lists the workers of workers; this view shows the coordinator's own.
+				this._workers = list.workers.filter(worker => worker.parentSessionId === undefined || worker.parentSessionId === this.coordinatorSessionId);
+				this._complete = list.complete;
 			}
 		});
 	}
@@ -104,6 +113,16 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		return outcome;
 	}
 
+	/** Every active worker of the project, including those of workers, so a descendant's state is known before archiving. */
+	private async _readActive(): Promise<readonly ICloudProjectSessionSummary[]> {
+		const list = await this._provider.listProjectWorkers({ projectId: this.projectId, coordinatorSessionId: this.coordinatorSessionId, view: 'active' });
+		if (!list.complete) {
+			// Descendants might be missing from a partial list, and archiving a session archives them too.
+			throw new Error('incomplete');
+		}
+		return list.workers;
+	}
+
 	/** The workers that Archive All Finished would archive. */
 	getFinishedWorkers(): readonly ICloudProjectSessionSummary[] {
 		return this._view === 'active' ? this._workers.filter(isCloudProjectWorkerFinished) : [];
@@ -120,7 +139,7 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		let archived = 0;
 		let latest: readonly ICloudProjectSessionSummary[];
 		try {
-			latest = await this._provider.listSessionSummaries('active');
+			latest = await this._readActive();
 		} catch {
 			return { readFailed: true, archived, skipped, failed };
 		}
@@ -130,7 +149,7 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		for (const sessionId of confirmedSessionIds) {
 			if (sinceRead >= archiveRereadEvery) {
 				try {
-					latest = await this._provider.listSessionSummaries('active');
+					latest = await this._readActive();
 					sinceRead = 0;
 				} catch {
 					// Keep the last copy; the check below still uses the most recent data read.
