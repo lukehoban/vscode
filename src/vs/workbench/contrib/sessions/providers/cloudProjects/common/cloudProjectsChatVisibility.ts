@@ -169,6 +169,20 @@ function greetingOf(turn: readonly ICloudProjectMessage[]): ICloudProjectMessage
  * recognized when the start of the whole history is loaded (`history.before` is null).
  */
 export function presentCloudProjectsMessages(messages: readonly ICloudProjectMessage[], options: { readonly isStartOfHistory: boolean }): readonly ICloudProjectMessage[] {
+	return presentMessages(messages, options, false);
+}
+
+/**
+ * Like {@link presentCloudProjectsMessages}, but a message the person did not write leaves an empty, quiet
+ * placeholder with the same id, so the replies it started stay in a turn of their own instead of joining the
+ * previous one. A placeholder carries no text, images, parts or tools.
+ */
+export function presentCloudProjectsTranscript(messages: readonly ICloudProjectMessage[], options: { readonly isStartOfHistory: boolean }): readonly ICloudProjectMessage[] {
+	return presentMessages(messages, options, true);
+}
+
+function presentMessages(messages: readonly ICloudProjectMessage[], options: { readonly isStartOfHistory: boolean }, keepPlaceholders: boolean): readonly ICloudProjectMessage[] {
+	const placeholder = (message: ICloudProjectMessage): ICloudProjectMessage => ({ ...message, text: '', images: [], parts: [], tools: [], content: undefined, quiet: true });
 	const result: ICloudProjectMessage[] = [];
 	let seenUser = false;
 	let openerHidden = false;
@@ -193,6 +207,9 @@ export function presentCloudProjectsMessages(messages: readonly ICloudProjectMes
 					end++;
 				}
 				const greeting = greetingOf(messages.slice(i + 1, end));
+				if (keepPlaceholders) {
+					result.push(placeholder(message));
+				}
 				if (greeting) {
 					result.push(greeting);
 				}
@@ -209,6 +226,8 @@ export function presentCloudProjectsMessages(messages: readonly ICloudProjectMes
 		openerHidden = classified.kind === 'hideOpener';
 		if (classified.kind === 'show') {
 			result.push(classified.message);
+		} else if (keepPlaceholders) {
+			result.push(placeholder(message));
 		}
 	}
 	return result;

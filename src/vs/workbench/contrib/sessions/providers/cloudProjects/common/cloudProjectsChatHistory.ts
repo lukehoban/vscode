@@ -209,15 +209,6 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
 	const history: IChatSessionHistoryItem[] = [];
 	turns.forEach((turn, index) => {
 		const isLast = index === turns.length - 1;
-		if (turn.request) {
-			history.push({
-				id: turn.id,
-				type: 'request',
-				prompt: turn.request.text,
-				participant: options.participant,
-				timestamp: turn.request.timestamp,
-			});
-		}
 		const parts = turn.response.map(part => createCloudProjectsResponsePart(part, options.context));
 		if (isLast) {
 			if (options.pendingInput) {
@@ -226,6 +217,27 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
 			if (options.pendingPermission) {
 				parts.push(createCloudProjectsPermissionPart(options.pendingPermission));
 			}
+		}
+		if (turn.request) {
+			history.push({
+				id: turn.id,
+				type: 'request',
+				prompt: turn.request.text,
+				participant: options.participant,
+				timestamp: turn.request.timestamp,
+			});
+		} else if (parts.length) {
+			// Replies the person did not ask for in this transcript need a request to hang from, or the chat drops them.
+			// It is hidden and has no words, so nothing the person never said or that was kept from them is shown.
+			history.push({
+				id: turn.id,
+				type: 'request',
+				prompt: '',
+				participant: options.participant,
+				timestamp: turn.timestamp,
+				isSystemInitiated: true,
+				isRequestHidden: true,
+			});
 		}
 		// A running turn is still recorded as complete history; the chat's status shows that it works.
 		if (parts.length) {

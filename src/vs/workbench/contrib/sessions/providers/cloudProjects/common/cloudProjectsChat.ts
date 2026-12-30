@@ -577,10 +577,14 @@ function parseTimestamp(value: string | undefined): number | undefined {
 export function groupCloudProjectMessagesIntoTurns(messages: readonly ICloudProjectMessage[], hasActiveTurn: boolean): readonly ICloudProjectsChatTurn[] {
 	const turns: { id: string; request?: ICloudProjectsChatTurn['request']; response: CloudProjectsChatTurnPart[]; timestamp?: number; streaming: boolean }[] = [];
 	for (const message of messages) {
+		const timestamp = parseTimestamp(message.createdAt);
 		if (message.quiet) {
+			// A hidden message from the user's side still starts a turn: what follows it is not a reply to the turn before.
+			if (message.role === 'user') {
+				turns.push({ id: message.id, response: [], timestamp, streaming: false });
+			}
 			continue;
 		}
-		const timestamp = parseTimestamp(message.createdAt);
 		if (message.role === 'user') {
 			turns.push({
 				id: message.id,
