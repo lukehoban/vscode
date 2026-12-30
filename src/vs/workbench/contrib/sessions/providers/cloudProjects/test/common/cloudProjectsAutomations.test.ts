@@ -9,8 +9,8 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { buildCloudProjectConclusionsFilter, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
+import { buildCloudProjectConclusionsFilter, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -49,6 +49,61 @@ suite('Cloud Projects automations', () => {
 		assert.notStrictEqual(validateCloudProjectCron('not cron'), undefined);
 		const errors = validateCloudProjectAutomationInput({ name: ' ', prompt: 'x', repositoryId: '1', enabled: true, triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'schedule', cron: 'bad' }] });
 		assert.deepStrictEqual({ name: errors.name !== undefined, cron: errors.cron.map(e => e !== undefined), hasErrors: errors.hasErrors }, { name: true, cron: [false, true], hasErrors: true });
+	});
+
+	test('item labels are read, written and limited', () => {
+		const many = Array.from({ length: 17 }, (_, index) => `g${index}`).join(';');
+		const wide = Array.from({ length: 17 }, (_, index) => `l${index}`).join(',');
+		assert.deepStrictEqual({
+			read: readCloudProjectItemLabelGroups([['bug', '!wontfix'], ['docs']]),
+			notLists: readCloudProjectItemLabelGroups(['bug']),
+			nonString: readCloudProjectItemLabelGroups([['bug', 3]]),
+			comma: readCloudProjectItemLabelGroups([['a,b']]),
+			tooMany: readCloudProjectItemLabelGroups(Array.from({ length: 17 }, () => ['a'])),
+			text: formatCloudProjectItemLabelGroups([['bug', '!wontfix'], ['docs']]),
+			parsed: parseCloudProjectItemLabelsText(' bug, !wontfix ; docs ;'),
+			empty: parseCloudProjectItemLabelsText(''),
+			groups17: parseCloudProjectItemLabelsText(many).error !== undefined,
+			labels17: parseCloudProjectItemLabelsText(wide).error !== undefined,
+			bang: parseCloudProjectItemLabelsText('!').error !== undefined,
+			onlySeparators: [',', ';', ' ; , '].map(text => parseCloudProjectItemLabelsText(text).error !== undefined),
+			blank: parseCloudProjectItemLabelsText('  '),
+			offered: ['issues.opened', 'issues.labeled', 'pull_request.unlabeled', 'workflow_run.completed', 'workflow_job.completed', 'check_run.completed', 'check_run.created', 'check_suite.requested', 'workflow_run.requested', 'push'].map(supportsCloudProjectItemLabels),
+			keepsOthers: withCloudProjectItemLabels({ merged: true, itemLabels: [['x']], extra: { a: 1 } }, [['y']]),
+			cleared: withCloudProjectItemLabels({ merged: true, itemLabels: [['x']] }, []),
+		}, {
+			read: [['bug', '!wontfix'], ['docs']], notLists: undefined, nonString: undefined, comma: undefined, tooMany: undefined,
+			text: 'bug, !wontfix; docs', parsed: { groups: [['bug', '!wontfix'], ['docs']] }, empty: { groups: [] },
+			groups17: true, labels17: true, bang: true, onlySeparators: [true, true, true], blank: { groups: [] },
+			offered: [true, true, true, true, true, true, false, false, false, false],
+			keepsOthers: { merged: true, extra: { a: 1 }, itemLabels: [['y']] }, cleared: { merged: true },
+		});
+	});
+
+	test('an item label rule that cannot be edited is described and sent back unchanged', () => {
+		const odd = { kind: 'event' as const, event: 'issues.opened', filters: { itemLabels: [['a,b']] } };
+		const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'd', projectId: 'p', input: { name: 'Weekly', prompt: 'x', repositoryId: '7', enabled: true, triggers: [odd] } });
+		assert.deepStrictEqual({ text: describeCloudProjectTrigger(odd), sent: JSON.stringify(body).includes('"itemLabels":[["a,b"]]') }, { text: 'issues.opened (other item label rules)', sent: true });
+	});
+
+	test('lists are compared item by item', () => {
+		assert.deepStrictEqual({
+			changed: diffCloudProjectListValues('["a","b","c"]', '["a","c","d"]'),
+			same: diffCloudProjectListValues('["a"]', '["a"]'),
+			objects: diffCloudProjectListValues('[{"x":1,"y":2}]', '[{"y":2,"x":1},{"z":3}]'),
+			reordered: diffCloudProjectListValues('["a","b","c"]', '["c","a","b"]'),
+			duplicates: diffCloudProjectListValues('["a","a"]', '["a"]'),
+			text: diffCloudProjectListValues('hello', 'world'),
+			unavailable: diffCloudProjectListValues(undefined, '["a"]'),
+		}, {
+			changed: { removed: ['b'], added: ['d'], unchanged: 2, reordered: false },
+			same: { removed: [], added: [], unchanged: 1, reordered: false },
+			reordered: { removed: [], added: [], unchanged: 3, reordered: true },
+			objects: { removed: [], added: ['{"z":3}'], unchanged: 1, reordered: false },
+			duplicates: { removed: ['a'], added: [], unchanged: 1, reordered: false },
+			text: undefined,
+			unavailable: undefined,
+		});
 	});
 
 	test('hides bookkeeping tags and tolerates malformed items', () => {

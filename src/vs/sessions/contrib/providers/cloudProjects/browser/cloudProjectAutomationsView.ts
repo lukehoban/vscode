@@ -24,7 +24,7 @@ import {
 	describeCloudProjectTrigger,
 	getAutomationKey,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
-import { classifyCloudProjectRevision, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
@@ -280,7 +280,13 @@ export class CloudProjectAutomationsView extends Disposable {
 					this._renderProposals(state.proposals);
 				}
 				if (!state.automations.length) {
-					this._message(localize('cloudProjects.automations.empty', "This project has no automations yet. Create one to run work on a schedule."), 'empty');
+					const empty = this._message(localize('cloudProjects.automations.empty', "This project has no automations yet. An automation is a saved set of instructions that starts a run on a schedule or when something happens in a repository."), 'empty');
+					if (this._model.canAuthor && !readOnly) {
+						const create = this._rowStore.add(new Button(empty, { ...defaultButtonStyles }));
+						create.label = localize('cloudProjects.automations.new', "New Automation");
+						this._buttons.set('new', create);
+						this._rowStore.add(create.onDidClick(() => void this._openForm(undefined)));
+					}
 				} else {
 					this._renderAutomations(state.automations, state.executionEnabled);
 				}
@@ -383,6 +389,23 @@ export class CloudProjectAutomationsView extends Disposable {
 		for (const change of detail.changes) {
 			const row = dom.append(body, dom.$('tr'));
 			dom.append(row, dom.$('th', { scope: 'row' }, describeChangeField(change.field)));
+			const diff = diffCloudProjectListValues(change.before, change.after);
+			if (diff) {
+				const cell = dom.append(row, dom.$('td', { colspan: '2' }));
+				const items = dom.append(cell, dom.$('ul.automation-list-diff', { role: 'list' }));
+				for (const removed of diff.removed) {
+					dom.append(items, dom.$('li.removed', undefined, localize('cloudProjects.automations.changes.removed', "Removed: {0}", removed.slice(0, 500))));
+				}
+				for (const added of diff.added) {
+					dom.append(items, dom.$('li.added', undefined, localize('cloudProjects.automations.changes.added', "Added: {0}", added.slice(0, 500))));
+				}
+				dom.append(items, dom.$('li.unchanged', undefined, diff.removed.length || diff.added.length
+					? localize('cloudProjects.automations.changes.unchangedCount', "{0} unchanged", diff.unchanged)
+					: diff.reordered
+						? localize('cloudProjects.automations.changes.reordered', "Same items in a different order ({0})", diff.unchanged)
+						: localize('cloudProjects.automations.changes.noItemChanges', "No items changed ({0} unchanged)", diff.unchanged)));
+				continue;
+			}
 			dom.append(row, dom.$('td.before', undefined, change.before === undefined ? unavailable : change.before || none));
 			dom.append(row, dom.$('td.after', undefined, change.after === undefined ? unavailable : change.after || none));
 		}
