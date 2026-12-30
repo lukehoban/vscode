@@ -15,6 +15,7 @@ import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
 import { ChatViewPaneTarget, IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
+import { getCloudProjectsSharedResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsShared.js';
 import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
@@ -94,7 +95,7 @@ class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchCon
 		super();
 		this._register(cloudProjectsService.onDidRequestOpenSession(request => {
 			// Coordinator and worker conversations share the chat resource; opening one only reads it.
-			void chatWidgetService.openSession(getCloudProjectsCoordinatorResource(request.sessionId), ChatViewPaneTarget);
+			void chatWidgetService.openSession(request.shared ? getCloudProjectsSharedResource(request.sessionId) : getCloudProjectsCoordinatorResource(request.sessionId), ChatViewPaneTarget);
 		}));
 	}
 }

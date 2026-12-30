@@ -12,6 +12,8 @@ import { classifyCloudProjectsError, CloudProjectErrorKind, ICloudProjectsManage
 export type CloudProjectsViewState =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'signedOut' }
+	/** The account was signed in before but its authorization must be renewed. */
+	| { readonly kind: 'reauthorize' }
 	| { readonly kind: 'notAuthorized' }
 	| { readonly kind: 'error'; readonly message: string }
 	| {
@@ -39,6 +41,26 @@ export function getCloudProjectCondition(project: ICloudProject): CloudProjectCo
 		return CloudProjectCondition.CoordinatorPending;
 	}
 	return CloudProjectCondition.Ready;
+}
+
+export interface ICloudProjectActionAvailability {
+	readonly create: boolean;
+	readonly rename: boolean;
+	readonly appearance: boolean;
+	readonly repositories: boolean;
+	readonly stop: boolean;
+	readonly settings: boolean;
+	readonly delete: boolean;
+}
+
+/**
+ * Which actions a project offers. When the account can't change projects every write is off except
+ * deleting one's own project, which stays available so a project can always be removed. Shared
+ * projects are read-only for the person they are shared with.
+ */
+export function getCloudProjectActionAvailability(writable: boolean, shared: boolean): ICloudProjectActionAvailability {
+	const canChange = writable && !shared;
+	return { create: writable, rename: canChange, appearance: canChange, repositories: canChange, stop: canChange, settings: canChange, delete: !shared };
 }
 
 export interface ICloudProjectDetails {
@@ -82,6 +104,11 @@ export class CloudProjectsModel extends Disposable {
 		return project ? { hold: project.coordinator?.hold, projectStopped: project.status === 'stopped', projectName: project.name } : undefined;
 	}
 
+	/** The loaded shared project with this identifier. */
+	getSharedProject(projectId: string): ICloudProject | undefined {
+		return this._state.kind === 'ready' ? this._state.shared.find(project => project.projectId === projectId) : undefined;
+	}
+
 	/** Reloads the index. A slower earlier refresh never replaces the result of a later one. */
 	async refresh(options: { readonly showLoading?: boolean } = {}): Promise<void> {
 		const generation = ++this._generation;
@@ -89,8 +116,13 @@ export class CloudProjectsModel extends Disposable {
 			this._setState({ kind: 'loading' });
 		}
 		const management = this.management();
-		const [index, shared] = await Promise.allSettled([management.listProjects(), management.listSharedProjects()]);
+		const [index, shared, grant] = await Promise.allSettled([management.listProjects(), management.listSharedProjects(), management.getGrantState()]);
 		if (generation !== this._generation) {
+			return;
+		}
+		// A grant that is missing or must be renewed explains any failure, and its remedy is the same sign-in.
+		if (grant.status === 'fulfilled' && (grant.value === 'none' || grant.value === 'reauthorization_required')) {
+			this._setState({ kind: grant.value === 'none' ? 'signedOut' : 'reauthorize' });
 			return;
 		}
 		if (index.status === 'rejected') {

@@ -9,16 +9,20 @@ import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.j
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectAutonomyOptions } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
-import { cloudProjectIcon, CloudProjectAutonomy, getCloudProjectIconChoices, ICloudProjectsManagement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
+import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
+import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
 
 const MAX_PROJECT_NAME_LENGTH = 100;
+const CREATE_PLAN_STORAGE_KEY = 'cloudProjects.pendingCreate';
 const colorChoices: readonly string[] = ['#e5534b', '#e0823d', '#c69026', '#57ab5a', '#39c5cf', '#539bf5', '#986ee2', '#e275ad'];
 
 export const ICloudProjectsActionsService = createDecorator<ICloudProjectsActionsService>('cloudProjectsActionsService');
@@ -40,14 +44,7 @@ interface IRepositoryItem extends IQuickPickItem {
 }
 
 function validateName(name: string): string | undefined {
-	const trimmed = name.trim();
-	if (!trimmed) {
-		return localize('cloudProjects.name.empty', "Enter a name for the project.");
-	}
-	if (trimmed.length > MAX_PROJECT_NAME_LENGTH) {
-		return localize('cloudProjects.name.tooLong', "The name can be at most {0} characters long.", MAX_PROJECT_NAME_LENGTH);
-	}
-	return undefined;
+	return validateCloudProjectName(name, MAX_PROJECT_NAME_LENGTH);
 }
 
 class CloudProjectsActionsService extends Disposable implements ICloudProjectsActionsService {
@@ -61,6 +58,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		@IQuickInputService private readonly quickInputService: IQuickInputService,
 		@IDialogService private readonly dialogService: IDialogService,
 		@INotificationService private readonly notificationService: INotificationService,
+		@IStorageService private readonly storageService: IStorageService,
 	) {
 		super();
 		this._ui = createCloudProjectsWriteUi(this.dialogService, this.notificationService);
@@ -89,6 +87,18 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!this._canWrite()) {
 			return;
 		}
+		const saved = this._loadPlan();
+		if (saved) {
+			const choice = await this._askResume(saved);
+			if (choice === 'cancel') {
+				return;
+			}
+			if (choice === 'continue') {
+				await this._runCreate(saved);
+				return;
+			}
+			this._savePlan(undefined);
+		}
 		const name = await this.quickInputService.input({
 			title: localize('cloudProjects.create.title', "Create Project"),
 			prompt: localize('cloudProjects.create.name', "Name of the project"),
@@ -97,20 +107,138 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (name === undefined) {
 			return;
 		}
-		const repositories = await this._pickRepositories(localize('cloudProjects.create.repositories', "Select the repositories of the project"), new Set());
-		if (!repositories?.length) {
+		const repositories = await this._pickRepositories(localize('cloudProjects.create.repositories', "Select the repositories of the project (optional)"), new Set());
+		if (!repositories || this._reportRepositoryProblem([], repositories)) {
 			return;
 		}
-		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: CloudProjectAutonomy }>(getCloudProjectAutonomyOptions().map(option => ({ label: option.label, value: option.value as CloudProjectAutonomy })), { title: localize('cloudProjects.create.autonomy', "How Much Should the Coordinator Do on Its Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently the coordinator acts") });
+		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: string }>(
+			getCloudProjectAutonomyOptions().map(option => ({ label: option.label, value: option.value })),
+			{ title: localize('cloudProjects.create.autonomy', "How Much Should Sessions Do on Their Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently sessions act") },
+		);
 		if (!autonomy) {
 			return;
 		}
-		await this._write(localize('cloudProjects.create.label', "Creating the project"), commandId => this._management.createProject({
-			commandId,
-			name: name.trim(),
+		const firstMessage = await this.quickInputService.input({
+			title: localize('cloudProjects.create.firstMessage.title', "First Message"),
+			prompt: localize('cloudProjects.create.firstMessage', "Tell the coordinator what the project is for (optional)"),
+		});
+		if (firstMessage === undefined) {
+			return;
+		}
+		await this._runCreate(createCloudProjectCreatePlan({
+			name,
 			repositoryIds: repositories.map(repository => repository.repositoryId),
+			firstMessage: firstMessage.trim() || undefined,
 			autonomy: autonomy.value,
 		}));
+	}
+
+	private async _askResume(plan: ICloudProjectCreatePlan): Promise<'continue' | 'startOver' | 'cancel'> {
+		const { result } = await this.dialogService.prompt<'continue' | 'startOver' | 'cancel'>({
+			type: 'question',
+			message: localize('cloudProjects.create.resume.message', "Finish creating the project \"{0}\"?", plan.name),
+			detail: localize('cloudProjects.create.resume.detail', "An earlier attempt didn't finish. Continuing picks up where it stopped and doesn't create a second project."),
+			buttons: [
+				{ label: localize({ key: 'cloudProjects.create.resume.continue', comment: ['&& denotes a mnemonic'] }, "&&Continue"), run: () => 'continue' },
+				{ label: localize({ key: 'cloudProjects.create.resume.startOver', comment: ['&& denotes a mnemonic'] }, "&&Start Over"), run: () => 'startOver' },
+			],
+			cancelButton: { label: localize('cloudProjects.create.resume.cancel', "Cancel"), run: () => 'cancel' },
+		});
+		return result ?? 'cancel';
+	}
+
+	/** Runs the creation steps; a step that fails keeps the saved plan so the next attempt continues there. */
+	private async _runCreate(plan: ICloudProjectCreatePlan): Promise<void> {
+		const management = this._management;
+		const outcome = await runCloudProjectCreate(plan, {
+			// After an unknown outcome the same body goes out again with the same command identifier, which returns the same project.
+			create: async request => {
+				const project = await management.createProject(request);
+				if (!project?.projectId) {
+					throw new CloudProjectsApiError(localize('cloudProjects.create.noProject', "The service did not say which project was created."), 'unknown_outcome', undefined, true);
+				}
+				return { projectId: project.projectId, coordinatorSessionId: project.coordinator?.sessionId };
+			},
+			getCoordinatorSessionId: async projectId => (await management.getProject(projectId))?.coordinator?.sessionId,
+			sendFirstMessage: (sessionId, commandId, text) => management.sendFirstMessage(sessionId, commandId, text),
+			wasCommandAccepted: commandId => management.wasCommandAccepted(commandId),
+			ensureAutonomy: (projectId, autonomy, commandId) => management.ensureProjectAutonomy(projectId, autonomy, commandId),
+		}, { load: () => this._loadPlan(), save: saved => this._savePlan(saved) });
+		await this.cloudProjectsService.model.refresh();
+		switch (outcome.kind) {
+			case 'done':
+				return;
+			case 'waitingForCoordinator':
+				this.notificationService.info(localize('cloudProjects.create.waiting', "The project was created. Its coordinator isn't ready yet, so the first message wasn't sent. Choose Create Project again to continue."));
+				return;
+			case 'failed':
+				await this._reportCreateFailure(outcome);
+				return;
+		}
+	}
+
+	private async _reportCreateFailure(outcome: Extract<CloudProjectCreateOutcome, { kind: 'failed' }>): Promise<void> {
+		const kind = classifyCloudProjectsError(outcome.error);
+		const reason = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+		if (!outcome.projectId) {
+			// Nothing was created; only a definite refusal can't be finished by trying again.
+			if (kind !== CloudProjectErrorKind.OutcomeUnknown && kind !== CloudProjectErrorKind.Other) {
+				this._savePlan(undefined);
+			}
+			this.notificationService.error(kind === CloudProjectErrorKind.OutcomeUnknown
+				? localize('cloudProjects.create.unknownOutcome', "It is not known whether the project was created. Choose Create Project again to continue; it won't create a second project.")
+				: localize('cloudProjects.create.failed', "The project could not be created: {0}", reason));
+			return;
+		}
+		// The project exists, so the plan stays until the person continues or discards it.
+		const stepLabel = outcome.step === 'send'
+			? localize('cloudProjects.create.step.send', "sending the first message")
+			: localize('cloudProjects.create.step.autonomy', "setting the autonomy");
+		const projectId = outcome.projectId;
+		const { result } = await this.dialogService.prompt<'continue' | 'open' | 'later'>({
+			type: 'warning',
+			message: localize('cloudProjects.create.partial.message', "The project was created, but {0} failed.", stepLabel),
+			detail: kind === CloudProjectErrorKind.OutcomeUnknown
+				? localize('cloudProjects.create.partial.unknown', "It is not known whether that step worked. Continuing tries it again without creating a second project.")
+				: reason,
+			buttons: [
+				{ label: localize({ key: 'cloudProjects.create.partial.continue', comment: ['&& denotes a mnemonic'] }, "&&Continue"), run: () => 'continue' },
+				{ label: localize({ key: 'cloudProjects.create.partial.open', comment: ['&& denotes a mnemonic'] }, "&&Open Project"), run: () => 'open' },
+			],
+			cancelButton: { label: localize('cloudProjects.create.partial.later', "Later"), run: () => 'later' },
+		});
+		if (result === 'continue') {
+			const plan = this._loadPlan();
+			if (plan) {
+				await this._runCreate(plan);
+			}
+		} else if (result === 'open') {
+			const project = await this._management.getProject(projectId);
+			if (project) {
+				if (project.coordinator?.sessionId) {
+					this.cloudProjectsService.requestOpenSession({ project, sessionId: project.coordinator.sessionId });
+				}
+			}
+		}
+	}
+
+	private _loadPlan(): ICloudProjectCreatePlan | undefined {
+		try {
+			const raw = this.storageService.get(CREATE_PLAN_STORAGE_KEY, StorageScope.PROFILE);
+			const plan = raw ? JSON.parse(raw) as Partial<ICloudProjectCreatePlan> : undefined;
+			return plan && typeof plan.name === 'string' && typeof plan.createCommandId === 'string' && typeof plan.sendCommandId === 'string' && typeof plan.autonomyCommandId === 'string' && Array.isArray(plan.repositoryIds) && plan.createRequest && typeof plan.createRequest.commandId === 'string'
+				? plan as ICloudProjectCreatePlan : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	private _savePlan(plan: ICloudProjectCreatePlan | undefined): void {
+		if (plan) {
+			this.storageService.store(CREATE_PLAN_STORAGE_KEY, JSON.stringify(plan), StorageScope.PROFILE, StorageTarget.MACHINE);
+		} else {
+			this.storageService.remove(CREATE_PLAN_STORAGE_KEY, StorageScope.PROFILE);
+		}
 	}
 
 	async renameProject(project: ICloudProject): Promise<void> {
@@ -149,14 +277,12 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		await this._write(localize('cloudProjects.appearance.label', "Changing the appearance"), commandId => this._management.setAppearance(project.projectId, { icon: icon.value, color: color.value }, commandId));
 	}
 
+	/** Deleting stays available when the account can't change projects. */
 	async deleteProject(project: ICloudProject): Promise<void> {
-		if (!this._canWrite()) {
-			return;
-		}
 		const { confirmed } = await this.dialogService.confirm({
 			type: 'warning',
-			message: localize('cloudProjects.delete.message', "Delete the project \"{0}\"?", project.name),
-			detail: localize('cloudProjects.delete.detail', "Its coordinator and sessions are deleted with it. This can't be undone."),
+			message: localize('cloudProjects.delete.message', "Delete this project?"),
+			detail: localize('cloudProjects.delete.detail', "Deleting stops the project and archives its agent and sessions. This can't be undone."),
 			primaryButton: localize({ key: 'cloudProjects.delete.confirm', comment: ['&& denotes a mnemonic'] }, "&&Delete"),
 		});
 		if (!confirmed) {
@@ -191,14 +317,21 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!repositories?.length) {
 			return;
 		}
-		const problem = getCloudProjectRepositoryAddProblem(current.repositories, repositories);
+		if (this._reportRepositoryProblem(current.repositories, repositories)) {
+			return;
+		}
+		await this._write(localize('cloudProjects.addRepositories.label', "Adding the repositories"), commandId => this._management.addRepositories(project.projectId, repositories.map(repository => repository.repositoryId), commandId));
+	}
+
+	/** Tells the person why the repositories cannot be selected; the rules are the same for creating a project and for adding to one. */
+	private _reportRepositoryProblem(current: readonly ICloudProjectRepository[], added: readonly ICloudProjectRepository[]): boolean {
+		const problem = getCloudProjectRepositoryAddProblem(current, added);
 		if (problem) {
 			this.notificationService.info(problem === CloudProjectRepositoryAddProblem.TooMany
 				? localize('cloudProjects.addRepositories.tooMany', "A project can have at most 50 repositories.")
 				: localize('cloudProjects.addRepositories.mixedOwners', "All repositories of a project must belong to the same GitHub owner."));
-			return;
 		}
-		await this._write(localize('cloudProjects.addRepositories.label', "Adding the repositories"), commandId => this._management.addRepositories(project.projectId, repositories.map(repository => repository.repositoryId), commandId));
+		return problem !== undefined;
 	}
 
 	async removeRepository(project: ICloudProject, repository?: ICloudProjectRepository): Promise<void> {

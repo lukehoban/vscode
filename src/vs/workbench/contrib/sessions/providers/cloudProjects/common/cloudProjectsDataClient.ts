@@ -487,7 +487,7 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 }
 
-function versionHeaders(options: ICloudProjectsVersionedWriteOptions | undefined): Record<string, string> | undefined {
+export function versionHeaders(options: ICloudProjectsVersionedWriteOptions | undefined): Record<string, string> | undefined {
 	const version = options?.version;
 	if (!version) {
 		return undefined;

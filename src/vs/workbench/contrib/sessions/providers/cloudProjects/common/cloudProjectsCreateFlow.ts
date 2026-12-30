@@ -1,0 +1,145 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { localize } from '../../../../../../nls.js';
+import { createCloudProjectsCommandId } from './cloudProjects.js';
+import { buildCloudProjectCreateRequest, ICloudProjectCreateRequest } from './cloudProjectsManagement.js';
+
+/** What a person asked for when creating a project. */
+export interface ICloudProjectCreateInput {
+	readonly name: string;
+	readonly repositoryIds: readonly string[];
+	/** The first message for the coordinator, if the person wrote one. */
+	readonly firstMessage?: string;
+	/** The level the person chose. It is sent with the creation and checked afterwards, because the service may ignore it there. */
+	readonly autonomy?: string;
+}
+
+/**
+ * A creation in progress. It is saved before the first request, together with one command identifier for
+ * each step and the exact creation body, so that a step that failed or whose outcome is unknown is retried
+ * with its own identifier and bytes instead of starting over and creating a second project.
+ */
+export interface ICloudProjectCreatePlan extends ICloudProjectCreateInput {
+	readonly createCommandId: string;
+	readonly sendCommandId: string;
+	readonly autonomyCommandId: string;
+	/** The body sent by the creation step, fixed when the plan is made. */
+	readonly createRequest: ICloudProjectCreateRequest;
+	readonly projectId?: string;
+	readonly coordinatorSessionId?: string;
+	/** Set before the first message is sent, so a lost answer is looked up instead of sending it again. */
+	readonly messageAttempted?: boolean;
+	readonly messageSent?: boolean;
+	readonly autonomySet?: boolean;
+}
+
+export interface ICloudProjectCreateStorage {
+	load(): ICloudProjectCreatePlan | undefined;
+	save(plan: ICloudProjectCreatePlan | undefined): void;
+}
+
+export interface ICloudProjectCreateSteps {
+	/** Creates the project with the plan's request and returns its identifier and, once it exists, its coordinator session. */
+	create(request: ICloudProjectCreateRequest): Promise<{ readonly projectId: string; readonly coordinatorSessionId?: string }>;
+	/** Reads the coordinator session of a project that was created without one. */
+	getCoordinatorSessionId(projectId: string): Promise<string | undefined>;
+	sendFirstMessage(coordinatorSessionId: string, commandId: string, text: string): Promise<void>;
+	/** Whether the service accepted the command: `undefined` when that can't be told. */
+	wasCommandAccepted(commandId: string): Promise<boolean | undefined>;
+	ensureAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void>;
+}
+
+export type CloudProjectCreateStep = 'create' | 'autonomy' | 'send';
+
+export type CloudProjectCreateOutcome =
+	| { readonly kind: 'done'; readonly projectId: string }
+	/** The project exists but its coordinator does not yet, so the first message waits. */
+	| { readonly kind: 'waitingForCoordinator'; readonly projectId: string }
+	/** A step failed. The plan is kept; running again continues at that step. */
+	| { readonly kind: 'failed'; readonly step: CloudProjectCreateStep; readonly error: unknown; readonly projectId: string | undefined };
+
+export function createCloudProjectCreatePlan(input: ICloudProjectCreateInput): ICloudProjectCreatePlan {
+	const createCommandId = createCloudProjectsCommandId();
+	return {
+		...input,
+		createCommandId,
+		sendCommandId: createCloudProjectsCommandId(),
+		autonomyCommandId: createCloudProjectsCommandId(),
+		createRequest: buildCloudProjectCreateRequest({ commandId: createCommandId, name: input.name, repositoryIds: input.repositoryIds, autonomy: input.autonomy }),
+	};
+}
+
+/**
+ * Runs the steps of a creation in order: create the project, make its autonomy the chosen level, then send
+ * the first message. The autonomy needs neither a repository nor a started coordinator, so it comes before
+ * the message, which may have to wait. Progress is saved after each step; a finished creation clears the saved plan.
+ */
+export async function runCloudProjectCreate(plan: ICloudProjectCreatePlan, steps: ICloudProjectCreateSteps, storage: ICloudProjectCreateStorage): Promise<CloudProjectCreateOutcome> {
+	let current = plan;
+	const advance = (change: Partial<ICloudProjectCreatePlan>) => {
+		current = { ...current, ...change };
+		storage.save(current);
+	};
+	storage.save(current);
+
+	if (!current.projectId) {
+		try {
+			const created = await steps.create(current.createRequest);
+			advance({ projectId: created.projectId, coordinatorSessionId: created.coordinatorSessionId });
+		} catch (error) {
+			return { kind: 'failed', step: 'create', error, projectId: undefined };
+		}
+	}
+	const projectId = current.projectId!;
+
+	if (current.autonomy && !current.autonomySet) {
+		try {
+			await steps.ensureAutonomy(projectId, current.autonomy, current.autonomyCommandId);
+			advance({ autonomySet: true });
+		} catch (error) {
+			return { kind: 'failed', step: 'autonomy', error, projectId };
+		}
+	}
+
+	if (current.firstMessage && !current.messageSent) {
+		try {
+			const sessionId = current.coordinatorSessionId ?? await steps.getCoordinatorSessionId(projectId);
+			if (!sessionId) {
+				return { kind: 'waitingForCoordinator', projectId };
+			}
+			advance({ coordinatorSessionId: sessionId });
+			if (current.messageAttempted && await steps.wasCommandAccepted(current.sendCommandId)) {
+				advance({ messageSent: true });
+			} else {
+				advance({ messageAttempted: true });
+				await steps.sendFirstMessage(sessionId, current.sendCommandId, current.firstMessage);
+				advance({ messageSent: true });
+			}
+		} catch (error) {
+			return { kind: 'failed', step: 'send', error, projectId };
+		}
+	}
+
+	storage.save(undefined);
+	return { kind: 'done', projectId };
+}
+
+/** Checks a project name: not empty, at most `maxLength` characters, no control characters and no surrounding spaces. */
+export function validateCloudProjectName(name: string, maxLength: number): string | undefined {
+	if (!name.trim()) {
+		return localize('cloudProjects.name.empty', "Enter a name for the project.");
+	}
+	if (name !== name.trim()) {
+		return localize('cloudProjects.name.surroundingSpaces', "The name can't start or end with a space.");
+	}
+	if (/[\u0000-\u001F\u007F-\u009F]/u.test(name)) {
+		return localize('cloudProjects.name.controlCharacters', "The name can't contain control characters.");
+	}
+	if (Array.from(name).length > maxLength) {
+		return localize('cloudProjects.name.tooLong', "The name can be at most {0} characters long.", maxLength);
+	}
+	return undefined;
+}

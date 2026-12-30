@@ -292,6 +292,7 @@ export type CloudProjectsChatState =
 	| { readonly kind: 'unavailable' }
 	| { readonly kind: 'projectStopped' }
 	| { readonly kind: 'archived' }
+	| { readonly kind: 'closed'; readonly reason: 'ended' | 'repositoriesChanged' | 'readOnly' }
 	| { readonly kind: 'notStarted' }
 	| { readonly kind: 'connecting' }
 	| { readonly kind: 'held'; readonly resetAt?: string }
@@ -348,6 +349,10 @@ export function deriveCloudProjectsChatState(input: ICloudProjectsChatStateInput
 	const status = session.status?.toLowerCase();
 	if (status === 'archived') {
 		return { kind: 'archived' };
+	}
+	// A shared conversation that can't take messages says why, so it isn't mistaken for an archived one.
+	if (status === 'closed_ended' || status === 'closed_repositories_changed' || status === 'read_only') {
+		return { kind: 'closed', reason: status === 'closed_ended' ? 'ended' : status === 'read_only' ? 'readOnly' : 'repositoriesChanged' };
 	}
 	if ((status === 'not_started' || status === 'created') && session.messages.length === 0) {
 		return { kind: 'notStarted' };

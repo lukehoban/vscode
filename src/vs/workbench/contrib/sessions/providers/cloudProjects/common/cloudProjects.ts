@@ -242,7 +242,7 @@ export function parseCloudProjectMessage(value: unknown): ICloudProjectMessage |
 		createdAt: asString(record.createdAt),
 		streaming: typeof record.streaming === 'boolean' ? record.streaming : undefined,
 		quiet: typeof record.quiet === 'boolean' ? record.quiet : undefined,
-		automationRunId: asString(record.automationRunId),
+		...(asString(record.automationRunId) ? { automationRunId: asString(record.automationRunId) } : {}),
 		tools: Array.isArray(record.tools) ? record.tools.map(parseToolCall).filter((tool): tool is ICloudProjectToolCall => !!tool) : [],
 		parts: Array.isArray(record.parts) ? record.parts.flatMap(part => {
 			const partRecord = asRecord(part);

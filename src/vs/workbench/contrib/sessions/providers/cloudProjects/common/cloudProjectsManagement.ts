@@ -10,8 +10,11 @@ import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { ICloudProjectSessionSummary } from './cloudProjectsDataModels.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
 import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
+import { cloudProjectsPaths } from './cloudProjectsPaths.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { CloudProjectsMockProvider, filterVisibleCloudProjects, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectsIndex } from './cloudProjects.js';
+import { versionHeaders } from './cloudProjectsDataClient.js';
+import { parseCloudProjectsSharedProjectList } from './cloudProjectsShared.js';
+import { CloudProjectsMockProvider, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectsIndex } from './cloudProjects.js';
 
 /** How much a coordinator may do without asking, from the least (L1) to the most (L5) autonomous. */
 export const enum CloudProjectAutonomy {
@@ -22,11 +25,27 @@ export const enum CloudProjectAutonomy {
 	L5 = 'L5',
 }
 
+/**
+ * The body of a project creation. The service hashes the name, mode, repository identifiers in order and
+ * the autonomy to recognize a retry, so the same body must be sent again byte for byte with the same command identifier.
+ */
 export interface ICloudProjectCreateRequest {
 	readonly commandId: string;
 	readonly name: string;
+	readonly mode: string;
+	/** May be empty. */
 	readonly repositoryIds: readonly string[];
-	readonly autonomy: CloudProjectAutonomy;
+	readonly autonomy?: string;
+}
+
+/**
+ * Builds the creation body in one place. The flat `mode` and `repositoryIds` shape is unconfirmed: one
+ * client describes a `selection` wrapper instead, so this is the only place to change if that proves right.
+ */
+export function buildCloudProjectCreateRequest(input: { readonly commandId: string; readonly name: string; readonly repositoryIds: readonly string[]; readonly autonomy?: string }): ICloudProjectCreateRequest {
+	return input.autonomy
+		? { commandId: input.commandId, name: input.name, mode: 'selected', repositoryIds: input.repositoryIds, autonomy: input.autonomy }
+		: { commandId: input.commandId, name: input.name, mode: 'selected', repositoryIds: input.repositoryIds };
 }
 
 export interface ICloudProjectAppearance {
@@ -56,7 +75,17 @@ export interface ICloudProjectsManagement {
 	listSharedProjects(): Promise<readonly ICloudProject[]>;
 	listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]>;
 	getOpenInboxCount(projectId: string): Promise<number>;
-	searchRepositories(query: string): Promise<readonly ICloudProjectRepository[]>;
+	/** Reads one page, counted from 1, of the repositories the person can add. */
+	searchRepositories(query: string, page?: number): Promise<readonly ICloudProjectRepository[]>;
+	getProject(projectId: string): Promise<ICloudProject | undefined>;
+	/** `authenticated`, `none` or `reauthorization_required`. */
+	getGrantState(): Promise<string>;
+	/** Sends the first message of a new project to its coordinator. */
+	sendFirstMessage(coordinatorSessionId: string, commandId: string, text: string): Promise<void>;
+	/** Makes the autonomy of the project the given level: reads the project's settings and writes only when they differ. Needs no repository and no coordinator. */
+	ensureProjectAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void>;
+	/** Whether the service already accepted a command: `true` when it did, `false` when it never saw it, `undefined` when that can't be told. */
+	wasCommandAccepted(commandId: string): Promise<boolean | undefined>;
 	createProject(request: ICloudProjectCreateRequest): Promise<ICloudProject | undefined>;
 	renameProject(projectId: string, name: string, commandId: string): Promise<void>;
 	setAppearance(projectId: string, appearance: ICloudProjectAppearance, commandId: string): Promise<void>;
@@ -65,6 +94,8 @@ export interface ICloudProjectsManagement {
 	addRepositories(projectId: string, repositoryIds: readonly string[], commandId: string): Promise<void>;
 	removeRepository(projectId: string, repositoryId: string, etag: string | undefined, commandId: string): Promise<void>;
 }
+
+const stopIncompleteCodes: ReadonlySet<string> = new Set(['project_coordinator_stop_incomplete', 'project_workers_stop_incomplete', 'project_automations_stop_incomplete']);
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
 	return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -80,12 +111,6 @@ function pathSegment(value: string): string {
 
 function invalidResponse(): CloudProjectsApiError {
 	return new CloudProjectsApiError(localize('cloudProjects.invalidResponse', "The Cloud Projects service returned an invalid response."), 'invalid_response', undefined, false);
-}
-
-function parseProjectList(value: unknown): readonly ICloudProject[] | undefined {
-	const record = asRecord(value);
-	const list = Array.isArray(value) ? value : record && Array.isArray(record.projects) ? record.projects : undefined;
-	return list ? filterVisibleCloudProjects(list.map(parseCloudProject).filter((project): project is ICloudProject => !!project)) : undefined;
 }
 
 function parseRepositoryList(value: unknown): readonly ICloudProjectRepository[] | undefined {
@@ -120,11 +145,7 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async listSharedProjects(): Promise<readonly ICloudProject[]> {
-		const projects = parseProjectList(await this.api.get<unknown>('multiplayer/projects'));
-		if (!projects) {
-			throw invalidResponse();
-		}
-		return projects;
+		return parseCloudProjectsSharedProjectList(await this.api.get<unknown>('multiplayer/projects')).filter(project => !project.orchestrator);
 	}
 
 	async listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]> {
@@ -135,8 +156,8 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 		return countOpenInboxEntries(this.data, projectId);
 	}
 
-	async searchRepositories(query: string): Promise<readonly ICloudProjectRepository[]> {
-		const repositories = parseRepositoryList(await this.api.get<unknown>(`repositories/search?q=${pathSegment(query)}`));
+	async searchRepositories(query: string, page = 1): Promise<readonly ICloudProjectRepository[]> {
+		const repositories = parseRepositoryList(await this.api.get<unknown>(`repositories/search?q=${pathSegment(query)}&page=${Math.max(1, Math.floor(page))}`));
 		if (!repositories) {
 			throw invalidResponse();
 		}
@@ -144,14 +165,37 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async createProject(request: ICloudProjectCreateRequest): Promise<ICloudProject | undefined> {
-		const body = await this.api.write<unknown>('projects', {
-			commandId: request.commandId,
-			name: request.name,
-			selection: { mode: 'selected', repositoryIds: request.repositoryIds },
-			autonomy: request.autonomy,
-		});
+		const body = await this.api.write<unknown>('projects', { ...request });
 		const record = asRecord(body);
 		return parseCloudProject(record?.project ?? body);
+	}
+
+	async getProject(projectId: string): Promise<ICloudProject | undefined> {
+		return (await this.listProjects()).projects.find(project => project.projectId === projectId);
+	}
+
+	async getGrantState(): Promise<string> {
+		return (await this.data.getUserGrant()).state;
+	}
+
+	async sendFirstMessage(coordinatorSessionId: string, commandId: string, text: string): Promise<void> {
+		await this.api.write(cloudProjectsPaths.sessionCommands(coordinatorSessionId), { commandId, kind: 'send', payload: { text } });
+	}
+
+	async ensureProjectAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void> {
+		const current = asString(asRecord(await this.api.get<unknown>(cloudProjectsPaths.projectSettings(projectId)))?.autonomy);
+		if (current !== autonomy) {
+			await this.api.write(cloudProjectsPaths.projectSettings(projectId), { commandId, autonomy }, { method: 'PUT' });
+		}
+	}
+
+	async wasCommandAccepted(commandId: string): Promise<boolean | undefined> {
+		try {
+			const status = asString(asRecord(await this.api.get<unknown>(`commands/${pathSegment(commandId)}`))?.status)?.toLowerCase();
+			return status === undefined ? undefined : status !== 'rejected';
+		} catch (error) {
+			return error instanceof CloudProjectsApiError && error.status === 404 ? false : undefined;
+		}
 	}
 
 	async renameProject(projectId: string, name: string, commandId: string): Promise<void> {
@@ -163,7 +207,23 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async deleteProject(projectId: string, commandId: string): Promise<void> {
-		await this.api.write(`projects/${pathSegment(projectId)}`, { commandId }, { method: 'DELETE' });
+		// Deleting sends no body and no precondition; stopping the project's parts can be incomplete, which is worth a couple more tries.
+		for (let attempt = 0; ; attempt++) {
+			try {
+				await this.api.write(`projects/${pathSegment(projectId)}`, {}, { method: 'DELETE', omitBody: true, idField: 'none' });
+				return;
+			} catch (error) {
+				if (error instanceof CloudProjectsApiError && error.outcomeUnknown && !stopIncompleteCodes.has(error.code)) {
+					// No answer: the project is gone if it can no longer be read.
+					if (!await this.getProject(projectId).catch(() => commandId)) {
+						return;
+					}
+				}
+				if (attempt >= 2 || !(error instanceof CloudProjectsApiError) || !stopIncompleteCodes.has(error.code)) {
+					throw error;
+				}
+			}
+		}
 	}
 
 	async listRepositories(projectId: string): Promise<ICloudProjectRepositories> {
@@ -183,7 +243,7 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 		await this.api.write(
 			`projects/${pathSegment(projectId)}/repositories/${pathSegment(repositoryId)}`,
 			{ commandId },
-			{ method: 'DELETE', headers: etag ? { 'If-Match': etag } : undefined },
+			{ method: 'DELETE', headers: versionHeaders({ version: etag }) },
 		);
 	}
 }
@@ -221,7 +281,10 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 		return countOpenInboxEntries(this.data, projectId);
 	}
 
-	async searchRepositories(query: string): Promise<readonly ICloudProjectRepository[]> {
+	async searchRepositories(query: string, page = 1): Promise<readonly ICloudProjectRepository[]> {
+		if (page > 1) {
+			return [];
+		}
 		const all: readonly ICloudProjectRepository[] = [
 			{ repositoryId: '1001', fullName: 'octo/aster-editor' },
 			{ repositoryId: '1002', fullName: 'octo/aster-docs' },
@@ -240,13 +303,38 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 			createdAt: new Date(0).toISOString(),
 			updatedAt: new Date(0).toISOString(),
 			repositories: { mode: 'selected', repositories },
-			coordinator: null,
+			coordinator: { sessionId: `mock-coordinator-${request.commandId}` },
 		};
 		if (!this._handledCommands.has(request.commandId)) {
 			this._handledCommands.add(request.commandId);
 			projects.push(project);
 		}
 		return project;
+	}
+
+	async getProject(projectId: string): Promise<ICloudProject | undefined> {
+		return (await this._getProjects()).find(project => project.projectId === projectId);
+	}
+
+	async getGrantState(): Promise<string> {
+		return 'authenticated';
+	}
+
+	async sendFirstMessage(_coordinatorSessionId: string, commandId: string, _text: string): Promise<void> {
+		this.acceptedCommands.add(commandId);
+	}
+
+	readonly projectAutonomy = new Map<string, string>();
+	readonly acceptedCommands = new Set<string>();
+
+	async ensureProjectAutonomy(projectId: string, autonomy: string, _commandId?: string): Promise<void> {
+		if (this.projectAutonomy.get(projectId) !== autonomy) {
+			this.projectAutonomy.set(projectId, autonomy);
+		}
+	}
+
+	async wasCommandAccepted(commandId: string): Promise<boolean | undefined> {
+		return this.acceptedCommands.has(commandId);
 	}
 
 	private async _update(projectId: string, commandId: string, update: (project: ICloudProject) => ICloudProject): Promise<void> {
