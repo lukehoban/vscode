@@ -13,7 +13,7 @@ import { isCloudProjectsInboxDeliveryFailed, isCloudProjectsPreconditionFailed, 
 /** The result of one user-initiated write, reported to the view so it can alert the user. */
 export type CloudProjectsWriteOutcome =
 	/** The service applied the change. */
-	| { readonly kind: 'done' }
+	| { readonly kind: 'done'; /** Something to tell the person about what was done. */ readonly notice?: string }
 	/** The service accepted the change but has not applied it yet. */
 	| { readonly kind: 'pending' }
 	/** The item was released and the answer will not be delivered. */

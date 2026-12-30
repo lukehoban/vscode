@@ -124,7 +124,7 @@ const knownPathSegments = new Set([
 	'settings', 'selectors', 'preview', 'commands', 'copilot-models', 'user', 'memory', 'capacity', 'digest', 'activity', 'archive', 'rename', 'reply',
 	'reconnect', 'open', 'snooze', 'grant', 'live', 'connectors', 'connection', 'system-agents', 'multiplayer', 'attachments', 'receipts', 'looked',
 	'catalog', 'events', 'messages', 'history', 'chat', 'appearance', 'autonomy', 'ensure-ready', 'recovery', 'restore', 'worker-limit', 'state',
-	'replacement', 'abort', 'content', 'proposals',
+	'replacement', 'abort', 'content', 'proposals', 'close',
 ]);
 
 /** The path of a request without its query, with every identifier replaced, for a log line. */

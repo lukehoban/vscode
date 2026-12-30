@@ -361,6 +361,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 			localize('cloudProjects.addRepositories.title', "Select Repositories to Add"),
 			new Set(current.repositories.map(repository => repository.repositoryId)),
 			current.repositories.length ? getCloudProjectRepositoryOwner(current.repositories[0].fullName) : undefined,
+			localize('cloudProjects.addRepositories.connects', "A repository that isn't connected yet is connected when you add it."),
 		);
 		if (!repositories?.length) {
 			return;
@@ -426,11 +427,12 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 	}
 
 	/** Lets the user search for repositories and select several. Selections survive changes to the search text. */
-	private _pickRepositories(title: string, exclude: ReadonlySet<string>, owner?: string): Promise<readonly ICloudProjectRepository[] | undefined> {
+	private _pickRepositories(title: string, exclude: ReadonlySet<string>, owner?: string, note?: string): Promise<readonly ICloudProjectRepository[] | undefined> {
 		const store = new DisposableStore();
 		const picker = store.add(this.quickInputService.createQuickPick<IRepositoryItem>({ useSeparators: false }));
 		picker.title = title;
 		picker.canSelectMany = true;
+		picker.description = note;
 		picker.matchOnDescription = true;
 		picker.placeholder = localize('cloudProjects.repositories.search', "Search for repositories");
 		const selected = new Map<string, IRepositoryItem>();

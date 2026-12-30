@@ -21,6 +21,7 @@ import {
 	ICloudProjectInboxEntry,
 	ICloudProjectMemory,
 	ICloudProjectRunning,
+	ICloudProjectSessionClose,
 	ICloudProjectSessionSummary,
 	ICloudProjectSettings,
 	ICloudProjectsAccountSettings,
@@ -118,6 +119,11 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 			await this.cancelSession(session.sessionId, { turnId: session.activeTurnId });
 		}
 		this._update(this._sessions, candidate => candidate.sessionId === session.sessionId, { archived: true });
+	}
+
+	async closeSession(sessionId: string): Promise<ICloudProjectSessionClose> {
+		this._update(this._sessions, session => session.sessionId === sessionId, { archived: true, activeTurnId: undefined, status: 'cancelled' });
+		return { archived: true, releasedCount: 0 };
 	}
 
 	async unarchiveSession(sessionId: string): Promise<void> {

@@ -57,6 +57,12 @@ export async function runCloudProjectsWrite<T>(
 				ui.showError(localize('cloudProjects.write.raiseRequiresPerson', "{0} was not applied. A repository cannot be set above the level of the project; raise the level of the project first.", actionLabel));
 				return { status: CloudProjectsWriteStatus.Failed };
 			}
+			if (error instanceof CloudProjectsApiError && error.code === 'project_repository_not_connected') {
+				ui.showError(error.status === 409
+					? localize('cloudProjects.write.repositoryConnectFailed', "{0} was not applied. Connecting the repository failed. Try again.", actionLabel)
+					: localize('cloudProjects.write.repositoryNotReadable', "{0} was not applied. Your GitHub access can't read the repository, so nothing changed.", actionLabel));
+				return { status: CloudProjectsWriteStatus.Failed };
+			}
 			const stale = options.conflictIsStale && error instanceof CloudProjectsApiError && error.status === 409;
 			switch (stale ? CloudProjectErrorKind.PreconditionFailed : classifyCloudProjectsError(error)) {
 				case CloudProjectErrorKind.OutcomeUnknown:

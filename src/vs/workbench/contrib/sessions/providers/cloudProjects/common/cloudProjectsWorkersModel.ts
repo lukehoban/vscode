@@ -3,12 +3,14 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { hasKey } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { getCloudProjectsCoordinatorResource } from './cloudProjectsChat.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
 import { localize } from '../../../../../../nls.js';
 import { ICloudProjectSessionSummary, isCloudProjectSessionRunning, normalizeCloudProjectSessionTitle } from './cloudProjectsDataModels.js';
 import { isCloudProjectWorkerFinished } from './cloudProjectsWorkersPresentation.js';
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { CloudProjectsViewModelBase, CloudProjectsWriteOutcome, toCloudProjectsWriteOutcome } from './cloudProjectsViewModelBase.js';
 
 export type CloudProjectsWorkersView = 'active' | 'archived';
@@ -90,6 +92,18 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		return this._write(`archive:${worker.sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
 	}
 
+	/**
+	 * Archives the session, stops its current work and releases the issues and pull requests it holds. The same
+	 * command identifier is kept while the outcome is unknown or the close was incomplete, so repeating it is safe.
+	 */
+	async close(worker: Pick<ICloudProjectSessionSummary, 'sessionId'>): Promise<CloudProjectsWriteOutcome> {
+		const result = await this._pendingWrites.run(`close:${worker.sessionId}`, commandId => this._provider.closeSession(worker.sessionId, { commandId }));
+		// Whatever happened, the session is read again, so the list shows what the service holds.
+		const outcome: CloudProjectsWriteOutcome = hasKey(result, { error: true }) ? toCloudProjectsCloseOutcome(result.error) : { kind: 'done', notice: describeCloudProjectSessionClose(result.value.releasedCount) };
+		await this.refresh();
+		return outcome;
+	}
+
 	/** The workers that Archive All Finished would archive. */
 	getFinishedWorkers(): readonly ICloudProjectSessionSummary[] {
 		return this._view === 'active' ? this._workers.filter(isCloudProjectWorkerFinished) : [];
@@ -162,6 +176,31 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		await this.refresh();
 		return { kind: 'done' };
 	}
+}
+
+/** What Close did, in words. Releasing nothing is not a failure. */
+export function describeCloudProjectSessionClose(releasedCount: number): string {
+	return releasedCount === 0
+		? localize('cloudProjects.worker.closed', "Session closed. It held no issues or pull requests.")
+		: localize('cloudProjects.worker.closedReleased', "Session closed. {0} held issues or pull requests were released.", releasedCount);
+}
+
+/** Maps a failed Close to what the person is told. The text of the service is never shown. */
+export function toCloudProjectsCloseOutcome(error: unknown): CloudProjectsWriteOutcome {
+	if (error instanceof CloudProjectsApiError) {
+		if (error.code === 'session_close_incomplete') {
+			return { kind: 'failed', code: error.code, message: localize('cloudProjects.worker.closeIncomplete', "The session is archived, but some of its issues or pull requests are still held. Close it again to release them.") };
+		}
+		if (error.code === 'session_etag_conflict' || error.code === 'session_restored') {
+			return { kind: 'stale' };
+		}
+		if (error.status === 404) {
+			return error.code === 'gateway_miss'
+				? { kind: 'failed', code: error.code, message: localize('cloudProjects.worker.closeUnavailable', "Close isn't available.") }
+				: { kind: 'stale' };
+		}
+	}
+	return toCloudProjectsWriteOutcome(error);
 }
 
 /** Every session below the given one, following parent links. */
