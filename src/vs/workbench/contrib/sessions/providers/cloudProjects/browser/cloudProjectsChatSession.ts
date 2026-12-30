@@ -49,6 +49,7 @@ import {
 	validateCloudProjectsAttachments,
 	CLOUD_PROJECTS_MAX_ATTACHMENTS,
 	mayCloudProjectsSendHaveBeenDelivered,
+	shouldRestoreCloudProjectsDraft,
 } from '../common/cloudProjectsChat.js';
 import {
 	createCloudProjectsHistory,
@@ -167,11 +168,6 @@ export function describeFailure(failure: CloudProjectsSendFailure): string {
 	}
 }
 
-/**
- * A project coordinator's conversation, presented by the Agents window's chat
- * surface. Opening it only reads: the transcript is fetched and, while the
- * coordinator works, polled; nothing here starts a sandbox until the user sends.
- */
 function getClosedMessage(reason: 'ended' | 'repositoriesChanged' | 'readOnly'): string {
 	switch (reason) {
 		case 'ended':
@@ -183,6 +179,11 @@ function getClosedMessage(reason: 'ended' | 'repositoriesChanged' | 'readOnly'):
 	}
 }
 
+/**
+ * A project coordinator's conversation, presented by the Agents window's chat
+ * surface. Opening it only reads: the transcript is fetched and, while the
+ * coordinator works, polled; nothing here starts a sandbox until the user sends.
+ */
 export class CloudProjectsCoordinatorChatSession extends Disposable implements IChatSession {
 
 	private readonly _onWillDispose = this._register(new Emitter<void>());
@@ -655,7 +656,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	async send(request: IChatAgentRequest, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<IChatAgentResult> {
 		const { result, mayHaveBeenSent } = await this._send(request, progress, token);
 		// A refused message goes back to the input with its images; one whose outcome is unknown does not, as it may have been sent.
-		if (result.errorDetails && !mayHaveBeenSent && !this._getConfirmationAnswer(request)) {
+		if (shouldRestoreCloudProjectsDraft(!!result.errorDetails, mayHaveBeenSent, !!this._getConfirmationAnswer(request))) {
 			this._options.restoreDraft?.(request);
 		}
 		return result;
@@ -713,7 +714,8 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			}
 			return { result: { errorDetails: { message: describeFailure(entry.failure), isExpectedError: true } }, mayHaveBeenSent };
 		}
-		return { result: await this._follow(baseline, progress, token), mayHaveBeenSent: false };
+		// The command was accepted: from here on, an error while following must not put the draft back.
+		return { result: await this._follow(baseline, progress, token), mayHaveBeenSent: true };
 	}
 
 	private _getConfirmationAnswer(request: IChatAgentRequest): { kind: 'permission'; requestId: string; approved: boolean } | { kind: 'decline'; requestId: string } | undefined {

@@ -23,6 +23,7 @@ import {
 	parseCloudProjectModelConfig,
 	parseCloudProjectModelSelection,
 	mayCloudProjectsSendHaveBeenDelivered,
+	shouldRestoreCloudProjectsDraft,
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
 } from '../../common/cloudProjectsChat.js';
@@ -48,6 +49,16 @@ suite('Cloud Projects chat', () => {
 			refused: mayCloudProjectsSendHaveBeenDelivered({ kind: 'rejected', code: 'queue_full', message: 'x' }),
 			archived: mayCloudProjectsSendHaveBeenDelivered({ kind: 'archived' }),
 		}, { unknown: true, notReady: true, refused: false, archived: false });
+	});
+
+	test('an accepted send never restores the draft, even if following it fails', () => {
+		assert.deepStrictEqual({
+			refusal: shouldRestoreCloudProjectsDraft(true, false, false),
+			acceptedThenFailed: shouldRestoreCloudProjectsDraft(true, true, false),
+			unknownOutcome: shouldRestoreCloudProjectsDraft(true, mayCloudProjectsSendHaveBeenDelivered({ kind: 'unknownOutcome' }), false),
+			answeredConfirmation: shouldRestoreCloudProjectsDraft(true, false, true),
+			success: shouldRestoreCloudProjectsDraft(false, false, false),
+		}, { refusal: true, acceptedThenFailed: false, unknownOutcome: false, answeredConfirmation: false, success: false });
 	});
 
 	test('derives the state the chat presents', () => {
