@@ -23,7 +23,6 @@ import {
 	ICloudProjectSessionSummary,
 	ICloudProjectSettings,
 	ICloudProjectsAccountSettings,
-	ICloudProjectsEnvironment,
 	ICloudProjectsInboxSummary,
 	ICloudProjectsEnvironments,
 	ICloudProjectsModel,

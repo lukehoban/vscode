@@ -204,9 +204,15 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const editable = model.writable && !busy && !model.readOnlyReason;
 
 		this._renderStop(page, model, data, editable);
-		this._renderWorkerLimit(page, model, data, editable);
+		if (data.workerLimitReadFailed) {
+			this._renderReadFailure(page, localize('cloudProjects.settings.workerLimit', "Sessions at Once"), localize('cloudProjects.settings.workerLimit.loadFailed', "Couldn't load the session limit."));
+		} else {
+			this._renderWorkerLimit(page, model, data, editable);
+		}
 		this._renderAutonomy(page, model, data, editable);
-		if (data.memory) {
+		if (data.memoryReadFailed) {
+			this._renderReadFailure(page, localize('cloudProjects.settings.memory', "Project Memory"), localize('cloudProjects.settings.memory.loadFailed', "Couldn't load the memory."));
+		} else if (data.memory) {
 			this._renderMemory(page, model, data, data.memory, editable);
 		}
 
@@ -248,6 +254,12 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				}
 			}, { secondary: true, enabled: editable });
 		}
+	}
+
+	private _renderReadFailure(page: HTMLElement, title: string, message: string): void {
+		const section = this._section(page, title, message);
+		this._notice(section, message, true);
+		this._button(section, localize('cloudProjects.settings.reload', "Reload"), () => void this._reload(false));
 	}
 
 	private _renderWorkerLimit(page: HTMLElement, model: CloudProjectSettingsModel, data: ICloudProjectSettingsData, editable: boolean): void {

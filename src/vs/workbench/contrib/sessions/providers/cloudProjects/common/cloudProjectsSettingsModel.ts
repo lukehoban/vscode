@@ -76,6 +76,10 @@ export interface ICloudProjectSettingsData {
 	readonly workerLimit: ICloudProjectWorkerLimit;
 	/** Undefined when the service does not offer a memory for the project. */
 	readonly memory: ICloudProjectMemory | undefined;
+	/** True when the memory could not be read: it is not offered for editing, and saving is refused, until a reload succeeds. */
+	readonly memoryReadFailed: boolean;
+	/** True when the session limit could not be read: it is not shown as "no limit", and changing it is refused. */
+	readonly workerLimitReadFailed: boolean;
 	readonly running: ICloudProjectRunning | undefined;
 	readonly stopped: boolean;
 	/** True when the last stop request could not be confirmed as complete; stopping again resends it. */
@@ -166,7 +170,9 @@ export class CloudProjectSettingsModel extends Disposable {
 			data: {
 				settings: summary,
 				workerLimit: workerLimit.status === 'fulfilled' ? workerLimit.value : { workerLimit: summary.workerLimit, version: undefined },
-				memory: memory.status === 'fulfilled' ? memory.value : { memory: summary.memory ?? '', maxBytes: undefined, version: undefined },
+				workerLimitReadFailed: workerLimit.status === 'rejected',
+				memory: memory.status === 'fulfilled' ? memory.value : undefined,
+				memoryReadFailed: memory.status === 'rejected',
 				running: running.status === 'fulfilled' ? running.value : undefined,
 				stopped: stop.status === 'fulfilled' ? stop.value.stopped : summary.stopped,
 				stopIncomplete: this._stopIncomplete,
@@ -254,7 +260,7 @@ export class CloudProjectSettingsModel extends Disposable {
 			return localize('cloudProjects.settings.workerLimit.invalid', "The session limit must be a whole number of at least 1.");
 		}
 		if (max !== undefined && value > max) {
-			return localize('cloudProjects.settings.workerLimit.tooHigh', "The worker limit can be at most {0}.", max);
+			return localize('cloudProjects.settings.workerLimit.tooHigh', "The session limit can be at most {0}.", max);
 		}
 		return undefined;
 	}
@@ -268,10 +274,10 @@ export class CloudProjectSettingsModel extends Disposable {
 			return 'invalid';
 		}
 		const version = ready.workerLimit.version;
-		if (!this._etagUsable(ready.workerLimit.workerLimit !== undefined, version)) {
+		if (ready.workerLimitReadFailed || !this._etagUsable(ready.workerLimit.workerLimit !== undefined, version)) {
 			return 'readOnly';
 		}
-		return this._write(localize('cloudProjects.settings.workerLimit.action', "Changing the worker limit"),
+		return this._write(localize('cloudProjects.settings.workerLimit.action', "Changing the session limit"),
 			commandId => this._data.setWorkerLimit(this._options.projectId, value, { commandId, version }));
 	}
 
@@ -294,7 +300,7 @@ export class CloudProjectSettingsModel extends Disposable {
 	 */
 	async saveMemory(memory: string, confirmClear?: () => Promise<boolean>): Promise<CloudProjectSettingsWriteOutcome> {
 		const ready = this._readyData();
-		if (!ready?.memory || !this._etagUsable(ready.memory.memory !== '', ready.memory.version)) {
+		if (!ready?.memory || ready.memoryReadFailed || !this._etagUsable(ready.memory.memory !== '', ready.memory.version)) {
 			return 'readOnly';
 		}
 		if (this.validateMemory(memory)) {

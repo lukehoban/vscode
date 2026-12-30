@@ -131,7 +131,22 @@ suite('Cloud Projects project settings', () => {
 		}();
 		const partial = store.add(new CloudProjectSettingsModel({ projectId, writable: true }, data, new TestUi()));
 		await partial.load();
-		assert.strictEqual(partial.state.kind === 'ready' && partial.state.data.memory?.memory, 'Prefer small, focused pull requests.');
+		assert.strictEqual(partial.state.kind === 'ready' && partial.state.data.memory, undefined);
+	});
+
+	test('a failed memory or session limit read is its own state and nothing is written', async () => {
+		const data = new class extends RecordingDataClient {
+			override async getMemory(): Promise<never> { throw new Error('unavailable'); }
+			override async getWorkerLimit(): Promise<never> { throw new Error('unavailable'); }
+		}();
+		const model = store.add(new CloudProjectSettingsModel({ projectId, writable: true }, data, new TestUi()));
+		await model.load();
+		const outcomes = [await model.saveMemory('overwrite'), await model.setWorkerLimit(2)];
+		assert.deepStrictEqual({
+			flags: model.state.kind === 'ready' && [model.state.data.memoryReadFailed, model.state.data.workerLimitReadFailed],
+			outcomes,
+			calls: data.calls,
+		}, { flags: [true, true], outcomes: ['readOnly', 'readOnly'], calls: [] });
 	});
 
 	test('shows why nothing can be read', async () => {
