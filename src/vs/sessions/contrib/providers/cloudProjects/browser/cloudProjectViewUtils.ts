@@ -59,6 +59,17 @@ export function canRetryListStatus(status: CloudProjectsListStatus): boolean {
 	return status === CloudProjectsListStatus.Error || status === CloudProjectsListStatus.Unavailable || status === CloudProjectsListStatus.SignedOut;
 }
 
+let nextHeadingId = 0;
+
+/** Appends a section whose heading names it, so screen readers list it as a landmark. */
+export function appendSection(parent: HTMLElement, title: string): HTMLElement {
+	const section = dom.append(parent, dom.$('section.cloud-project-section'));
+	const heading = dom.append(section, dom.$('h2', undefined, title));
+	heading.id = `cloud-project-heading-${nextHeadingId++}`;
+	section.setAttribute('aria-labelledby', heading.id);
+	return section;
+}
+
 export function appendIcon(parent: HTMLElement, icon: ThemeIcon): HTMLElement {
 	// Icons carry no meaning on their own; the text beside them does.
 	const element = dom.append(parent, dom.$('span'));

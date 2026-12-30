@@ -26,7 +26,7 @@ import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/ses
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
-import { appendIcon, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
+import { appendIcon, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
 /** The overview re-reads on this interval while it is visible. Reads never resume a sandbox. */
 const pollIntervalMs = 30_000;
@@ -67,6 +67,7 @@ export class CloudProjectOverviewView extends Disposable {
 		this._model = this._register(new CloudProjectsOverviewModel(this._cloudProjectsService.overview, _project, this._cloudProjectsService.automations));
 		this._root = dom.append(_container, dom.$('.cloud-project-view.cloud-project-overview'));
 		this._root.setAttribute('role', 'region');
+		this._root.tabIndex = -1;
 		this._root.setAttribute('aria-label', localize('cloudProjects.overview.regionLabel', "Overview of {0}", singleLine(_project.name)));
 		this._register({ dispose: () => this._disposed = true });
 
@@ -108,7 +109,8 @@ export class CloudProjectOverviewView extends Disposable {
 	/** Rebuilds the view and puts focus and scroll back, so a refresh in the background never moves them. */
 	private _render(): void {
 		const active = this._root.ownerDocument.activeElement;
-		const focusedKey = dom.isHTMLElement(active) && this._root.contains(active) ? active.dataset.key : undefined;
+		const hadFocus = dom.isHTMLElement(active) && this._root.contains(active);
+		const focusedKey = dom.isHTMLElement(active) && hadFocus ? active.dataset.key : undefined;
 		const scrollTop = this._container.scrollTop;
 		this._renderStore.clear();
 		dom.clearNode(this._root);
@@ -127,8 +129,10 @@ export class CloudProjectOverviewView extends Disposable {
 		}
 
 		this._container.scrollTop = scrollTop;
-		if (focusedKey) {
-			this._root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
+		if (hadFocus) {
+			// An element that is gone must not drop focus to the page; the view keeps it.
+			const restored = focusedKey ? this._root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`) : undefined;
+			(restored ?? this._root).focus({ preventScroll: true });
 		}
 		this._announce();
 	}
@@ -191,8 +195,7 @@ export class CloudProjectOverviewView extends Disposable {
 	/** The automations of the project: whether each is on, its last result, and whether it runs now. */
 	private _renderAutomations(): void {
 		const model = this._model;
-		const section = dom.append(this._root, dom.$('section.cloud-project-section'));
-		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.overview.automations', "Automations")));
+		const section = appendSection(this._root, localize('cloudProjects.overview.automations', "Automations"));
 		const automations = model.automations;
 		if (!automations) {
 			this._renderInlineMessage(section, model.automationsFailed ? localize('cloudProjects.overview.automationsError', "Couldn't load automations.") : localize('cloudProjects.overview.automationsLoading', "Loading automations…"), model.automationsFailed, () => void model.refresh());
@@ -204,6 +207,7 @@ export class CloudProjectOverviewView extends Disposable {
 			return;
 		}
 		const list = dom.append(section, dom.$('ul.cloud-project-list'));
+		list.setAttribute('aria-label', localize('cloudProjects.overview.automationsList', "Automations"));
 		for (const row of rows) {
 			const item = dom.append(list, dom.$('li.cloud-project-row'));
 			const content = dom.append(item, dom.$<HTMLButtonElement>('button.cloud-project-row-button', { type: 'button' }));
@@ -225,8 +229,7 @@ export class CloudProjectOverviewView extends Disposable {
 
 	private _renderActivity(): void {
 		const model = this._model;
-		const section = dom.append(this._root, dom.$('section.cloud-project-section'));
-		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.overview.activity', "Activity")));
+		const section = appendSection(this._root, localize('cloudProjects.overview.activity', "Activity"));
 		const activity = model.activity;
 		if (!activity) {
 			this._renderInlineMessage(section, model.activityFailed ? localize('cloudProjects.overview.activityError', "Couldn't load activity.") : localize('cloudProjects.overview.activityLoading', "Loading activity…"), model.activityFailed);
@@ -291,8 +294,7 @@ export class CloudProjectOverviewView extends Disposable {
 	}
 
 	private _renderOutputs(): void {
-		const section = dom.append(this._root, dom.$('section.cloud-project-section'));
-		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.overview.outputs', "Recent Outputs")));
+		const section = appendSection(this._root, localize('cloudProjects.overview.outputs', "Recent Outputs"));
 		const model = this._model;
 		if (model.items.length === 0) {
 			dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.noOutputs', "No outputs yet.")));
@@ -335,8 +337,7 @@ export class CloudProjectOverviewView extends Disposable {
 	}
 
 	private _renderCounts(): void {
-		const section = dom.append(this._root, dom.$('section.cloud-project-section'));
-		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.overview.counts', "Outputs in the Last {0} Days", countsDays)));
+		const section = appendSection(this._root, localize('cloudProjects.overview.counts', "Outputs in the Last {0} Days", countsDays));
 		if (this._countsFailed && !this._counts) {
 			this._renderInlineMessage(section, localize('cloudProjects.overview.countsError', "Couldn't load output counts."), true, () => void this._readCounts());
 			return;

@@ -140,7 +140,10 @@
 
 .cloud-project-view button:focus-visible,
 .cloud-project-view input:focus-visible,
-.cloud-project-view pre:focus-visible {
+.cloud-project-view select:focus-visible,
+.cloud-project-view a:focus-visible,
+.cloud-project-view pre:focus-visible,
+.cloud-project-view [tabindex]:focus-visible {
 	outline: 1px solid var(--vscode-focusBorder);
 	outline-offset: -1px;
 }
@@ -224,4 +227,31 @@
 .cloud-project-view .cloud-project-preview-toggle {
 	display: flex;
 	gap: 6px;
+}
+
+.cloud-project-view[tabindex='-1']:focus {
+	outline: none;
+}
+
+/* Spinning icons stop when the workbench or the system asks for less motion; the text beside them still says the state. */
+.monaco-reduce-motion .cloud-project-view .codicon-modifier-spin {
+	animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cloud-project-view .codicon-modifier-spin {
+		animation: none;
+	}
+}
+
+/* Forced colours drop backgrounds, so the bars and the selected row keep a visible edge. */
+@media (forced-colors: active) {
+	.cloud-project-view .cloud-project-chart-bar {
+		background: Highlight;
+		border-color: CanvasText;
+	}
+
+	.cloud-project-view .cloud-project-row-button.selected {
+		border: 2px solid Highlight;
+	}
 }
