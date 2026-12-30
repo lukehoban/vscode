@@ -5,6 +5,7 @@
 
 import './media/cloudProjectSettings.css';
 import * as dom from '../../../../../base/browser/dom.js';
+import { findCloudProjectElements } from './cloudProjectViewUtils.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { Checkbox } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { InputBox } from '../../../../../base/browser/ui/inputbox/inputBox.js';
@@ -209,7 +210,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		}
 		this._renderedSignature = getCloudProjectSettingsSignature(project, this.cloudProjectsService.model.writable);
 		for (const tag of ['button', 'input', 'textarea', 'select']) {
-			for (const [index, control] of Array.from(this._root.getElementsByTagName(tag)).entries()) {
+			for (const [index, control] of findCloudProjectElements(this._root, element => element.tagName.toLowerCase() === tag).entries()) {
 				(control as HTMLElement).dataset.focusKey = `${tag}:${control.getAttribute('aria-label') ?? control.textContent ?? ''}#${index}`;
 			}
 		}

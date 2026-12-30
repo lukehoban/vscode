@@ -6,8 +6,6 @@
 .cloud-project-settings {
 	overflow-y: auto;
 	box-sizing: border-box;
-	font-family: var(--vscode-font-family);
-	font-size: var(--vscode-font-size);
 }
 
 .cloud-project-settings ul {

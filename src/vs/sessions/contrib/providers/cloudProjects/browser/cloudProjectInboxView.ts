@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import { findCloudProjectElements } from './cloudProjectViewUtils.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -87,7 +88,7 @@ export class CloudProjectInboxView extends Disposable {
 	}
 
 	focus(): void {
-		this._tabs.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus();
+		findCloudProjectElements(this._tabs, element => element.getAttribute('role') === 'tab' && element.getAttribute('aria-selected') === 'true')[0]?.focus();
 	}
 
 	private _createSelect<T extends string>(parent: HTMLElement, label: string, values: readonly T[], describe: (value: T) => string, get: () => T, set: (value: T) => void): void {

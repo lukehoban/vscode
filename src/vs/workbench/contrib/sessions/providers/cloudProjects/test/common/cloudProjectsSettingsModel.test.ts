@@ -460,10 +460,12 @@ suite('Cloud Projects account settings', () => {
 	test('keeps enabled environments of hidden kinds in a save, and leaves them out after a refusal', async () => {
 		const data = new class extends RecordingDataClient {
 			override async listEnvironments() {
-				return { generation: 1, environments: [
-					{ environmentId: 'a', name: 'A', enabled: true, kind: 'user-local' },
-					{ environmentId: 'hidden', name: 'H', enabled: true, kind: 'org-runner' },
-				] };
+				return {
+					generation: 1, environments: [
+						{ environmentId: 'a', name: 'A', enabled: true, kind: 'user-local' },
+						{ environmentId: 'hidden', name: 'H', enabled: true, kind: 'org-runner' },
+					]
+				};
 			}
 		}();
 		const model = store.add(new CloudProjectsAccountSettingsModel(true, data, new TestUi()));

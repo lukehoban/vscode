@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import { findCloudProjectElements } from './cloudProjectViewUtils.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
@@ -64,7 +65,7 @@ export class CloudProjectWorkersView extends Disposable {
 	}
 
 	focus(): void {
-		(this._tabs.querySelector<HTMLElement>('[aria-selected=true]') ?? this._content).focus();
+		(findCloudProjectElements(this._tabs, element => element.getAttribute('aria-selected') === 'true')[0] ?? this._content).focus();
 	}
 
 	private _render(): void {

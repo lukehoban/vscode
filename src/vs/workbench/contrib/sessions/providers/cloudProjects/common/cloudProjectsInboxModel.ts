@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { hasKey } from '../../../../../../base/common/types.js';
 import { localize } from '../../../../../../nls.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
@@ -211,7 +212,7 @@ export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 
 	private async _write(key: string, write: (commandId: string) => Promise<CloudProjectsWriteOutcome>): Promise<CloudProjectsWriteOutcome> {
 		const result = await this._pendingWrites.run(key, write);
-		const { outcome, carriedItem } = 'error' in result ? this._toOutcome(result.error) : { outcome: result.value, carriedItem: false };
+		const { outcome, carriedItem } = hasKey(result, { error: true }) ? this._toOutcome(result.error) : { outcome: result.value, carriedItem: false };
 		// A stale refusal carries the latest item, which is kept as it is instead of being re-read.
 		if (outcome.kind !== 'unknown' && !(outcome.kind === 'stale' && carriedItem)) {
 			await this.refresh();

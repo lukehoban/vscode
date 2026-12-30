@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import { findCloudProjectElements } from './cloudProjectViewUtils.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { fromNow } from '../../../../../base/common/date.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -75,10 +76,10 @@ export interface ICloudProjectFocusState {
 /** Remembers the focused control of `root` by its focus key, with the caret and selection of a text field. */
 export function captureFocus(root: HTMLElement): ICloudProjectFocusState | undefined {
 	const focused = dom.getActiveElement();
-	if (!(focused instanceof HTMLElement) || !root.contains(focused) || !focused.dataset.focusKey) {
+	if (!dom.isHTMLElement(focused) || !root.contains(focused) || !focused.dataset.focusKey) {
 		return undefined;
 	}
-	const isText = focused instanceof HTMLInputElement && focused.type === 'text' || focused instanceof HTMLTextAreaElement;
+	const isText = dom.isHTMLInputElement(focused) && focused.type === 'text' || dom.isHTMLTextAreaElement(focused);
 	return {
 		key: focused.dataset.focusKey,
 		selectionStart: isText ? focused.selectionStart : null,
@@ -91,10 +92,10 @@ export function restoreFocus(root: HTMLElement, state: ICloudProjectFocusState |
 	if (!state) {
 		return;
 	}
-	for (const element of root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
+	for (const element of findCloudProjectElements(root, candidate => candidate.dataset.focusKey !== undefined)) {
 		if (element.dataset.focusKey === state.key) {
 			element.focus();
-			if (state.selectionStart !== null && (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
+			if (state.selectionStart !== null && (dom.isHTMLInputElement(element) || dom.isHTMLTextAreaElement(element))) {
 				try {
 					element.setSelectionRange(state.selectionStart, state.selectionEnd ?? state.selectionStart);
 				} catch {

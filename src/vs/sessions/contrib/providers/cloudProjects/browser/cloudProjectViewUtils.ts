@@ -79,3 +79,15 @@ export function appendIcon(parent: HTMLElement, icon: ThemeIcon): HTMLElement {
 }
 
 export const loadingIcon = ThemeIcon.modify(Codicon.loading, 'spin');
+
+/** The elements below `root`, in document order, for which `matches` holds. */
+export function findCloudProjectElements(root: HTMLElement, matches: (element: HTMLElement) => boolean): HTMLElement[] {
+	const found: HTMLElement[] = [];
+	const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (dom.isHTMLElement(node) && matches(node)) {
+			found.push(node);
+		}
+	}
+	return found;
+}

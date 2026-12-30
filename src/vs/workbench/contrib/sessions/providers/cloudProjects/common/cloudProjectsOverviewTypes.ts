@@ -392,7 +392,7 @@ export function getCloudProjectChartDays(counts: ICloudProjectOutputCounts): rea
 		const start = new Date(time);
 		const date = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
 		// A total next to per-action numbers would double the bar, so a total is used alone when there is one.
-		const total = bucket.counts['outputs'] ?? bucket.counts['total'];
+		const total = bucket.counts.outputs ?? bucket.counts.total;
 		days.set(date, (days.get(date) ?? 0) + Math.max(0, total ?? values.reduce((sum, value) => sum + Math.max(0, value), 0)));
 	}
 	return days.size === 0 ? undefined : [...days].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([date, outputs]) => ({ date, outputs }));
