@@ -43,13 +43,16 @@ suite('Cloud Projects sessions provider', () => {
 			assert.strictEqual(provider.getSessions().some(candidate => candidate.resource.path.includes('orchestrator')), false);
 			assert.strictEqual(changes[0], 1);
 
+			assert.strictEqual(session.isRead.get(), true);
+			await provider.setSessionReadState(session.sessionId, false);
+			assert.strictEqual(session.isRead.get(), false);
 			await provider.setSessionReadState(session.sessionId, true);
 			assert.strictEqual(session.isRead.get(), true);
 
 			projects = [{ ...project, name: 'Updated project', updatedAt: '2025-01-03T00:00:00.000Z' }];
 			await model.refresh();
 			assert.strictEqual(provider.getSession(session.resource)?.title.get(), 'Updated project');
-			assert.deepStrictEqual(changes, [1, 1, 1]);
+			assert.deepStrictEqual(changes, [1, 1, 1, 1]);
 		} finally {
 			store.dispose();
 		}

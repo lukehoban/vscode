@@ -30,7 +30,8 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 	const updatedAt = observableValue(owner, new Date(project.updatedAt));
 	const status = constObservable(SessionStatus.Completed);
 	const workspace = constObservable(undefined);
-	const isReadObservable = observableValue(owner, false);
+	// The service reports no read state, so a conversation is never shown as unread without a reason.
+	const isReadObservable = observableValue(owner, true);
 	const isArchived = constObservable(false);
 	const modelId = constObservable(undefined);
 	const mode = constObservable(undefined);
@@ -82,7 +83,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 		capabilities: constObservable({ supportsMultipleChats: false }),
 	};
 	let signature = JSON.stringify(project);
-	let read = false;
+	let read = true;
 	return {
 		session,
 		update(nextProject) {
