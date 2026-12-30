@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { encodeBase64, encodeHex, VSBuffer } from '../../../../../../../base/common/buffer.js';
+import { runWithFakedTimers } from '../../../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import {
 	CloudProjectsMockProvider,
@@ -225,6 +226,67 @@ suite('Cloud Projects foundation', () => {
 			{ body: '{"requestId":"same-request","fullName":"octo/repo"}', method: 'PUT', ifMatch: '"revision-a"', authorization: 'Bearer test-token' },
 			{ body: '{"requestId":"same-request","fullName":"octo/repo"}', method: 'PUT', ifMatch: '"revision-a"', authorization: 'Bearer test-token' },
 		]);
+	});
+
+	suite('shared transport', () => {
+		function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+			return new Response(JSON.stringify(body), { status, headers });
+		}
+
+		test('resends an unknown outcome twice at most, waiting at least 400 ms or the Retry-After header', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const times: number[] = [];
+			const bodies: unknown[] = [];
+			const start = Date.now();
+			const fetcher: CloudProjectsFetch = async (_input, init) => {
+				times.push(Date.now() - start);
+				bodies.push(init?.body);
+				return times.length === 1 ? json(503, { error: { code: 'busy', message: 'x' } }, { 'Retry-After': '2' }) : new Response('not json', { status: 200 });
+			};
+			const client = new CloudProjectsApiClient(async () => 't', fetcher);
+			const error = await client.write('/x', { commandId: 'c' }).catch(e => e as CloudProjectsApiError);
+			assert.deepStrictEqual({ times, same: new Set(bodies).size, code: (error as CloudProjectsApiError).code }, { times: [0, 2000, 2400], same: 1, code: 'invalid_response' });
+		}));
+
+		test('does not wait past ten seconds in total and never resends other 4xx', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			let calls = 0;
+			const slow = new CloudProjectsApiClient(async () => 't', async () => { calls++; return json(503, { error: { code: 'busy', message: 'x' } }, { 'Retry-After': '30' }); });
+			await slow.write('/x', { commandId: 'c' }).catch(() => undefined);
+			const slowCalls = calls;
+			calls = 0;
+			const refused = new CloudProjectsApiClient(async () => 't', async () => { calls++; return json(409, { error: { code: 'command_conflict', message: 'x' } }); });
+			await refused.write('/x', { commandId: 'c' }).catch(() => undefined);
+			assert.deepStrictEqual({ slowCalls, refusedCalls: calls }, { slowCalls: 1, refusedCalls: 1 });
+		}));
+
+		test('a 404 without an error body is retried at once, twice; one with a body is not', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const times: number[] = [];
+			const start = Date.now();
+			const client = new CloudProjectsApiClient(async () => 't', async () => { times.push(Date.now() - start); return new Response('', { status: 404 }); });
+			const writeError = await client.write('/x', { commandId: 'c' }).catch(e => e as CloudProjectsApiError);
+			const readTimes: number[] = [];
+			const reader = new CloudProjectsApiClient(async () => 't', async () => { readTimes.push(Date.now() - start); return new Response('', { status: 404 }); });
+			const readError = await reader.get('/x').catch(e => e as CloudProjectsApiError);
+			let withBody = 0;
+			const real = new CloudProjectsApiClient(async () => 't', async () => { withBody++; return json(404, { error: { code: 'not_found', message: 'x' } }); });
+			await real.get('/x').catch(() => undefined);
+			assert.deepStrictEqual({ times, writeCode: (writeError as CloudProjectsApiError).code, readCalls: readTimes.length, readCode: (readError as CloudProjectsApiError).code, withBody }, { times: [0, 0, 0], writeCode: 'gateway_miss', readCalls: 3, readCode: 'gateway_miss', withBody: 1 });
+		}));
+
+		test('a write with retries 0 is sent exactly once, even on a gateway miss or server failure', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const calls: string[] = [];
+			const miss = new CloudProjectsApiClient(async () => 't', async () => { calls.push('miss'); return new Response('', { status: 404 }); });
+			const missError = await miss.write('/x', { commandId: 'c' }, { retries: 0 }).catch(e => e as CloudProjectsApiError);
+			const failing = new CloudProjectsApiClient(async () => 't', async () => { calls.push('5xx'); return json(503, { error: { code: 'busy', message: 'x' } }); });
+			const failError = await failing.write('/x', { commandId: 'c' }, { retries: 0 }).catch(e => e as CloudProjectsApiError);
+			assert.deepStrictEqual({ calls, codes: [(missError as CloudProjectsApiError).code, (failError as CloudProjectsApiError).code] }, { calls: ['miss', '5xx'], codes: ['gateway_miss', 'busy'] });
+		}));
+
+		test('person_token_required has its own message and is not retried', async () => {
+			let calls = 0;
+			const client = new CloudProjectsApiClient(async () => 't', async () => { calls++; return json(403, { error: { code: 'person_token_required', message: 'x' } }); });
+			const error = await client.get('/x').catch(e => e as CloudProjectsApiError);
+			assert.deepStrictEqual({ calls, code: (error as CloudProjectsApiError).code, message: (error as CloudProjectsApiError).message }, { calls: 1, code: 'person_token_required', message: 'This can\'t be done from VS Code yet. Use the web.' });
+		});
 	});
 
 	test('treats inbox delivery failures and explicit rejected receipts as definite refusals', async () => {
