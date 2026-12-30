@@ -208,7 +208,7 @@ export class CloudProjectWorkersView extends Disposable {
 		const busy = this._busy.has(worker.sessionId);
 		const key = (name: string) => `${worker.sessionId}:${name}`;
 		const row = dom.append(element, dom.$('.cp-actions'));
-		appendButton(row, this._rowStore, localize('cloudProjects.workers.open', "Open"), () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: worker.sessionId }), { secondary: false, ariaLabel: localize('cloudProjects.workers.openLabel', "Open {0}", title), key: key('open') });
+		appendButton(row, this._rowStore, localize('cloudProjects.workers.open', "Open"), () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: worker.sessionId, title: worker.title }), { secondary: false, ariaLabel: localize('cloudProjects.workers.openLabel', "Open {0}", title), key: key('open') });
 		if (model.view === 'active') {
 			appendButton(row, this._rowStore, localize('cloudProjects.workers.message', "Send Message"), () => this._startEdit(worker, 'message'), { disabled: busy, key: key('message') });
 			appendButton(row, this._rowStore, localize('cloudProjects.workers.rename', "Rename"), () => this._startEdit(worker, 'rename'), { disabled: busy, key: key('rename') });
