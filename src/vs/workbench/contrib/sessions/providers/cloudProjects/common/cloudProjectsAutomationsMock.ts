@@ -15,6 +15,7 @@ import {
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationProposalList,
 	ICloudProjectAutomationRun,
+	ICloudProjectAutomationRunOutput,
 	ICloudProjectAutomationRunsPage,
 	ICloudProjectAutomationStopResult,
 	ICloudProjectAutomationSelection,
@@ -154,6 +155,10 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 
 	async listRuns(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationRunsPage> {
 		return { runs: this._find(automationId).runs, exhausted: true };
+	}
+
+	async getRunOutputs(_automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<{ readonly outputs: readonly ICloudProjectAutomationRunOutput[]; readonly truncated: boolean }> {
+		return { outputs: run.runId === 'run-1' ? [{ kind: 'pull_request', title: 'Update dependencies', url: 'https://github.com/example/repository/pull/1' }] : [], truncated: false };
 	}
 
 	async setEnabled(automation: ICloudProjectAutomation, enabled: boolean): Promise<void> {

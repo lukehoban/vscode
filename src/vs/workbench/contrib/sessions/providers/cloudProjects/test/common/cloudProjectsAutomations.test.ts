@@ -9,8 +9,8 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
+import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, shouldRestoreFocusAfterMenu, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, parseCloudProjectAutomationRunOutputs, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -675,6 +675,55 @@ suite('Cloud Projects automations', () => {
 				assert.strictEqual(model.getCredentials(automation)?.kind, 'unavailable');
 				model.dispose();
 			}
+		});
+	});
+
+	suite('run outputs and menu focus', () => {
+		test('outputs are read only for an expanded run, from the run path, and untrusted values are bounded', async () => {
+			const { client, requests } = createClient(() => json({ items: [{ kind: 'pull_request', title: 'A', url: 'https://github.com/o/r/pull/1' }, { title: 'B', url: 'javascript:alert(1)' }, {}] }));
+			const automation = parseCloudProjectAutomation(rawAutomation)!;
+			const run = parseCloudProjectAutomationRun({ id: 'run/1', state: 'completed' })!;
+			const before = requests.length;
+			const result = await client.getRunOutputs(automation, run);
+			assert.deepStrictEqual({ before, requests: requests.map(r => `${r.method} ${r.url}`), result }, {
+				before: 0,
+				requests: ['GET repositories/7/automation-runs/run%2F1/outputs'],
+				result: { outputs: [{ kind: 'pull_request', title: 'A', url: 'https://github.com/o/r/pull/1', text: undefined }, { kind: undefined, title: 'B', url: undefined, text: undefined }], truncated: false },
+			});
+		});
+
+		test('a body without items is a failure, not an empty list', async () => {
+			assert.strictEqual(parseCloudProjectAutomationRunOutputs({}), undefined);
+			const { client } = createClient(() => json({}));
+			await assert.rejects(client.getRunOutputs(parseCloudProjectAutomation(rawAutomation)!, parseCloudProjectAutomationRun({ id: 'r', state: 'completed' })!));
+		});
+
+		test('the model loads outputs of one run on request and reports a failure with a way to retry', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			let fail = true;
+			const original = mock.getRunOutputs.bind(mock);
+			mock.getRunOutputs = async (automation, run) => {
+				if (fail) {
+					throw new CloudProjectsApiError('Broken', 'server_error', 500, false);
+				}
+				return original(automation, run);
+			};
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, new TestUi());
+			await model.refresh();
+			const automation = (model.state as Extract<typeof model.state, { kind: 'ready' }>).automations[0];
+			const run = (await mock.listRuns('981234', automation.automationId)).runs[0];
+			const untouched = model.getRunOutputs(run);
+			await model.loadRunOutputs(automation, run);
+			const failed = model.getRunOutputs(run)?.kind;
+			fail = false;
+			await model.loadRunOutputs(automation, run);
+			const ready = model.getRunOutputs(run);
+			assert.deepStrictEqual({ untouched, failed, ready: ready?.kind === 'ready' ? ready.outputs.map(o => o.title) : ready }, { untouched: undefined, failed: 'error', ready: ['Update dependencies'] });
+			model.dispose();
+		});
+
+		test('focus returns to the menu button unless an action ran and the focus is elsewhere', () => {
+			assert.deepStrictEqual([shouldRestoreFocusAfterMenu(false, false), shouldRestoreFocusAfterMenu(true, false), shouldRestoreFocusAfterMenu(true, true), shouldRestoreFocusAfterMenu(false, true)], [true, false, true, true]);
 		});
 	});
 });

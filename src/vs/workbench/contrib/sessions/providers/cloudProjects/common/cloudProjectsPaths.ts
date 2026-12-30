@@ -76,6 +76,7 @@ export const cloudProjectsPaths = {
 	automationCredentials: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}/credentials`,
 	automationCredential: (repositoryId: string, automationId: string, name: string) =>
 		`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/credentials/${segment(name)}`,
+	automationRunOutputs: (repositoryId: string, runId: string) => `repositories/${segment(repositoryId)}/automation-runs/${segment(runId)}/outputs`,
 	automationRunStop: (repositoryId: string, runId: string) => `repositories/${segment(repositoryId)}/automation-runs/${segment(runId)}/stop`,
 	automationProposals: (projectId: string, params: { readonly state?: 'pending' | 'applying' | 'applied'; readonly owned?: boolean; readonly limit?: number; readonly cursor?: string } = {}) =>
 		withQuery(`projects/${segment(projectId)}/automation-proposals`, { ...params, owned: params.owned === undefined ? undefined : String(params.owned) }),
