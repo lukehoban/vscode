@@ -1,0 +1,113 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-settings {
+	overflow-y: auto;
+	box-sizing: border-box;
+}
+
+.cloud-project-settings .cloud-project-settings-page {
+	max-width: 720px;
+	margin: 0 auto;
+	padding: 16px 24px 32px;
+}
+
+.cloud-project-settings .header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.cloud-project-settings .header h1 {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cloud-project-settings .header .monaco-button {
+	width: auto;
+	padding: 4px 10px;
+}
+
+.cloud-project-settings .status {
+	min-height: 18px;
+	margin: 8px 0;
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-settings .section {
+	margin-bottom: 20px;
+	padding-bottom: 16px;
+	border-bottom: 1px solid var(--vscode-widget-border);
+}
+
+.cloud-project-settings .section h2 {
+	margin: 0 0 4px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.cloud-project-settings .section.danger h2 {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-settings p {
+	margin: 4px 0 8px;
+}
+
+.cloud-project-settings .muted {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-settings .error {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-settings .row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0;
+}
+
+.cloud-project-settings .row .name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cloud-project-settings .row .select {
+	min-width: 160px;
+}
+
+.cloud-project-settings .monaco-button {
+	width: auto;
+	padding: 4px 12px;
+}
+
+.cloud-project-settings .section .monaco-inputbox {
+	flex: 1;
+}
+
+.cloud-project-settings .notice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 8px 0;
+	padding: 6px 10px;
+	background: var(--vscode-editorWidget-background);
+	border: 1px solid var(--vscode-widget-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.cloud-project-settings .state {
+	margin: 24px 0;
+}

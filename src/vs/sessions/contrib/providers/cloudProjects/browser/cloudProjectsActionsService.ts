@@ -14,6 +14,7 @@ import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench
 import { cloudProjectIcon, CloudProjectAutonomy, getCloudProjectIconChoices, ICloudProjectsManagement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
+import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
 
 const MAX_PROJECT_NAME_LENGTH = 100;
 const colorChoices: readonly string[] = ['#e5534b', '#e0823d', '#c69026', '#57ab5a', '#39c5cf', '#539bf5', '#986ee2', '#e275ad'];
@@ -59,16 +60,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		@INotificationService private readonly notificationService: INotificationService,
 	) {
 		super();
-		this._ui = {
-			confirmRetryAfterUnknownOutcome: async actionLabel => (await this.dialogService.confirm({
-				type: 'warning',
-				message: localize('cloudProjects.unknownOutcome.message', "The result of \"{0}\" is unknown.", actionLabel),
-				detail: localize('cloudProjects.unknownOutcome.detail', "The connection failed before the service answered, so the change may or may not have been applied. Retrying sends the same request again, which the service applies at most once."),
-				primaryButton: localize({ key: 'cloudProjects.unknownOutcome.retry', comment: ['&& denotes a mnemonic'] }, "&&Retry"),
-				cancelButton: localize('cloudProjects.unknownOutcome.check', "Check First"),
-			})).confirmed,
-			showError: message => this.notificationService.error(message),
-		};
+		this._ui = createCloudProjectsWriteUi(this.dialogService, this.notificationService);
 	}
 
 	private get _management(): ICloudProjectsManagement {

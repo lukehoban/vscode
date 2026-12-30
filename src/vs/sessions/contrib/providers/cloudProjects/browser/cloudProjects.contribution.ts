@@ -20,6 +20,7 @@ import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsInboxWorkers.contribution.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsOverviewLibrary.contribution.js';
+import './cloudProjectSettings.contribution.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
 
