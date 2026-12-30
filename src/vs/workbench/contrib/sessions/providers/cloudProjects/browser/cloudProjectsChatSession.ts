@@ -25,7 +25,7 @@ import { CloudProjectsImageError, reencodeCloudProjectsImage } from './cloudProj
 import { CloudProjectsImageProblem, checkCloudProjectsImageTypes, CLOUD_PROJECTS_UPLOAD_CONTENT_TYPE } from '../common/cloudProjectsImages.js';
 import { CloudProjectsRefusalAutonomy } from '../common/cloudProjectsAutonomy.js';
 import { CloudProjectsRefusalReason, parseCloudProjectsRefusal } from '../common/cloudProjectsToolCards.js';
-import { presentCloudProjectsMessages } from '../common/cloudProjectsChatVisibility.js';
+import { presentCloudProjectsTranscript } from '../common/cloudProjectsChatVisibility.js';
 import {
 	canChangeCloudProjectsModel,
 	canSendInCloudProjectsChatState,
@@ -79,6 +79,7 @@ export interface ICloudProjectsCoordinatorInfo {
 }
 
 const projectGoneRetryMs = 30_000;
+const maxAutoLoadedOlderPages = 3;
 
 /** Why the project of a conversation can no longer be read. */
 export type CloudProjectsProjectGoneReason = 'deleted' | 'notShared';
@@ -228,6 +229,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	/** Older pages, read on request. */
 	private _older: readonly ICloudProjectMessage[] = [];
 	private _before: string | undefined;
+	private _autoLoadedPages = 0;
 	private _predecessor: string | undefined;
 	private readonly _visitedPredecessors = new Set<string>();
 	private readonly _restoredMessages = new Map<string, ICloudProjectMessage>();
@@ -311,6 +313,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			this._retryAfterMs = undefined;
 			if (snapshot) {
 				await this._applySnapshot(snapshot);
+				await this._loadOlderWhileNothingShows();
 			}
 		} catch (error) {
 			this._loadError = error;
@@ -329,8 +332,22 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		this._ensurePolling();
 	}
 
+	/** A newest page whose messages are all hidden would show the empty welcome page, so a few older pages are read to find something to show. */
+	private async _loadOlderWhileNothingShows(): Promise<void> {
+		while (this._autoLoadedPages < maxAutoLoadedOlderPages && !this._isDisposed
+			&& (this._before || this._predecessor && !this._visitedPredecessors.has(this._predecessor))
+			&& !this._messages().some(message => !message.quiet)) {
+			this._autoLoadedPages++;
+			await this._loadOlder();
+			if (this._olderHistoryUnavailable.get()) {
+				return;
+			}
+		}
+	}
+
 	private _resetHistory(): void {
 		this._older = [];
+		this._autoLoadedPages = 0;
 		this._restoredMessages.clear();
 		this._visitedPredecessors.clear();
 		this._before = undefined;
@@ -411,7 +428,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	/** The transcript as the person should see it: what they didn't write is left out. */
 	private _messages(): readonly ICloudProjectMessage[] {
-		return presentCloudProjectsMessages(mergeCloudProjectMessages(this._older, this._recent), { isStartOfHistory: !this._before && !this._predecessor });
+		return presentCloudProjectsTranscript(mergeCloudProjectMessages(this._older, this._recent), { isStartOfHistory: !this._before && !this._predecessor });
 	}
 
 	private _recompute(): void {

@@ -27,7 +27,8 @@ import {
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
 } from '../../common/cloudProjectsChat.js';
-import { getCloudProjectsToolProgress } from '../../common/cloudProjectsChatHistory.js';
+import { createCloudProjectsHistory, getCloudProjectsToolProgress } from '../../common/cloudProjectsChatHistory.js';
+import { presentCloudProjectsTranscript } from '../../common/cloudProjectsChatVisibility.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../../common/cloudProjectsOutbox.js';
 
 function message(id: string, role: string, text: string, extra: Partial<ICloudProjectMessage> = {}): ICloudProjectMessage {
@@ -350,6 +351,54 @@ suite('Cloud Projects chat', () => {
 			const outbox = create(backend);
 			const entry = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
 			assert.deepStrictEqual({ status: entry.status, sent: backend.sent.length }, { status: 'failed', sent: 1 });
+		});
+	});
+
+	suite('replies without a visible request', () => {
+		const history = (messages: ICloudProjectMessage[], hasActiveTurn = false, isStartOfHistory = false) =>
+			createCloudProjectsHistory(groupCloudProjectMessagesIntoTurns(presentCloudProjectsTranscript(messages, { isStartOfHistory }), hasActiveTurn), { participant: 'p' })
+				.map(item => item.type === 'request' ? `request ${item.id}:${JSON.stringify(item.prompt)}${item.isRequestHidden ? ' hidden' : ''}` : `response ${item.parts.length}`);
+
+		test('a page whose user messages are all hidden still has requests for its replies', () => {
+			assert.deepStrictEqual(history([
+				message('h1', 'user', 'secret one', { quiet: true }),
+				message('a1', 'assistant', 'first', { parts: [{ kind: 'text', text: 'first' }] }),
+				message('h2', 'user', 'secret two', { quiet: true }),
+				message('a2', 'assistant', 'second', { parts: [{ kind: 'text', text: 'second' }] }),
+			]), ['request h1:"" hidden', 'response 1', 'request h2:"" hidden', 'response 1']);
+		});
+
+		test('replies before the first visible message get a hidden request of their own', () => {
+			assert.deepStrictEqual(history([
+				message('a0', 'assistant', 'early', { parts: [{ kind: 'text', text: 'early' }] }),
+				message('u1', 'user', 'hello'),
+				message('a1', 'assistant', 'hi', { parts: [{ kind: 'text', text: 'hi' }] }),
+			]), ['request a0:"" hidden', 'response 1', 'request u1:"hello"', 'response 1']);
+		});
+
+		test('a hidden message in the middle starts its own turn and does not join the previous reply', () => {
+			assert.deepStrictEqual(history([
+				message('u1', 'user', 'hello'),
+				message('a1', 'assistant', 'hi', { parts: [{ kind: 'text', text: 'hi' }] }),
+				message('h1', 'user', 'secret', { quiet: true }),
+				message('a2', 'assistant', 'woke', { parts: [{ kind: 'text', text: 'woke' }] }),
+			]), ['request u1:"hello"', 'response 1', 'request h1:"" hidden', 'response 1']);
+		});
+
+		test('a hidden message with no replies adds nothing, and ids stay the same when older messages load', () => {
+			const newest = [
+				message('h2', 'user', 'secret', { quiet: true }),
+				message('a2', 'assistant', 'woke', { parts: [{ kind: 'text', text: 'woke' }] }),
+				message('h3', 'user', 'again', { quiet: true }),
+			];
+			const older = [message('u1', 'user', 'hello'), message('a1', 'assistant', 'hi', { parts: [{ kind: 'text', text: 'hi' }] })];
+			assert.deepStrictEqual({
+				newest: history(newest),
+				all: history([...older, ...newest]),
+			}, {
+				newest: ['request h2:"" hidden', 'response 1'],
+				all: ['request u1:"hello"', 'response 1', 'request h2:"" hidden', 'response 1'],
+			});
 		});
 	});
 });
