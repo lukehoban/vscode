@@ -58,6 +58,25 @@ export function getCloudProjectWorkerState(status: string | undefined): CloudPro
 	}
 }
 
+/**
+ * A worker is finished only when it is known to be completed, failed, stopped or idle and has no active turn.
+ * Running, starting, waiting, signing in and unrecognised workers are never finished.
+ */
+export function isCloudProjectWorkerFinished(worker: Pick<ICloudProjectSessionSummary, 'status' | 'activeTurnId'>): boolean {
+	if (worker.activeTurnId !== undefined) {
+		return false;
+	}
+	switch (getCloudProjectWorkerState(worker.status)) {
+		case CloudProjectWorkerState.Completed:
+		case CloudProjectWorkerState.Failed:
+		case CloudProjectWorkerState.Stopped:
+		case CloudProjectWorkerState.Idle:
+			return true;
+		default:
+			return false;
+	}
+}
+
 export function describeCloudProjectWorkerStatus(worker: Pick<ICloudProjectSessionSummary, 'status'>): string {
 	switch (getCloudProjectWorkerState(worker.status)) {
 		case CloudProjectWorkerState.Starting: return localize('cloudProjects.worker.status.starting', "Starting");

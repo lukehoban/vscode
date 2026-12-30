@@ -8,9 +8,16 @@ import { getCloudProjectsCoordinatorResource } from './cloudProjectsChat.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
 import { localize } from '../../../../../../nls.js';
 import { ICloudProjectSessionSummary, isCloudProjectSessionRunning, normalizeCloudProjectSessionTitle } from './cloudProjectsDataModels.js';
+import { isCloudProjectWorkerFinished } from './cloudProjectsWorkersPresentation.js';
 import { CloudProjectsViewModelBase, CloudProjectsWriteOutcome, toCloudProjectsWriteOutcome } from './cloudProjectsViewModelBase.js';
 
 export type CloudProjectsWorkersView = 'active' | 'archived';
+
+/** The result of archiving every finished worker. */
+export interface ICloudProjectsArchiveFinishedResult {
+	readonly archived: number;
+	readonly failed: readonly { readonly sessionId: string; readonly outcome: CloudProjectsWriteOutcome }[];
+}
 
 /** The worker sessions of one project's coordinator. */
 export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
@@ -74,6 +81,33 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 	/** Archiving does not stop a running turn, so the provider cancels it first. */
 	archive(worker: ICloudProjectSessionSummary): Promise<CloudProjectsWriteOutcome> {
 		return this._write(`archive:${worker.sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
+	}
+
+	/** The workers that Archive All Finished would archive. */
+	getFinishedWorkers(): readonly ICloudProjectSessionSummary[] {
+		return this._view === 'active' ? this._workers.filter(isCloudProjectWorkerFinished) : [];
+	}
+
+	/**
+	 * Archives the given workers one by one. A worker that is running or waiting is skipped, and the
+	 * provider is never given a running worker, so nothing is cancelled. A failure does not stop the others.
+	 */
+	async archiveFinished(workers: readonly ICloudProjectSessionSummary[]): Promise<ICloudProjectsArchiveFinishedResult> {
+		let archived = 0;
+		const failed: { sessionId: string; outcome: CloudProjectsWriteOutcome }[] = [];
+		for (const worker of workers) {
+			if (!isCloudProjectWorkerFinished(worker) || isCloudProjectSessionRunning(worker)) {
+				continue;
+			}
+			const result = await this._pendingWrites.run(`archive:${worker.sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
+			if ('error' in result) {
+				failed.push({ sessionId: worker.sessionId, outcome: toCloudProjectsWriteOutcome(result.error) });
+			} else {
+				archived++;
+			}
+		}
+		await this.refresh();
+		return { archived, failed };
 	}
 
 	unarchive(sessionId: string): Promise<CloudProjectsWriteOutcome> {

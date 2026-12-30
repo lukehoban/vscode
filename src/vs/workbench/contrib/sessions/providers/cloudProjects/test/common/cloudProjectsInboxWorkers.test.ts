@@ -7,10 +7,11 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsDataProvider } from '../../common/cloudProjectsDataClient.js';
-import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxDefaultInputs, getCloudProjectInboxDraftClearing, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
+import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxDefaultInputs, getCloudProjectInboxDraftClearing, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, ICloudProjectSessionSummary, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsInboxModel, getCloudProjectsInboxActionUrl } from '../../common/cloudProjectsInboxModel.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsPendingWrites } from '../../common/cloudProjectsViewModelBase.js';
+import { isCloudProjectWorkerFinished } from '../../common/cloudProjectsWorkersPresentation.js';
 import { CloudProjectsWorkersModel } from '../../common/cloudProjectsWorkersModel.js';
 
 /** Fails the first `failures` calls of the named method with the given error, recording each command identifier. */
@@ -109,6 +110,33 @@ suite('Cloud Projects inbox and workers', () => {
 		const running = model.workers.find(worker => worker.sessionId === 'session-review')!;
 		const outcome = await model.archive(running);
 		assert.deepStrictEqual({ outcome, wasRunning: model.isRunning(running), active: model.workers.map(worker => worker.sessionId) }, { outcome: { kind: 'done' }, wasRunning: true, active: ['session-tests'] });
+	});
+
+	test('Archive All Finished archives only finished workers, never cancels, and reports partial failures', async () => {
+		const archived: string[] = [];
+		const cancelled: string[] = [];
+		const provider = new Proxy(new CloudProjectsMockDataClient(), {
+			get(target, property, receiver) {
+				const value = Reflect.get(target, property, receiver);
+				if (property === 'archiveSession') {
+					return async (session: { sessionId: string; status?: string; activeTurnId?: string }) => {
+						if (session.sessionId === 'bad') {
+							throw new Error('nope');
+						}
+						archived.push(session.sessionId);
+					};
+				}
+				if (property === 'cancelSession') {
+					return async (sessionId: string) => { cancelled.push(sessionId); };
+				}
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		const model = store.add(new CloudProjectsWorkersModel(provider, 'session-coordinator'));
+		const worker = (sessionId: string, status: string, activeTurnId?: string) => ({ sessionId, status, activeTurnId }) as ICloudProjectSessionSummary;
+		const workers = [worker('done', 'completed'), worker('bad', 'failed'), worker('busy', 'running'), worker('turn', 'idle', 't1'), worker('wait', 'needs_answer'), worker('odd', 'mystery')];
+		const result = await model.archiveFinished(workers);
+		assert.deepStrictEqual({ finished: workers.filter(isCloudProjectWorkerFinished).map(w => w.sessionId), archived, cancelled, result: { archived: result.archived, failed: result.failed.map(f => f.sessionId) } }, { finished: ['done', 'bad'], archived: ['done'], cancelled: [], result: { archived: 1, failed: ['bad'] } });
 	});
 
 	test('opening a worker targets its chat without sending anything', () => {
