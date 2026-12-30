@@ -27,6 +27,8 @@ export const cloudProjectsPaths = {
 	workers: (projectId: string) => `projects/${segment(projectId)}/workers`,
 	sessions: (view: 'active' | 'archived', page: ICloudProjectsPageParams = {}) => withQuery('sessions', { view, ...page }),
 	sessionCommands: (sessionId: string) => `sessions/${segment(sessionId)}/commands`,
+	sessionReconnect: (sessionId: string) => `sessions/${segment(sessionId)}/reconnect`,
+	sessionReplacement: (sessionId: string) => `sessions/${segment(sessionId)}/replacement`,
 	sessionRename: (sessionId: string) => `sessions/${segment(sessionId)}/rename`,
 	sessionArchive: (sessionId: string) => `sessions/${segment(sessionId)}/archive`,
 	sessionClose: (sessionId: string) => `sessions/${segment(sessionId)}/close`,

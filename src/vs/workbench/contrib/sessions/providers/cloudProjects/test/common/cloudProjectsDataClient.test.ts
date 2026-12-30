@@ -192,6 +192,25 @@ suite('Cloud Projects data layer', () => {
 		});
 	});
 
+	test('resuming resends the identical request after project_resume_incomplete and a stop conflict is surfaced', async () => {
+		let attempts = 0;
+		const { client, requests } = createClient(request => request.url.endsWith('/stop') && (request.body as { stopped?: boolean } | undefined)?.stopped === false && ++attempts < 2
+			? json({ error: { code: 'project_resume_incomplete', message: 'x' } }, 503)
+			: (request.body as { stopped?: boolean } | undefined)?.stopped === true ? json({ error: { code: 'project_stop_conflict', message: 'x' } }, 409) : json({}));
+		await client.resumeProject('p', { commandId: 'r1' });
+		const conflict = await client.stopProject('p', { commandId: 's1' }).then(() => undefined, error => (error as { code?: string }).code);
+		assert.deepStrictEqual({ bodies: requests.map(request => request.body), conflict, headers: requests.every(request => request.method === 'PUT') }, {
+			bodies: [{ commandId: 'r1', stopped: false }, { commandId: 'r1', stopped: false }, { commandId: 's1', stopped: true }], conflict: 'project_stop_conflict', headers: true,
+		});
+	});
+
+	test('commands use kind and payload', async () => {
+		const { client, requests } = createClient(() => json({ status: 'accepted' }));
+		await client.sendSessionMessage('s', 'hi', { commandId: 'c1' });
+		await client.cancelSession('s', { commandId: 'c2' });
+		assert.deepStrictEqual(requests.map(request => request.body), [{ commandId: 'c1', kind: 'send', payload: { text: 'hi' } }, { commandId: 'c2', kind: 'cancel', payload: {} }]);
+	});
+
 	test('worker sessions are listed through the coordinator filter across paged sessions', async () => {
 		const { client } = createClient(request => request.url.includes('cursor=n')
 			? json({ sessions: [{ id: 'w2', navigation: { parentSessionId: 'c' } }] })

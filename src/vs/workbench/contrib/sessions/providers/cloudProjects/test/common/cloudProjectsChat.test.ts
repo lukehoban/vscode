@@ -6,8 +6,9 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectMessage, ICloudProjectSession } from '../../common/cloudProjects.js';
+import { CloudProjectsApiClient } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
-import { ICloudProjectsChatBackend, ICloudProjectsCommand, parseCloudProjectsModels } from '../../common/cloudProjectsChatApi.js';
+import { CloudProjectsChatClient, ICloudProjectsChatBackend, ICloudProjectsCommand } from '../../common/cloudProjectsChatApi.js';
 import {
 	canSendInCloudProjectsChatState,
 	classifyCloudProjectsSendFailure,
@@ -16,6 +17,10 @@ import {
 	getCloudProjectsStreamedDelta,
 	groupCloudProjectMessagesIntoTurns,
 	ICloudProjectChatSnapshot,
+	createCloudProjectsModelPayload,
+	isCloudProjectModelPickable,
+	parseCloudProjectModelConfig,
+	parseCloudProjectModelSelection,
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
 } from '../../common/cloudProjectsChat.js';
@@ -93,16 +98,83 @@ suite('Cloud Projects chat', () => {
 		], [{ delta: 'lo', rewritten: false }, { delta: 'Help', rewritten: true }]);
 	});
 
-	test('reads the model catalog tolerantly', () => {
+	test('reads the model selection tolerantly and applies the pickable rule', () => {
+		const selection = parseCloudProjectModelSelection({
+			current: { id: 'a', name: 'Model A' },
+			choices: [
+				{ id: 'a', name: 'Model A' },
+				{ id: 'b' },
+				{ id: 'c', unavailableReason: 'no' },
+				{ id: 'd', selectable: false },
+				{ id: 'e', policy: { state: 'disabled' } },
+				{ id: 'f', policy: { state: 'enabled' } },
+				{ id: 'g', policy: { state: 'something_new' } },
+				{ name: 'no id' },
+			],
+		})!;
+		assert.deepStrictEqual({
+			current: selection.current,
+			pickable: selection.choices.filter(isCloudProjectModelPickable).map(choice => choice.id),
+			nullList: parseCloudProjectModelSelection({ choices: null })?.choices,
+			missing: parseCloudProjectModelSelection(undefined),
+		}, { current: { id: 'a', name: 'Model A' }, pickable: ['a', 'b', 'f'], nullList: [], missing: undefined });
+	});
+
+	test('reads the model config and builds model command payloads', () => {
+		const config = parseCloudProjectModelConfig({
+			current: { reasoningEffort: 'high', contextTier: 'standard' },
+			options: [{ modelIds: ['m'], reasoningEffort: { values: ['low', 'high'], labels: { low: 'Low' }, default: 'low' } }, { modelIds: null }],
+		});
+		assert.deepStrictEqual({
+			config,
+			plain: createCloudProjectsModelPayload('m', { reasoningEffort: 'low', autoTier: 'x' }),
+			auto: createCloudProjectsModelPayload('auto', { autoTier: 'fast' }),
+		}, {
+			config: { current: { reasoningEffort: 'high', contextTier: 'standard' }, options: [{ modelIds: ['m'], reasoningEffort: { values: ['low', 'high'], labels: { low: 'Low' }, default: 'low' }, contextTier: undefined }] },
+			plain: { modelId: 'm', reasoningEffort: 'low' },
+			auto: { modelId: 'auto', autoTier: 'fast' },
+		});
+	});
+
+	test('recovery and model commands use the contract endpoints and resend identically after a lost answer', async () => {
+		const requests: { url: string; body: unknown }[] = [];
+		let failNext = true;
+		const api = new CloudProjectsApiClient(async () => 't', async (input, init) => {
+			requests.push({ url: String(input).replace('https://api.github.com/takeoff/api/v1/', ''), body: JSON.parse(String(init?.body)) });
+			if (failNext && requests.length === 4) {
+				failNext = false;
+				throw new TypeError('network');
+			}
+			return new Response('{}', { status: 200 });
+		});
+		const client = new CloudProjectsChatClient(api);
+		await client.runRecovery('s', 'reconnect');
+		await client.runRecovery('s', 'fresh');
+		await client.runRecovery('s', 'replacement');
+		await client.sendCommand('s', { commandId: 'm1', kind: CloudProjectsCommandKind.SetModel, payload: createCloudProjectsModelPayload('x') });
+		const ids = requests.map(request => (request.body as { commandId: string }).commandId);
+		assert.deepStrictEqual({
+			shape: requests.map(request => [request.url, { ...request.body as object, commandId: undefined }]),
+			uniqueIds: new Set(ids.slice(0, 3)).size,
+			resent: requests[3].body === undefined ? undefined : JSON.stringify(requests[3].body) === JSON.stringify(requests[4].body),
+		}, {
+			shape: [
+				['sessions/s/reconnect', { commandId: undefined }],
+				['sessions/s/reconnect', { commandId: undefined, fresh: true }],
+				['sessions/s/replacement', { commandId: undefined, confirmed: true }],
+				['sessions/s/commands', { commandId: undefined, kind: 'model', payload: { modelId: 'x' } }],
+				['sessions/s/commands', { commandId: undefined, kind: 'model', payload: { modelId: 'x' } }],
+			],
+			uniqueIds: 3,
+			resent: true,
+		});
+	});
+
+	test('maps the model and session refusals and treats unknown codes generically', () => {
+		const kind = (code: string, status: number) => classifyCloudProjectsSendFailure(new CloudProjectsApiError('x', code, status, false)).kind;
 		assert.deepStrictEqual([
-			parseCloudProjectsModels({ models: [{ id: 'a', displayName: 'Model A', description: 'd' }, { id: 'b' }, { name: 'no id' }, { id: 'a' }, 'c'] }),
-			parseCloudProjectsModels(['x']),
-			parseCloudProjectsModels({ models: 'nope' }),
-		], [
-			[{ id: 'a', name: 'Model A', description: 'd' }, { id: 'b', name: 'b', description: undefined }, { id: 'c', name: 'c', description: undefined }],
-			[{ id: 'x', name: 'x', description: undefined }],
-			[],
-		]);
+			kind('model_unavailable', 409), kind('model_config_unavailable', 409), kind('session_archived', 409), kind('session_stopped', 409), kind('bridge_only_code', 409),
+		], ['modelUnavailable', 'modelConfigUnavailable', 'archived', 'sessionStopped', 'rejected']);
 	});
 
 	test('running tool calls update in place and finish as a card', () => {
@@ -150,7 +222,7 @@ suite('Cloud Projects chat', () => {
 			const backend = new Backend();
 			const saved: ICloudProjectsOutboxEntry[][] = [];
 			const outbox = create(backend, saved);
-			const entry = await outbox.submit('s', CloudProjectsCommandKind.SendMessage, { text: 'hi' });
+			const entry = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
 			assert.deepStrictEqual({ firstSaveStatus: saved[0][0].status, status: entry.status, sent: backend.sent.length }, { firstSaveStatus: 'sending', status: 'accepted', sent: 1 });
 		});
 
@@ -159,7 +231,7 @@ suite('Cloud Projects chat', () => {
 			backend.failures = [new CloudProjectsApiError('x', 'unknown_outcome', 503, true)];
 			backend.receipt = 'unknown';
 			const outbox = create(backend);
-			const entry = await outbox.submit('s', CloudProjectsCommandKind.SendMessage, { text: 'hi' });
+			const entry = await outbox.submit('s', CloudProjectsCommandKind.Send, { text: 'hi' });
 			assert.strictEqual(entry.status, 'unknownOutcome');
 			assert.strictEqual(backend.sent.length, 1);
 			await outbox.reconcile('s');
@@ -169,7 +241,7 @@ suite('Cloud Projects chat', () => {
 		});
 
 		test('a command that was in flight at shutdown has an unknown outcome on load', () => {
-			const outbox = create(new Backend(), [], [{ sessionId: 's', commandId: 'c', kind: CloudProjectsCommandKind.Steer, payload: { text: 'x' }, createdAt: 1, status: 'sending' }]);
+			const outbox = create(new Backend(), [], [{ sessionId: 's', commandId: 'c', kind: CloudProjectsCommandKind.Send, payload: { text: 'x' }, createdAt: 1, status: 'sending' }]);
 			assert.deepStrictEqual(outbox.getEntries('s').map(e => e.status), ['unknownOutcome']);
 		});
 	});

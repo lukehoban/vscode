@@ -29,6 +29,9 @@ import {
 	getCloudProjectsStreamedDelta,
 	groupCloudProjectMessagesIntoTurns,
 	ICloudProjectChatSnapshot,
+	ICloudProjectModelConfig,
+	ICloudProjectModelSelection,
+	createCloudProjectsModelPayload,
 	ICloudProjectHistoryInfo,
 	ICloudProjectRecovery,
 	mergeCloudProjectMessages,
@@ -65,7 +68,7 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly logService: ILogService;
 }
 
-function describeFailure(failure: CloudProjectsSendFailure): string {
+export function describeFailure(failure: CloudProjectsSendFailure): string {
 	switch (failure.kind) {
 		case 'unknownOutcome':
 			return localize('cloudProjects.chat.unknownOutcome', "It is not known whether your message was sent. Check the conversation, then retry to send it again.");
@@ -77,6 +80,14 @@ function describeFailure(failure: CloudProjectsSendFailure): string {
 			return localize('cloudProjects.chat.notAuthorized', "Your GitHub account is not authorized to use this conversation.");
 		case 'signedOut':
 			return localize('cloudProjects.chat.signedOut', "Sign in to GitHub in VS Code to continue.");
+		case 'modelUnavailable':
+			return localize('cloudProjects.chat.modelUnavailable', "That model isn't available for this conversation. Choose another model.");
+		case 'modelConfigUnavailable':
+			return localize('cloudProjects.chat.modelConfigUnavailable', "That model doesn't support the chosen settings. Choose different settings.");
+		case 'archived':
+			return localize('cloudProjects.chat.archivedFailure', "This conversation is archived. Restore it to continue.");
+		case 'sessionStopped':
+			return localize('cloudProjects.chat.sessionStopped', "The coordinator has stopped. It needs a new worker before it can continue.");
 		case 'rejected':
 			return failure.message || localize('cloudProjects.chat.rejected', "The message was not accepted.");
 	}
@@ -91,6 +102,12 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	private readonly _onWillDispose = this._register(new Emitter<void>());
 	readonly onWillDispose: Event<void> = this._onWillDispose.event;
+	private readonly _onDidChangeModels = this._register(new Emitter<void>());
+	/** Fires when a read changed the models on offer, the current model or its settings. */
+	readonly onDidChangeModels: Event<void> = this._onDidChangeModels.event;
+
+	get modelSelection(): ICloudProjectModelSelection | undefined { return this._snapshot?.modelSelection; }
+	get modelConfig(): ICloudProjectModelConfig | undefined { return this._snapshot?.modelConfig; }
 
 	private readonly _onDidChangeHistory = this._register(new Emitter<readonly IChatSessionHistoryItem[]>());
 	readonly onDidChangeHistory: Event<readonly IChatSessionHistoryItem[]> = this._onDidChangeHistory.event;
@@ -204,7 +221,11 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			this._predecessor = snapshot.history.predecessor;
 		}
 		this._historyInfo = snapshot.history;
+		const modelsChanged = JSON.stringify([this._snapshot?.modelSelection, this._snapshot?.modelConfig]) !== JSON.stringify([snapshot.modelSelection, snapshot.modelConfig]);
 		this._snapshot = snapshot;
+		if (modelsChanged) {
+			this._onDidChangeModels.fire();
+		}
 		this._title = snapshot.session.title;
 		this._recent = await this._restoreMessages(snapshot.session.messages);
 	}
@@ -413,8 +434,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			if (typeof attachments === 'string') {
 				return { errorDetails: { message: attachments, isExpectedError: true } };
 			}
-			// While a turn runs, a message steers it; otherwise it starts one.
-			kind = this._state.kind === 'working' ? CloudProjectsCommandKind.Steer : CloudProjectsCommandKind.SendMessage;
+			kind = CloudProjectsCommandKind.Send;
 			payload = { text: request.message, ...(attachments.length ? { attachments } : {}) };
 		}
 
@@ -511,8 +531,8 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	}
 
 	/** Chooses the model for later turns. The service refuses while a turn runs. */
-	async setModel(modelId: string): Promise<CloudProjectsSendFailure | undefined> {
-		const entry = await this._options.outbox.submit(this._options.sessionId, CloudProjectsCommandKind.SetModel, { modelId });
+	async setModel(modelId: string, settings: { readonly reasoningEffort?: string; readonly autoTier?: string } = {}): Promise<CloudProjectsSendFailure | undefined> {
+		const entry = await this._options.outbox.submit(this._options.sessionId, CloudProjectsCommandKind.SetModel, createCloudProjectsModelPayload(modelId, settings));
 		return entry.failure;
 	}
 
