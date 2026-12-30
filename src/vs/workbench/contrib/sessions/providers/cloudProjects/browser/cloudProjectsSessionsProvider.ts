@@ -209,10 +209,15 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 
 	private readonly _refreshSessions = (): void => {
 		const state = this.model.state;
+		// A refresh in progress or a failed one keeps what the person already has; losing the sign-in or access clears it.
+		if (state.kind === 'loading' || state.kind === 'error') {
+			return;
+		}
 		const next = new Map<string, IPublishedCoordinatorSession>();
 		const added: ISession[] = [];
 		const changed: ISession[] = [];
-		for (const project of state.kind === 'ready' ? [...state.projects, ...state.shared] : []) {
+		// Shared projects have no coordinator session of their own; they open in the shared view.
+		for (const project of state.kind === 'ready' ? state.projects : []) {
 			const coordinatorSessionId = project.coordinator?.sessionId;
 			if (project.orchestrator || !coordinatorSessionId) {
 				continue;

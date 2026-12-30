@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { DisposableStore } from '../../../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProject } from '../../common/cloudProjects.js';
 import { ICloudProjectsManagement } from '../../common/cloudProjectsManagement.js';
 import { CloudProjectsModel } from '../../common/cloudProjectsModel.js';
@@ -27,20 +28,7 @@ suite('Cloud Projects sessions provider', () => {
 				coordinator: { sessionId: 'coordinator-1' },
 			};
 			let projects: readonly ICloudProject[] = [project, { ...project, projectId: 'orchestrator', orchestrator: true }];
-			const management: ICloudProjectsManagement = {
-				listProjects: async () => ({ projects, writable: true }),
-				listSharedProjects: async () => [],
-				listWorkerSessions: async () => [],
-				getOpenInboxCount: async () => 0,
-				searchRepositories: async () => [],
-				createProject: async () => undefined,
-				renameProject: async () => { },
-				setAppearance: async () => { },
-				deleteProject: async () => { },
-				listRepositories: async () => ({ repositories: [], etag: undefined }),
-				addRepositories: async () => { },
-				removeRepository: async () => { },
-			};
+			const management = { listProjects: async () => ({ projects, writable: true }), listSharedProjects: async () => [], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
 			const model = store.add(new CloudProjectsModel(() => management));
 			const provider = store.add(new CloudProjectsSessionsProvider(model));
 			const changes: number[] = [];
@@ -62,6 +50,56 @@ suite('Cloud Projects sessions provider', () => {
 			await model.refresh();
 			assert.strictEqual(provider.getSession(session.resource)?.title.get(), 'Updated project');
 			assert.deepStrictEqual(changes, [1, 1, 1]);
+		} finally {
+			store.dispose();
+		}
+	});
+
+	function setup(store: DisposableStore, read: () => Promise<{ projects: readonly ICloudProject[]; writable: boolean }>) {
+		const management = { listProjects: read, listSharedProjects: async () => [], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+		const model = store.add(new CloudProjectsModel(() => management));
+		const provider = store.add(new CloudProjectsSessionsProvider(model));
+		return { model, provider };
+	}
+
+	test('keeps its sessions while loading or after a failed read and clears them when access is lost', async () => {
+		const store = new DisposableStore();
+		try {
+			const project: ICloudProject = { projectId: 'p', name: 'P', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', repositories: { mode: 'selected', repositories: [] }, coordinator: { sessionId: 'c' } };
+			let outcome: 'ok' | 'fail' | 'forbidden' = 'ok';
+			const { model, provider } = setup(store, async () => {
+				if (outcome === 'fail') {
+					throw new Error('network');
+				}
+				if (outcome === 'forbidden') {
+					throw new CloudProjectsApiError('no', 'not_authorized', 403, false);
+				}
+				return { projects: [project], writable: true };
+			});
+			const counts: number[] = [];
+			await model.refresh();
+			counts.push(provider.getSessions().length);
+			outcome = 'fail';
+			await model.refresh({ showLoading: true });
+			counts.push(provider.getSessions().length);
+			outcome = 'forbidden';
+			await model.refresh();
+			counts.push(provider.getSessions().length);
+			assert.deepStrictEqual({ counts, state: model.state.kind }, { counts: [1, 1, 0], state: 'notAuthorized' });
+		} finally {
+			store.dispose();
+		}
+	});
+
+	test('does not publish shared projects as coordinator sessions', async () => {
+		const store = new DisposableStore();
+		try {
+			const project: ICloudProject = { projectId: 'p', name: 'P', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', repositories: { mode: 'selected', repositories: [] }, coordinator: { sessionId: 'c' } };
+			const management = { listProjects: async () => ({ projects: [], writable: true }), listSharedProjects: async () => [project], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+			const model = store.add(new CloudProjectsModel(() => management));
+			const provider = store.add(new CloudProjectsSessionsProvider(model));
+			await model.refresh();
+			assert.deepStrictEqual({ state: model.state.kind, sessions: provider.getSessions().length }, { state: 'ready', sessions: 0 });
 		} finally {
 			store.dispose();
 		}
