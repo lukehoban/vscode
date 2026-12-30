@@ -3,13 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { createCloudProjectsCommandId, createCloudProjectsRequestId } from './cloudProjects.js';
+import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
 	ICloudProjectsListActivityOptions,
 	ICloudProjectsStopOptions,
-	ICloudProjectsVersionedWriteOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
 import {

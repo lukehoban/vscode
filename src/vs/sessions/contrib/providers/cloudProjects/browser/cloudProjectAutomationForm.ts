@@ -12,7 +12,7 @@ import { localize } from '../../../../../nls.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { CloudProjectAutomationTrigger, ICloudProjectAutomationDetails, ICloudProjectAutomationInput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
+import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { describeCloudProjectCron, MAX_AUTOMATION_NAME_LENGTH, MAX_AUTOMATION_PROMPT_LENGTH, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 
 interface IScheduleRow {
@@ -36,7 +36,7 @@ export class CloudProjectAutomationForm extends Disposable {
 	private readonly _promptError: HTMLElement;
 	private readonly _schedules: IScheduleRow[] = [];
 	private readonly _schedulesContainer: HTMLElement;
-	private readonly _repositories: { readonly repositoryId: string; readonly checkbox: Checkbox }[] = [];
+	private readonly _repository: HTMLSelectElement | undefined;
 	private readonly _enabled: Checkbox;
 	private readonly _saveButton: Button;
 	private readonly _rowStore = this._register(new DisposableStore());
@@ -48,7 +48,8 @@ export class CloudProjectAutomationForm extends Disposable {
 	constructor(
 		container: HTMLElement,
 		project: ICloudProject,
-		_automation: ICloudProjectAutomationDetails | undefined,
+		_automation: ICloudProjectAutomation | undefined,
+		initialPrompt: string | undefined,
 		private readonly _callbacks: ICloudProjectAutomationFormCallbacks,
 		@IContextViewService private readonly _contextViewService: IContextViewService,
 	) {
@@ -83,7 +84,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
 		this._prompt.inputElement.maxLength = MAX_AUTOMATION_PROMPT_LENGTH;
-		this._prompt.value = _automation?.prompt ?? '';
+		this._prompt.value = initialPrompt ?? '';
 		this._promptError = promptLabel.error;
 
 		const schedulesSection = dom.append(this.element, dom.$('.form-section'));
@@ -109,19 +110,16 @@ export class CloudProjectAutomationForm extends Disposable {
 		}
 
 		const repositories = project.repositories.repositories;
-		if (repositories.length) {
-			const section = dom.append(this.element, dom.$('.form-section', { role: 'group' }));
-			const label = dom.append(section, dom.$('.form-label', undefined, localize('cloudProjects.automations.form.repositories', "Repositories")));
-			section.setAttribute('aria-label', label.textContent ?? '');
-			for (const repository of repositories) {
-				const selected = _automation?.repositoryIds.includes(repository.repositoryId) ?? false;
-				const checkbox = this._register(new Checkbox(repository.fullName, selected, defaultCheckboxStyles));
-				const row = dom.append(section, dom.$('.checkbox-row'));
-				row.appendChild(checkbox.domNode);
-				dom.append(row, dom.$('span.checkbox-label', undefined, repository.fullName));
-				this._repositories.push({ repositoryId: repository.repositoryId, checkbox });
-			}
+		const repositorySection = dom.append(this.element, dom.$('.form-section'));
+		const repositoryLabel = dom.append(repositorySection, dom.$('label.form-label', undefined, localize('cloudProjects.automations.form.repository', "Repository")));
+		const repository = dom.append(repositorySection, dom.$<HTMLSelectElement>('select.form-select'));
+		repositoryLabel.setAttribute('for', 'cloud-project-automation-repository'); repository.id = 'cloud-project-automation-repository';
+		for (const entry of repositories) {
+			dom.append(repository, dom.$<HTMLOptionElement>('option', { value: entry.repositoryId }, entry.fullName));
 		}
+		repository.value = _automation?.repositoryId ?? repositories[0]?.repositoryId ?? '';
+		repository.disabled = !!_automation;
+		this._repository = repository;
 
 		const enabledRow = dom.append(this.element, dom.$('.form-section.checkbox-row'));
 		this._enabled = this._register(new Checkbox(localize('cloudProjects.automations.form.enabled', "Enabled"), _automation?.enabled ?? true, defaultCheckboxStyles));
@@ -193,7 +191,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			name: this._name.value.trim(),
 			prompt: this._prompt.value.trim(),
 			triggers,
-			repositoryIds: this._repositories.filter(entry => entry.checkbox.checked).map(entry => entry.repositoryId),
+			repositoryId: this._repository?.value ?? '',
 			enabled: this._enabled.checked,
 		};
 	}

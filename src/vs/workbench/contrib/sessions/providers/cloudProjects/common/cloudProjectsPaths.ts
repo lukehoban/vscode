@@ -53,7 +53,7 @@ export const cloudProjectsPaths = {
 		withQuery(`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/runs`, { ...params }),
 	automationRunStop: (repositoryId: string, runId: string) => `repositories/${segment(repositoryId)}/automation-runs/${segment(runId)}/stop`,
 	automationProposals: (projectId: string, params: { readonly state?: 'pending' | 'applying' | 'applied'; readonly owned?: boolean; readonly limit?: number; readonly cursor?: string } = {}) =>
-		withQuery(`projects/${segment(projectId)}/automation-proposals`, { ...params }),
+		withQuery(`projects/${segment(projectId)}/automation-proposals`, { ...params, owned: params.owned === undefined ? undefined : String(params.owned) }),
 	automationProposal: (repositoryId: string, proposalId: string, params: { readonly cursor?: string; readonly field?: string; readonly side?: 'before' | 'after' | 'request' } = {}) =>
 		withQuery(`repositories/${segment(repositoryId)}/automation-proposals/${segment(proposalId)}`, { ...params }),
 	automationProposalDismiss: (repositoryId: string, proposalId: string) => `repositories/${segment(repositoryId)}/automation-proposals/${segment(proposalId)}/dismiss`,

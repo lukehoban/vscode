@@ -7,17 +7,17 @@ import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../../nls.js';
 import { describeAutomationCron, validateAutomationCron } from '../../../../../../platform/agentHost/common/automationCron.js';
-import { createCloudProjectsRequestId } from './cloudProjects.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
+import { ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
 import {
 	CloudProjectAutomationTrigger,
-	ICloudProjectAutomationChange,
+	ICloudProjectAutomation,
 	ICloudProjectAutomationDetails,
 	ICloudProjectAutomationInput,
 	ICloudProjectAutomationProposal,
+	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
-} from './cloudProjectsDataModels.js';
+} from './cloudProjectsAutomationsTypes.js';
 import { classifyCloudProjectsError, CloudProjectErrorKind } from './cloudProjectsManagement.js';
 import { CloudProjectsWriteResult, CloudProjectsWriteStatus, ICloudProjectsWriteUi, runCloudProjectsWrite } from './cloudProjectsWriteRunner.js';
 
@@ -71,7 +71,7 @@ export function validateCloudProjectAutomationInput(input: ICloudProjectAutomati
 		: prompt.length > MAX_AUTOMATION_PROMPT_LENGTH
 			? localize('cloudProjects.automations.prompt.tooLong', "The instructions can be at most {0} characters long.", MAX_AUTOMATION_PROMPT_LENGTH)
 			: undefined;
-	const cron = (input.triggers ?? []).flatMap(trigger => trigger.kind === 'schedule' ? [validateCloudProjectCron(trigger.cron)] : []);
+	const cron = input.triggers.flatMap(trigger => trigger.kind === 'schedule' ? [validateCloudProjectCron(trigger.cron)] : []);
 	return { name: nameError, prompt: promptError, cron, hasErrors: !!nameError || !!promptError || cron.some(error => error !== undefined) };
 }
 
@@ -80,39 +80,27 @@ export function describeCloudProjectTrigger(trigger: CloudProjectAutomationTrigg
 	return trigger.kind === 'schedule' ? describeCloudProjectCron(trigger.cron) : trigger.event;
 }
 
-function formatTriggers(triggers: readonly CloudProjectAutomationTrigger[]): string | undefined {
-	return triggers.length ? triggers.map(trigger => trigger.kind === 'schedule' ? trigger.cron : trigger.event).join(', ') : undefined;
+/** Whether a run is still going and so can be stopped. Run states are an open set, so only the known active one counts. */
+export function canStopCloudProjectAutomationRun(run: ICloudProjectAutomationRun): boolean {
+	return run.outcome === undefined && (run.state === 'running' || run.state === 'started');
 }
 
-/** The changes a proposal would make, from the service's own description or, when it has none, derived from the proposed values. */
-export function getCloudProjectProposalChanges(proposal: ICloudProjectAutomationProposal, automations: readonly ICloudProjectAutomationDetails[]): readonly ICloudProjectAutomationChange[] {
-	if (proposal.changes.length) {
-		return proposal.changes;
-	}
-	const current = proposal.automationId ? automations.find(automation => automation.automationId === proposal.automationId) : undefined;
-	if (proposal.kind === 'delete') {
-		return [{ field: 'automation', before: current?.name ?? proposal.name }];
-	}
-	const proposed: readonly ICloudProjectAutomationChange[] = [
-		{ field: 'name', before: current?.name, after: proposal.name },
-		{ field: 'triggers', before: current && formatTriggers(current.triggers), after: formatTriggers(proposal.triggers) },
-		{ field: 'prompt', before: current?.prompt, after: proposal.prompt },
-	];
-	return proposal.kind === 'update' && current
-		? proposed.filter(change => change.before !== change.after)
-		: proposed.filter(change => change.after !== undefined);
+export function getAutomationKey(automation: { readonly repositoryId: string; readonly automationId: string }): string {
+	return `${automation.repositoryId}/${automation.automationId}`;
 }
 
-/**
- * Whether the service refused to apply a proposal because only a person may decide it. The service signals this with
- * a rejection rather than a specific code, so anything that is not a transient failure counts.
- */
-function isPersonOnlyRefusal(error: unknown): boolean {
-	if (!(error instanceof CloudProjectsApiError)) {
-		return false;
+const conflictCodes = new Set(['automation_generation_conflict', 'proposal_changed', 'proposal_not_pending', 'operation_conflict']);
+
+/** Reports a change the service refused because the data moved on as a precondition failure, so it is re-read rather than sent again. */
+async function guardConflict<T>(perform: () => Promise<T>): Promise<T> {
+	try {
+		return await perform();
+	} catch (error) {
+		if (error instanceof CloudProjectsApiError && conflictCodes.has(error.code)) {
+			throw new CloudProjectsApiError(error.message, 'precondition_failed', 409, false);
+		}
+		throw error;
 	}
-	return /person|human|manual/i.test(error.code)
-		|| error.status === 403 || error.status === 409 || error.status === 422;
 }
 
 //#endregion
@@ -123,16 +111,30 @@ export type CloudProjectAutomationsState =
 	| { readonly kind: 'error'; readonly message: string }
 	| {
 		readonly kind: 'ready';
-		readonly automations: readonly ICloudProjectAutomationDetails[];
+		readonly automations: readonly ICloudProjectAutomation[];
+		/** Whether some repositories could not be read. */
+		readonly partial: boolean;
+		/** `false` when the service is not running automations at all. */
+		readonly executionEnabled: boolean;
 		readonly proposals: readonly ICloudProjectAutomationProposal[];
 		/** Whether the proposals could not be read, which leaves the automations usable. */
 		readonly proposalsUnavailable: boolean;
+		readonly proposalsPartial: boolean;
 	};
 
-export type CloudProjectAutomationRunsState =
+export type CloudProjectAutomationHistoryState =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'error'; readonly message: string }
-	| { readonly kind: 'ready'; readonly runs: readonly ICloudProjectAutomationRun[] };
+	| { readonly kind: 'ready'; readonly runs: readonly ICloudProjectAutomationRun[]; readonly exhausted: boolean; readonly details: ICloudProjectAutomationDetails | undefined };
+
+export type CloudProjectAutomationProposalDetailState =
+	| { readonly kind: 'loading' }
+	| { readonly kind: 'error'; readonly message: string }
+	| { readonly kind: 'ready'; readonly detail: ICloudProjectAutomationProposalDetail };
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * Holds the automations of one project and performs the commands on them. Reading only lists data. Every write keeps
@@ -145,15 +147,16 @@ export class CloudProjectAutomationsModel extends Disposable {
 
 	private _state: CloudProjectAutomationsState = { kind: 'loading' };
 	private _generation = 0;
-	private readonly _runs = new Map<string, CloudProjectAutomationRunsState>();
-	private readonly _runsGeneration = new Map<string, number>();
+	private readonly _history = new Map<string, CloudProjectAutomationHistoryState>();
+	private readonly _historyGeneration = new Map<string, number>();
+	private readonly _proposalDetails = new Map<string, CloudProjectAutomationProposalDetailState>();
 	private readonly _busy = new Set<string>();
 
 	constructor(
 		readonly projectId: string,
-		private readonly _provider: ICloudProjectsDataProvider,
+		private readonly _getRepositoryIds: () => readonly string[],
+		private readonly _provider: ICloudProjectAutomationsProvider,
 		private readonly _ui: ICloudProjectsWriteUi,
-		private readonly _createRequestId: () => string = createCloudProjectsRequestId,
 	) {
 		super();
 	}
@@ -162,11 +165,20 @@ export class CloudProjectAutomationsModel extends Disposable {
 		return this._state;
 	}
 
-	getRuns(automationId: string): CloudProjectAutomationRunsState | undefined {
-		return this._runs.get(automationId);
+	/** Whether automations can be created, edited and deleted. The service does not support that yet. */
+	get canAuthor(): boolean {
+		return !!this._provider.authoring;
 	}
 
-	/** Whether a command on the automation, or on the proposal or creation with that key, is in flight. */
+	getHistory(automation: ICloudProjectAutomation): CloudProjectAutomationHistoryState | undefined {
+		return this._history.get(getAutomationKey(automation));
+	}
+
+	getProposalDetail(proposal: ICloudProjectAutomationProposal): CloudProjectAutomationProposalDetailState | undefined {
+		return this._proposalDetails.get(proposal.proposalId);
+	}
+
+	/** Whether a command on the automation or proposal with that key, or on creating one, is in flight. */
 	isBusy(key: string): boolean {
 		return this._busy.has(key);
 	}
@@ -178,104 +190,140 @@ export class CloudProjectAutomationsModel extends Disposable {
 			this._setState({ kind: 'loading' });
 		}
 		const [automations, proposals] = await Promise.allSettled([
-			this._provider.listAutomationDetails(this.projectId),
-			this._provider.listAutomationProposals(this.projectId),
+			this._provider.listAutomations(this._getRepositoryIds()),
+			this._provider.listProposals(this.projectId),
 		]);
-		if (generation !== this._generation) {
+		if (generation !== this._generation || this._store.isDisposed) {
 			return;
 		}
 		if (automations.status === 'rejected') {
 			this._setState(classifyCloudProjectsError(automations.reason) === CloudProjectErrorKind.NotAuthorized
 				? { kind: 'notAuthorized' }
-				: { kind: 'error', message: automations.reason instanceof Error ? automations.reason.message : String(automations.reason) });
+				: { kind: 'error', message: errorMessage(automations.reason) });
 			return;
 		}
 		this._setState({
 			kind: 'ready',
-			automations: automations.value,
-			proposals: proposals.status === 'fulfilled' ? proposals.value : [],
+			automations: automations.value.automations,
+			partial: automations.value.partial,
+			executionEnabled: automations.value.executionEnabled,
+			proposals: proposals.status === 'fulfilled' ? proposals.value.proposals : [],
 			proposalsUnavailable: proposals.status === 'rejected',
+			proposalsPartial: proposals.status === 'fulfilled' && proposals.value.partial,
 		});
 	}
 
-	async loadRuns(automationId: string): Promise<void> {
-		const generation = (this._runsGeneration.get(automationId) ?? 0) + 1;
-		this._runsGeneration.set(automationId, generation);
-		this._runs.set(automationId, { kind: 'loading' });
+	/** Loads the run history and, as far as it can be read, the details such as the next run. */
+	async loadHistory(automation: ICloudProjectAutomation): Promise<void> {
+		const key = getAutomationKey(automation);
+		const generation = (this._historyGeneration.get(key) ?? 0) + 1;
+		this._historyGeneration.set(key, generation);
+		this._history.set(key, { kind: 'loading' });
 		this._onDidChange.fire();
-		let next: CloudProjectAutomationRunsState;
+		let next: CloudProjectAutomationHistoryState;
 		try {
-			next = { kind: 'ready', runs: await this._provider.listAutomationRuns(this.projectId, automationId) };
+			const [runs, details] = await Promise.allSettled([
+				this._provider.listRuns(automation.repositoryId, automation.automationId),
+				this._provider.getAutomation(automation.repositoryId, automation.automationId),
+			]);
+			if (runs.status === 'rejected') {
+				throw runs.reason;
+			}
+			next = { kind: 'ready', runs: runs.value.runs, exhausted: runs.value.exhausted, details: details.status === 'fulfilled' ? details.value : undefined };
 		} catch (error) {
-			next = { kind: 'error', message: error instanceof Error ? error.message : String(error) };
+			next = { kind: 'error', message: errorMessage(error) };
 		}
-		if (this._runsGeneration.get(automationId) === generation && !this._store.isDisposed) {
-			this._runs.set(automationId, next);
+		if (this._historyGeneration.get(key) === generation && !this._store.isDisposed) {
+			this._history.set(key, next);
 			this._onDidChange.fire();
 		}
 	}
 
-	setEnabled(automation: ICloudProjectAutomationDetails, enabled: boolean): Promise<CloudProjectsWriteResult<void>> {
-		const label = enabled ? localize('cloudProjects.automations.action.enable', "Enabling the automation") : localize('cloudProjects.automations.action.disable', "Disabling the automation");
-		return this._write(automation.automationId, label, commandId => this._provider.setAutomationEnabled(this.projectId, automation.automationId, enabled, { commandId }));
-	}
-
-	/** Creates an automation, or updates `automation` when given. */
-	save(input: ICloudProjectAutomationInput, automation?: ICloudProjectAutomationDetails): Promise<CloudProjectsWriteResult<ICloudProjectAutomationDetails | undefined>> {
-		if (automation) {
-			return this._write(automation.automationId, localize('cloudProjects.automations.action.update', "Saving the automation"), commandId => this._provider.updateAutomation(this.projectId, automation.automationId, input, { commandId, version: automation.version }));
+	async loadProposalDetail(proposal: ICloudProjectAutomationProposal): Promise<void> {
+		this._proposalDetails.set(proposal.proposalId, { kind: 'loading' });
+		this._onDidChange.fire();
+		let next: CloudProjectAutomationProposalDetailState;
+		try {
+			next = { kind: 'ready', detail: await this._provider.getProposal(proposal) };
+		} catch (error) {
+			next = { kind: 'error', message: errorMessage(error) };
 		}
-		return this._write(CREATE_AUTOMATION_KEY, localize('cloudProjects.automations.action.create', "Creating the automation"), commandId => this._provider.createAutomation(this.projectId, input, { commandId }));
+		if (!this._store.isDisposed) {
+			this._proposalDetails.set(proposal.proposalId, next);
+			this._onDidChange.fire();
+		}
 	}
 
-	delete(automation: ICloudProjectAutomationDetails): Promise<CloudProjectsWriteResult<void>> {
-		return this._write(automation.automationId, localize('cloudProjects.automations.action.delete', "Deleting the automation"), commandId => this._provider.deleteAutomation(this.projectId, automation.automationId, { commandId, version: automation.version }));
+	setEnabled(automation: ICloudProjectAutomation, enabled: boolean): Promise<CloudProjectsWriteResult<void>> {
+		const label = enabled ? localize('cloudProjects.automations.action.enable', "Enabling the automation") : localize('cloudProjects.automations.action.disable', "Disabling the automation");
+		return this._write(getAutomationKey(automation), label, commandId => guardConflict(() => this._provider.setEnabled(automation, enabled, commandId)));
 	}
 
 	/** Starts a run. After an unknown outcome the same request identifier is sent again, so the run starts at most once. */
-	async run(automation: ICloudProjectAutomationDetails): Promise<CloudProjectsWriteResult<void>> {
-		const result = await this._write(automation.automationId, localize('cloudProjects.automations.action.run', "Running the automation"), async requestId => {
-			await this._provider.runAutomation(this.projectId, automation.automationId, { requestId });
-		}, this._createRequestId);
-		if (result.status === CloudProjectsWriteStatus.Succeeded) {
-			await this.loadRuns(automation.automationId);
+	async run(automation: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<void>> {
+		const result = await this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.run', "Running the automation"), requestId => guardConflict(() => this._provider.runNow(automation, requestId)));
+		if (result.status === CloudProjectsWriteStatus.Succeeded && this._history.has(getAutomationKey(automation))) {
+			await this.loadHistory(automation);
 		}
 		return result;
 	}
 
-	/** Applies or dismisses a proposal. A refusal to apply is reported to the user and leaves the proposal in place. */
-	async resolveProposal(proposal: ICloudProjectAutomationProposal, accept: boolean): Promise<CloudProjectsWriteResult<boolean>> {
-		if (accept && proposal.requiresPerson) {
-			this._ui.showError(personOnlyMessage());
-			return { status: CloudProjectsWriteStatus.Failed };
+	/**
+	 * Stops a run. The run is read again first, because it may have finished or moved on. An unconfirmed stop is sent
+	 * again identically. A stop the service reports as rejected still means the session is stopped.
+	 */
+	async stop(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<CloudProjectsWriteResult<void>> {
+		const key = getAutomationKey(automation);
+		const current = await this._provider.listRuns(automation.repositoryId, automation.automationId).then(page => page.runs.find(candidate => candidate.runId === run.runId), () => run);
+		if (!current || !canStopCloudProjectAutomationRun(current)) {
+			await this.loadHistory(automation);
+			this._ui.showError(localize('cloudProjects.automations.stop.finished', "The run is no longer running."));
+			return { status: CloudProjectsWriteStatus.Conflict };
 		}
-		const label = accept ? localize('cloudProjects.automations.action.apply', "Applying the proposal") : localize('cloudProjects.automations.action.dismiss', "Dismissing the proposal");
-		const result = await this._write(proposal.proposalId, label, async commandId => {
-			try {
-				await this._provider.resolveAutomationProposal(this.projectId, proposal.proposalId, accept, { commandId });
-				return true;
-			} catch (error) {
-				if (accept && isPersonOnlyRefusal(error)) {
-					return false;
-				}
-				throw error;
+		const result = await this._write(`stop:${run.runId}`, localize('cloudProjects.automations.action.stop', "Stopping the run"), async commandId => {
+			const stopped = await this._provider.stopRun(automation, current, commandId);
+			if (stopped.status === 'unknown' || stopped.phase === 'uncertain') {
+				throw new CloudProjectsApiError(localize('cloudProjects.automations.stop.unconfirmed', "The service did not confirm that the run stopped."), 'unknown_outcome', undefined, true);
 			}
 		});
-		if (result.status === CloudProjectsWriteStatus.Succeeded && !result.value) {
-			this._ui.showError(personOnlyMessage());
-			return { status: CloudProjectsWriteStatus.Failed };
+		if (this._history.has(key)) {
+			await this.loadHistory(automation);
 		}
 		return result;
 	}
 
-	private async _write<T>(key: string, label: string, perform: (id: string) => Promise<T>, createId?: () => string): Promise<CloudProjectsWriteResult<T>> {
+	/** Dismisses a proposal. Applying one is decided on GitHub, not here. */
+	dismiss(proposal: ICloudProjectAutomationProposal, reason?: string): Promise<CloudProjectsWriteResult<void>> {
+		return this._write(proposal.proposalId, localize('cloudProjects.automations.action.dismiss', "Dismissing the proposal"), () => guardConflict(() => this._provider.dismissProposal(proposal, reason)));
+	}
+
+	/** Creates an automation, or updates `automation` when given. Only available when {@link canAuthor}. */
+	save(input: ICloudProjectAutomationInput, automation?: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<ICloudProjectAutomation>> {
+		const authoring = this._provider.authoring;
+		if (!authoring) {
+			return Promise.resolve({ status: CloudProjectsWriteStatus.Failed });
+		}
+		return automation
+			? this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.update', "Saving the automation"), () => guardConflict(() => authoring.update(automation, input)))
+			: this._write(CREATE_AUTOMATION_KEY, localize('cloudProjects.automations.action.create', "Creating the automation"), () => authoring.create(input));
+	}
+
+	delete(automation: ICloudProjectAutomation): Promise<CloudProjectsWriteResult<void>> {
+		const authoring = this._provider.authoring;
+		if (!authoring) {
+			return Promise.resolve({ status: CloudProjectsWriteStatus.Failed });
+		}
+		return this._write(getAutomationKey(automation), localize('cloudProjects.automations.action.delete', "Deleting the automation"), () => authoring.delete(automation));
+	}
+
+	private async _write<T>(key: string, label: string, perform: (id: string) => Promise<T>): Promise<CloudProjectsWriteResult<T>> {
 		if (this._busy.has(key)) {
 			return { status: CloudProjectsWriteStatus.Failed };
 		}
 		this._busy.add(key);
 		this._onDidChange.fire();
 		try {
-			const result = await runCloudProjectsWrite(this._ui, label, perform, createId);
+			const result = await runCloudProjectsWrite(this._ui, label, perform);
 			if (result.status === CloudProjectsWriteStatus.Succeeded || result.status === CloudProjectsWriteStatus.Conflict || result.status === CloudProjectsWriteStatus.Unknown) {
 				await this.refresh();
 			}
@@ -292,8 +340,4 @@ export class CloudProjectAutomationsModel extends Disposable {
 		this._state = state;
 		this._onDidChange.fire();
 	}
-}
-
-function personOnlyMessage(): string {
-	return localize('cloudProjects.automations.personOnly', "This proposal was not applied. The service refused it, which happens for decisions that only a person can make. Review it in the project on the web instead.");
 }

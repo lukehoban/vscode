@@ -6,7 +6,7 @@
 import { timeout } from '../../../../../../base/common/async.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { createCloudProjectsCommandId, createCloudProjectsRequestId } from './cloudProjects.js';
+import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	CloudProjectInboxState,
 	filterCoordinatorWorkers,
@@ -132,19 +132,16 @@ export interface ICloudProjectsDataClientOptions {
 	/** Injectable so tests do not wait in real time. */
 	readonly delay?: (milliseconds: number) => Promise<void>;
 	readonly createCommandId?: () => string;
-	readonly createRequestId?: () => string;
 }
 
 /** Cloud Projects data access over the service API. Performs no UI. */
 export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	private readonly _delay: (milliseconds: number) => Promise<void>;
 	private readonly _createCommandId: () => string;
-	private readonly _createRequestId: () => string;
 
 	constructor(private readonly _api: CloudProjectsApiClient, options: ICloudProjectsDataClientOptions = {}) {
 		this._delay = options.delay ?? (milliseconds => timeout(milliseconds));
 		this._createCommandId = options.createCommandId ?? createCloudProjectsCommandId;
-		this._createRequestId = options.createRequestId ?? createCloudProjectsRequestId;
 	}
 
 	//#region Workers and sessions

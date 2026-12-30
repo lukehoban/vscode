@@ -1,0 +1,154 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+import { ICloudProjectAutomationAuthoring, ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
+import {
+	ICloudProjectAutomation,
+	ICloudProjectAutomationDetails,
+	ICloudProjectAutomationInput,
+	ICloudProjectAutomationList,
+	ICloudProjectAutomationProposal,
+	ICloudProjectAutomationProposalDetail,
+	ICloudProjectAutomationProposalList,
+	ICloudProjectAutomationRun,
+	ICloudProjectAutomationRunsPage,
+	ICloudProjectAutomationStopResult,
+} from './cloudProjectsAutomationsTypes.js';
+
+interface IMockAutomation {
+	automation: ICloudProjectAutomation;
+	prompt: string;
+	runs: ICloudProjectAutomationRun[];
+}
+
+function conflict(): CloudProjectsApiError {
+	return new CloudProjectsApiError('The automation changed since it was read.', 'automation_generation_conflict', 409, false);
+}
+
+/** A stateful, in-memory automations service that answers with the same shapes as the real one. */
+export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProvider {
+
+	private readonly _automations: IMockAutomation[] = [{
+		automation: {
+			repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, generation: 1, revisionId: 'revision-1',
+			triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: 1 }, tags: ['maintenance'],
+			lastRun: { state: 'completed', outcome: 'completed', source: 'cron', createdAt: '2025-01-13T09:00:00Z', updatedAt: '2025-01-13T09:05:00Z' },
+		},
+		prompt: 'Review outdated dependencies.',
+		runs: [{ runId: 'run-1', automationId: 'automation-weekly', revisionId: 'revision-1', sessionId: 'session-1', state: 'completed', outcome: 'completed', origin: 'cron', createdAt: '2025-01-13T09:00:00Z', updatedAt: '2025-01-13T09:05:00Z', blocked: false }],
+	}];
+	private _proposals: ICloudProjectAutomationProposal[] = [{
+		proposalId: 'proposal-triage', repositoryId: '981234', automationId: '', name: 'Daily issue triage', reason: 'Issues are piling up without labels.',
+		state: 'pending', etag: '"etag-1"', isNew: true,
+	}, {
+		proposalId: 'proposal-weekly', repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', reason: 'Run on weekdays instead.',
+		state: 'pending', etag: '"etag-2"', isNew: false, gate: { state: 'observing', metricName: 'Open dependency pull requests' },
+	}];
+	private _nextId = 1;
+	executionEnabled = true;
+
+	readonly authoring: ICloudProjectAutomationAuthoring = {
+		create: async input => {
+			const automation = this._toAutomation(`automation-${this._nextId++}`, input, 1);
+			this._automations.push({ automation, prompt: input.prompt, runs: [] });
+			return automation;
+		},
+		update: async (automation, input) => {
+			const entry = this._find(automation.automationId);
+			if (entry.automation.generation !== automation.generation) {
+				throw conflict();
+			}
+			entry.automation = this._toAutomation(automation.automationId, input, automation.generation + 1, entry.automation);
+			entry.prompt = input.prompt;
+			return entry.automation;
+		},
+		delete: async automation => {
+			this._automations.splice(this._automations.indexOf(this._find(automation.automationId)), 1);
+		},
+	};
+
+	private _toAutomation(automationId: string, input: ICloudProjectAutomationInput, generation: number, previous?: ICloudProjectAutomation): ICloudProjectAutomation {
+		return {
+			repositoryId: input.repositoryId, automationId, name: input.name, enabled: input.enabled, generation, revisionId: `revision-${generation}`,
+			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: 0 }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
+		};
+	}
+
+	private _find(automationId: string): IMockAutomation {
+		const entry = this._automations.find(candidate => candidate.automation.automationId === automationId);
+		if (!entry) {
+			throw new CloudProjectsApiError('The automation was not found.', 'not_found', 404, false);
+		}
+		return entry;
+	}
+
+	async listAutomations(repositoryIds: readonly string[]): Promise<ICloudProjectAutomationList> {
+		return {
+			automations: this._automations.map(entry => entry.automation).filter(automation => repositoryIds.includes(automation.repositoryId)),
+			partial: false,
+			executionEnabled: this.executionEnabled,
+		};
+	}
+
+	async getAutomation(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails> {
+		const entry = this._find(automationId);
+		return { automation: entry.automation, prompt: entry.prompt, scheduleStartsAt: entry.automation.enabled ? '2025-01-20T09:00:00Z' : undefined, executionEnabled: this.executionEnabled };
+	}
+
+	async listRuns(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationRunsPage> {
+		return { runs: this._find(automationId).runs, exhausted: true };
+	}
+
+	async setEnabled(automation: ICloudProjectAutomation, enabled: boolean): Promise<void> {
+		const entry = this._find(automation.automationId);
+		if (entry.automation.generation !== automation.generation) {
+			throw conflict();
+		}
+		entry.automation = { ...entry.automation, enabled, generation: entry.automation.generation + 1 };
+	}
+
+	async runNow(automation: ICloudProjectAutomation, requestId: string): Promise<void> {
+		const entry = this._find(automation.automationId);
+		if (entry.runs.some(run => run.runId === `run-${requestId}`)) {
+			return;
+		}
+		if (entry.automation.generation !== automation.generation) {
+			throw conflict();
+		}
+		const run: ICloudProjectAutomationRun = {
+			runId: `run-${requestId}`, automationId: automation.automationId, revisionId: entry.automation.revisionId, sessionId: `session-${requestId}`,
+			state: 'running', origin: 'manual', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), blocked: false,
+		};
+		entry.runs = [run, ...entry.runs];
+		entry.automation = { ...entry.automation, activeRuns: { ...entry.automation.activeRuns, running: entry.automation.activeRuns.running + 1 }, lastRun: { state: 'running', source: 'manual', createdAt: run.createdAt, updatedAt: run.updatedAt } };
+	}
+
+	async stopRun(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<ICloudProjectAutomationStopResult> {
+		const entry = this._find(automation.automationId);
+		entry.runs = entry.runs.map(candidate => candidate.runId === run.runId ? { ...candidate, state: 'completed', outcome: 'cancelled' } : candidate);
+		entry.automation = { ...entry.automation, activeRuns: { ...entry.automation.activeRuns, running: Math.max(0, entry.automation.activeRuns.running - 1) }, lastRun: { state: 'completed', outcome: 'cancelled', source: 'manual' } };
+		return { status: 'completed', phase: 'settled' };
+	}
+
+	async listProposals(): Promise<ICloudProjectAutomationProposalList> {
+		return { proposals: this._proposals, partial: false };
+	}
+
+	async getProposal(proposal: ICloudProjectAutomationProposal): Promise<ICloudProjectAutomationProposalDetail> {
+		const current = this._automations.find(entry => entry.automation.automationId === proposal.automationId);
+		return {
+			proposal,
+			comparisonComplete: true,
+			changes: proposal.isNew
+				? [{ field: 'name', before: '', after: proposal.name }, { field: 'prompt', before: '', after: 'Triage new issues.' }]
+				: [{ field: 'triggers', before: current?.automation.triggers.map(trigger => trigger.kind === 'schedule' ? trigger.cron : trigger.event).join(', ') ?? '', after: '0 9 * * 1-5' }],
+		};
+	}
+
+	async dismissProposal(proposal: ICloudProjectAutomationProposal): Promise<void> {
+		this._proposals = this._proposals.filter(candidate => candidate.proposalId !== proposal.proposalId);
+	}
+}

@@ -44,7 +44,6 @@ function createClient(respond: (request: IRecordedRequest, requests: IRecordedRe
 	const client = new CloudProjectsDataClient(new CloudProjectsApiClient(async () => 'token', fetcher), {
 		delay: async milliseconds => { delays.push(milliseconds); },
 		createCommandId: () => `command-${++nextId}`,
-		createRequestId: () => `request-${++nextId}`,
 	});
 	return { client, requests };
 }
@@ -109,7 +108,7 @@ suite('Cloud Projects data layer', () => {
 			cloudProjectsPaths.projectInbox('p/1', 'open'),
 			cloudProjectsPaths.sessions('archived', { cursor: 'a b' }),
 			cloudProjectsPaths.automationRuns('p', 'a'),
-		], ['inbox/projects/p%2F1?state=open', 'sessions?view=archived&cursor=a%20b', 'projects/p/automations/a/runs']);
+		], ['inbox/projects/p%2F1?state=open', 'sessions?view=archived&cursor=a%20b', 'repositories/p/automations/a/runs']);
 	});
 
 	test('activity paging follows nextCursor even when a page exceeds the limit', async () => {
@@ -163,15 +162,12 @@ suite('Cloud Projects data layer', () => {
 		assert.strictEqual(nextCloudProjectsCommandId('one', unknown, () => 'two'), 'one');
 	});
 
-	test('automation runs use requestId and versioned writes send the version', async () => {
+	test('versioned writes send the version', async () => {
 		const { client, requests } = createClient(() => json({ runId: 'r' }));
-		const run = await client.runAutomation('p', 'a');
 		await client.setWorkerLimit('p', 4, { version: 'v9', commandId: 'c' });
 		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body]), [
-			['POST', 'projects/p/automations/a/runs', { requestId: 'request-1' }],
 			['PUT', 'projects/p/worker-limit', { commandId: 'c', workerLimit: 4 }],
 		]);
-		assert.strictEqual(run.runId, 'r');
 	});
 
 	test('archiving a running session cancels it first', async () => {

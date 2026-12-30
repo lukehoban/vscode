@@ -6,172 +6,149 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
-import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
-import { CloudProjectAutomationsModel, getCloudProjectProposalChanges, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { CloudProjectsDataClient, type ICloudProjectsDataProvider } from '../../common/cloudProjectsDataClient.js';
-import { parseCloudProjectAutomationDetails, parseCloudProjectAutomationRun } from '../../common/cloudProjectsDataModels.js';
-import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
+import { CloudProjectAutomationsClient, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
+import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
+import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
 	readonly errors: string[] = [];
-	retries = 0;
-	retry = true;
 	async confirmRetryAfterUnknownOutcome(): Promise<boolean> {
-		this.retries++;
-		return this.retry;
+		return false;
 	}
 	showError(message: string): void {
 		this.errors.push(message);
 	}
 }
 
+interface IRequest { readonly method: string; readonly url: string; readonly body: unknown }
+
+function json(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), { status });
+}
+
+function createClient(respond: (request: IRequest) => Response) {
+	const requests: IRequest[] = [];
+	const fetcher: CloudProjectsFetch = async (input, init) => {
+		const request = { method: init?.method ?? 'GET', url: String(input).replace('https://api.github.com/takeoff/api/v1/', ''), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+		requests.push(request);
+		return respond(request);
+	};
+	return { client: new CloudProjectAutomationsClient(new CloudProjectsApiClient(async () => 'token', fetcher)), requests };
+}
+
+const rawAutomation = { id: 'a1', name: 'Weekly', repositoryId: 7, enabled: true, generation: 3, revisionId: 'rev', triggers: [], tags: ['project:x', 'ops'], activeRuns: { running: 0, queued: 0, complete: 0 } };
+
 suite('Cloud Projects automations', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
-
-	function readyState(model: CloudProjectAutomationsModel) {
-		const state = model.state;
-		assert.strictEqual(state.kind, 'ready');
-		return state as Extract<typeof state, { kind: 'ready' }>;
-	}
-
-	function createModel(provider: ICloudProjectsDataProvider = new CloudProjectsMockDataClient(), ui = new TestUi()) {
-		let next = 0;
-		const model = new CloudProjectAutomationsModel('p', provider, ui, () => `request-${++next}`);
-		return { model, ui, provider };
-	}
 
 	test('validates cron expressions and the input', () => {
 		assert.strictEqual(validateCloudProjectCron('0 9 * * 1'), undefined);
 		assert.notStrictEqual(validateCloudProjectCron('not cron'), undefined);
-		assert.notStrictEqual(validateCloudProjectCron('  '), undefined);
-		const errors = validateCloudProjectAutomationInput({ name: ' ', prompt: 'x', triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'schedule', cron: 'bad' }, { kind: 'event', event: 'push' }] });
-		assert.deepStrictEqual({ name: errors.name !== undefined, prompt: errors.prompt, cron: errors.cron.map(e => e !== undefined), hasErrors: errors.hasErrors }, { name: true, prompt: undefined, cron: [false, true], hasErrors: true });
+		const errors = validateCloudProjectAutomationInput({ name: ' ', prompt: 'x', repositoryId: '1', enabled: true, triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'schedule', cron: 'bad' }] });
+		assert.deepStrictEqual({ name: errors.name !== undefined, cron: errors.cron.map(e => e !== undefined), hasErrors: errors.hasErrors }, { name: true, cron: [false, true], hasErrors: true });
 	});
 
-	test('parses triggers in every shape the service may use, and runs', () => {
-		const base = { id: 'a', name: 'A', prompt: 'p', enabled: true };
-		assert.deepStrictEqual(parseCloudProjectAutomationDetails({ ...base, triggers: [{ type: 'schedule', cron: '0 9 * * 1' }, { type: 'event', event: 'push' }] })?.triggers, [{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'event', event: 'push' }]);
-		assert.deepStrictEqual(parseCloudProjectAutomationDetails({ ...base, schedule: '0 8 * * *' })?.triggers, [{ kind: 'schedule', cron: '0 8 * * *' }]);
-		assert.strictEqual(parseCloudProjectAutomationRun({ id: 'r', status: 'failed', sessionId: 's' })?.status, 'failed');
-		assert.strictEqual(parseCloudProjectAutomationRun('nope'), undefined);
+	test('hides bookkeeping tags and tolerates malformed items', () => {
+		assert.deepStrictEqual(parseCloudProjectAutomation(rawAutomation)?.tags, ['ops']);
+		assert.strictEqual(isVisibleAutomationTag('project:abc'), false);
+		assert.strictEqual(parseCloudProjectAutomation('nope'), undefined);
 	});
 
-	test('derives the changes of a proposal when the service gives none', () => {
-		const changes = getCloudProjectProposalChanges(
-			{ proposalId: 'x', name: 'New', kind: 'update', automationId: 'a', triggers: [], prompt: 'p', changes: [], requiresPerson: false },
-			[{ automationId: 'a', name: 'Old', enabled: true, prompt: 'p', triggers: [], repositoryIds: [] }]);
-		assert.deepStrictEqual(changes, [{ field: 'name', before: 'Old', after: 'New' }]);
-	});
-
-	test('refresh reports loading, ready and failures', async () => {
-		const { model } = createModel();
-		assert.strictEqual(model.state.kind, 'loading');
-		await model.refresh();
-		assert.strictEqual(model.state.kind, 'ready');
-		model.dispose();
-
-		const denied = createModel(Object.assign(Object.create(new CloudProjectsMockDataClient()), { listAutomationDetails: async () => { throw new CloudProjectsApiError('no', 'not_authorized', 403, false); } }));
-		await denied.model.refresh();
-		assert.strictEqual(denied.model.state.kind, 'notAuthorized');
-		denied.model.dispose();
-
-		const mock = new CloudProjectsMockDataClient();
-		const broken = createModel(Object.assign(Object.create(mock), { listAutomationDetails: async () => { throw new Error('boom'); } }));
-		await broken.model.refresh();
-		assert.deepStrictEqual(broken.model.state, { kind: 'error', message: 'boom' });
-		broken.model.dispose();
-	});
-
-	test('a failing proposal list leaves the automations usable', async () => {
-		const mock = new CloudProjectsMockDataClient();
-		const { model } = createModel(Object.assign(Object.create(mock), { listAutomationProposals: async () => { throw new Error('x'); } }));
-		await model.refresh();
-		assert.ok(model.state.kind === 'ready' && model.state.proposalsUnavailable && model.state.automations.length === 1);
-		model.dispose();
-	});
-
-	test('creates, disables, runs with history, and deletes', async () => {
-		const { model } = createModel();
-		await model.refresh();
-		const created = await model.save({ name: 'Nightly', prompt: 'Do it', triggers: [{ kind: 'schedule', cron: '0 1 * * *' }], repositoryIds: [] });
-		assert.strictEqual(created.status, CloudProjectsWriteStatus.Succeeded);
-		const automation = readyState(model).automations.find(candidate => candidate.name === 'Nightly')!;
-
-		await model.setEnabled(automation, false);
-		assert.ok(model.state.kind === 'ready' && model.state.automations.find(candidate => candidate.name === 'Nightly')!.enabled === false);
-
-		await model.run(automation);
-		const runs = model.getRuns(automation.automationId);
-		assert.ok(runs?.kind === 'ready' && runs.runs.length === 1 && runs.runs[0].status === 'running');
-
-		await model.delete(automation);
-		assert.ok(model.state.kind === 'ready' && !model.state.automations.some(candidate => candidate.name === 'Nightly'));
-		model.dispose();
-	});
-
-	test('run sends the same request id again after an unknown outcome', async () => {
-		const mock = new CloudProjectsMockDataClient();
-		const ids: (string | undefined)[] = [];
-		const provider: ICloudProjectsDataProvider = Object.assign(Object.create(mock), {
-			runAutomation: async (projectId: string, automationId: string, options?: { requestId?: string }) => {
-				ids.push(options?.requestId);
-				if (ids.length === 1) {
-					throw new CloudProjectsApiError('lost', 'network', undefined, true);
-				}
-				return mock.runAutomation(projectId, automationId, options);
-			},
+	test('lists per repository, treats a refused repository as partial and pages runs to exhaustion', async () => {
+		const { client, requests } = createClient(request => {
+			if (request.url.startsWith('repositories/7/automations?')) {
+				return json({ items: [rawAutomation], executionEnabled: false });
+			}
+			if (request.url.startsWith('repositories/8/automations?')) {
+				return json({ error: { code: 'forbidden', message: 'No.' } }, 403);
+			}
+			if (request.url.includes('cursor=c1')) {
+				return json({ items: [{ id: 'r2', definitionId: 'a1', state: 'running', origin: { kind: 'cron' } }], exhausted: true });
+			}
+			return json({ items: [], exhausted: false, nextCursor: 'c1' });
 		});
-		const { model, ui } = createModel(provider);
-		await model.refresh();
-		const result = await model.run(readyState(model).automations[0]);
-		assert.deepStrictEqual({ status: result.status, ids, retries: ui.retries }, { status: CloudProjectsWriteStatus.Succeeded, ids: ['request-1', 'request-1'], retries: 1 });
-		model.dispose();
+		const list = await client.listAutomations(['7', '8']);
+		assert.deepStrictEqual({ names: list.automations.map(a => a.name), partial: list.partial, executionEnabled: list.executionEnabled }, { names: ['Weekly'], partial: true, executionEnabled: false });
+		const runs = await client.listRuns('7', 'a1');
+		assert.deepStrictEqual({ ids: runs.runs.map(r => r.runId), exhausted: runs.exhausted, requests: requests.length }, { ids: ['r2'], exhausted: true, requests: 4 });
 	});
 
-	test('a refused proposal stays and explains itself', async () => {
-		const mock = new CloudProjectsMockDataClient();
-		const provider: ICloudProjectsDataProvider = Object.assign(Object.create(mock), {
-			resolveAutomationProposal: async () => { throw new CloudProjectsApiError('forbidden', 'forbidden', 403, false); },
+	test('writes send the contract bodies', async () => {
+		const { client, requests } = createClient(request => request.url.endsWith('/stop') ? json({ status: 'rejected', phase: 'settled' }) : json({}));
+		const automation = parseCloudProjectAutomation(rawAutomation)!;
+		await client.setEnabled(automation, false, 'cmd');
+		await client.runNow(automation, 'req');
+		const result = await client.stopRun(automation, { runId: 'run', automationId: 'a1', revisionId: 'rev', sessionId: 's', state: 'running', origin: 'cron', blocked: false }, 'stop-cmd');
+		await client.dismissProposal({ proposalId: 'p', repositoryId: '7', automationId: '', state: 'pending', etag: '"e"', isNew: true }, 'no');
+		assert.deepStrictEqual(requests.map(r => [r.method, r.url, r.body]), [
+			['POST', 'repositories/7/automations/a1/enabled', { commandId: 'cmd', expectedGeneration: 3, enabled: false }],
+			['POST', 'repositories/7/automations/a1/runs', { requestId: 'req', expectedRevisionId: 'rev', expectedGeneration: 3 }],
+			['POST', 'repositories/7/automation-runs/run/stop', { commandId: 'stop-cmd', definitionId: 'a1', revisionId: 'rev', sessionId: 's' }],
+			['POST', 'repositories/7/automation-proposals/p/dismiss', { etag: '"e"', reason: 'no' }],
+		]);
+		assert.strictEqual(result.status, 'rejected');
+	});
+
+	suite('model', () => {
+		function createModel(provider: ICloudProjectAutomationsProvider = new CloudProjectAutomationsMock()) {
+			const ui = new TestUi();
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], provider, ui);
+			return { model, ui, provider };
+		}
+
+		function ready(model: CloudProjectAutomationsModel) {
+			const state = model.state;
+			assert.strictEqual(state.kind, 'ready');
+			return state as Extract<typeof state, { kind: 'ready' }>;
+		}
+
+		test('loads automations and proposals, and dismisses a proposal', async () => {
+			const { model } = createModel();
+			await model.refresh();
+			const state = ready(model);
+			assert.deepStrictEqual(state.proposals.map(p => p.proposalId), ['proposal-triage', 'proposal-weekly']);
+			const result = await model.dismiss(state.proposals[0]);
+			assert.strictEqual(result.status, CloudProjectsWriteStatus.Succeeded);
+			assert.deepStrictEqual(ready(model).proposals.map(p => p.proposalId), ['proposal-weekly']);
+			model.dispose();
 		});
-		const { model, ui } = createModel(provider);
-		await model.refresh();
-		const proposal = readyState(model).proposals[0];
-		const result = await model.resolveProposal(proposal, true);
-		assert.strictEqual(result.status, CloudProjectsWriteStatus.Failed);
-		assert.strictEqual(ui.errors.length, 1);
-		assert.ok(model.state.kind === 'ready' && model.state.proposals.length === 2);
-		model.dispose();
-	});
 
-	test('a second write on the same automation is ignored while one is in flight', async () => {
-		const mock = new CloudProjectsMockDataClient();
-		let release!: () => void;
-		const gate = new Promise<void>(resolve => release = resolve);
-		let calls = 0;
-		const provider: ICloudProjectsDataProvider = Object.assign(Object.create(mock), {
-			setAutomationEnabled: async () => { calls++; await gate; },
+		test('enables, disables and runs an automation, and loads history', async () => {
+			const { model } = createModel();
+			await model.refresh();
+			const automation = ready(model).automations[0];
+			await model.setEnabled(automation, false);
+			assert.strictEqual(ready(model).automations[0].enabled, false);
+			assert.strictEqual((await model.run(ready(model).automations[0])).status, CloudProjectsWriteStatus.Succeeded);
+			await model.loadHistory(ready(model).automations[0]);
+			const history = model.getHistory(ready(model).automations[0]);
+			assert.strictEqual(history?.kind, 'ready');
+			model.dispose();
 		});
-		const { model } = createModel(provider);
-		await model.refresh();
-		const automation = readyState(model).automations[0];
-		const first = model.setEnabled(automation, false);
-		const second = await model.setEnabled(automation, false);
-		release();
-		await first;
-		assert.deepStrictEqual({ calls, second: second.status }, { calls: 1, second: CloudProjectsWriteStatus.Failed });
-		model.dispose();
-	});
 
-	test('the client deletes with a version and lists runs', async () => {
-		const requests: { method: string; url: string; headers: unknown; body: unknown }[] = [];
-		const fetcher: CloudProjectsFetch = async (input, init) => {
-			requests.push({ method: init?.method ?? 'GET', url: String(input), headers: init?.headers, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-			return new Response(JSON.stringify({ runs: [{ id: 'r1', status: 'succeeded' }] }), { status: 200 });
-		};
-		const client = new CloudProjectsDataClient(new CloudProjectsApiClient(async () => 'token', fetcher), { delay: async () => { }, createCommandId: () => 'command-1', createRequestId: () => 'request-1' });
-		const runs = await client.listAutomationRuns('p', 'a');
-		await client.deleteAutomation('p', 'a', { version: '3' });
-		assert.deepStrictEqual({ runs: runs.map(run => run.runId), methods: requests.map(request => request.method), deleteBody: requests[1].body }, { runs: ['r1'], methods: ['GET', 'DELETE'], deleteBody: { commandId: 'command-1' } });
+		test('a stale generation refreshes instead of resending', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const { model } = createModel(mock);
+			await model.refresh();
+			const stale = ready(model).automations[0];
+			await mock.setEnabled(stale, false);
+			const result = await model.setEnabled(stale, true);
+			assert.notStrictEqual(result.status, CloudProjectsWriteStatus.Succeeded);
+			assert.strictEqual(ready(model).automations[0].enabled, false);
+			model.dispose();
+		});
+
+		test('only active runs can be stopped, and authoring is mock only', async () => {
+			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'running', origin: 'cron', blocked: false }), true);
+			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'completed', outcome: 'completed', origin: 'cron', blocked: false }), false);
+			const real = createModel(createClient(() => json({})).client);
+			assert.strictEqual(real.model.canAuthor, false);
+			const mock = createModel();
+			assert.strictEqual(mock.model.canAuthor, true);
+			real.model.dispose();
+			mock.model.dispose();
+		});
 	});
 });
