@@ -94,7 +94,10 @@ function getGroup(item: ICloudProjectInboxEntry, groupBy: CloudProjectInboxGroup
 		case 'repository': return item.repository
 			? { id: `repository:${item.repository}`, label: item.repository }
 			: { id: 'repository:', label: localize('cloudProjects.inbox.noRepository', "No Repository") };
-		case 'source': return { id: `source:${item.source ?? ''}`, label: describeCloudProjectInboxSource(item.source) ?? localize('cloudProjects.inbox.source.other', "Other Sources") };
+		case 'source': {
+			const label = describeCloudProjectInboxSource(item.source);
+			return { id: `source:${label ? item.source : ''}`, label: label ?? localize('cloudProjects.inbox.source.other', "Other Sources") };
+		}
 		case 'none': return { id: 'all', label: '' };
 	}
 }

@@ -89,6 +89,38 @@
 	background: linear-gradient(var(--vscode-checkbox-foreground), var(--vscode-checkbox-foreground)) center / 8px 8px no-repeat var(--vscode-checkbox-background);
 }
 
+.cloud-project-inbox input[type="radio"]:focus-visible,
+.cloud-project-inbox input[type="checkbox"]:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+/* Forced colors removes theme colors and gradients; use system colors and border weight for state. */
+@media (forced-colors: active) {
+	.cloud-project-inbox input[type="radio"],
+	.cloud-project-inbox input[type="checkbox"] {
+		forced-color-adjust: none;
+		background: Canvas;
+		border-color: ButtonText;
+	}
+
+	.cloud-project-inbox input[type="radio"]:checked {
+		background: Canvas;
+		border: 5px solid Highlight;
+	}
+
+	.cloud-project-inbox input[type="checkbox"]:checked {
+		background: Highlight;
+		border-color: Highlight;
+	}
+
+	.cloud-project-inbox input[type="radio"]:focus-visible,
+	.cloud-project-inbox input[type="checkbox"]:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+}
+
 .cloud-project-inbox select,
 .cloud-project-inbox .cp-input,
 .cloud-project-workers .cp-input {
