@@ -1,0 +1,255 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { Codicon } from '../../../../../../../base/common/codicons.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
+import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
+import { canRemoveCloudProjectRepository, CloudProjectAutonomy, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
+import { CloudProjectCondition, CloudProjectsModel, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
+import { CloudProjectsWriteStatus, runCloudProjectsWrite, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
+
+const project = (projectId: string, extra: Record<string, unknown> = {}) => ({
+	projectId,
+	name: projectId,
+	createdAt: '2025-01-01T00:00:00Z',
+	updatedAt: '2025-01-01T00:00:00Z',
+	repositories: { mode: 'selected', repositories: [{ repositoryId: 1, fullName: 'octo/a' }, { repositoryId: 2, fullName: 'octo/b' }] },
+	...extra,
+});
+
+function json(value: unknown, init: ResponseInit = { status: 200 }): Response {
+	return new Response(JSON.stringify(value), init);
+}
+
+suite('Cloud Projects project management', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('lists projects without orchestrators and shared projects separately', async () => {
+		const requests: string[] = [];
+		const fetcher: CloudProjectsFetch = async input => {
+			requests.push(String(input));
+			return String(input).endsWith('/multiplayer/projects')
+				? json({ projects: [project('shared-1')] })
+				: json({ writable: false, projects: [project('mine-1'), project('hidden', { orchestrator: true })] });
+		};
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher));
+
+		const index = await client.listProjects();
+		const shared = await client.listSharedProjects();
+
+		assert.deepStrictEqual({
+			mine: index.projects.map(p => p.projectId),
+			writable: index.writable,
+			shared: shared.map(p => p.projectId),
+			paths: requests.map(request => new URL(request).pathname.replace(/^.*\/v1/, '')),
+		}, {
+			mine: ['mine-1'],
+			writable: false,
+			shared: ['shared-1'],
+			paths: ['/projects', '/multiplayer/projects'],
+		});
+	});
+
+	test('sends writes with a command identifier and the expected method, path and body', async () => {
+		const sent: { method: string | undefined; path: string; body: unknown; ifMatch: string | null }[] = [];
+		const fetcher: CloudProjectsFetch = async (input, init) => {
+			sent.push({
+				method: init?.method,
+				path: new URL(String(input)).pathname.replace(/^.*\/v1/, ''),
+				body: JSON.parse(String(init?.body)),
+				ifMatch: new Headers(init?.headers).get('If-Match'),
+			});
+			return json(project('new'));
+		};
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher));
+
+		await client.createProject({ commandId: 'c1', name: 'New', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.Balanced });
+		await client.renameProject('p/1', 'Renamed', 'c2');
+		await client.setAppearance('p1', { icon: 'Bug', color: '#ffffff' }, 'c3');
+		await client.removeRepository('p1', '2', '"v2"', 'c4');
+		await client.deleteProject('p1', 'c5');
+
+		assert.deepStrictEqual(sent, [
+			{ method: 'POST', path: '/projects', body: { commandId: 'c1', name: 'New', selection: { mode: 'selected', repositoryIds: ['1'] }, autonomy: 'balanced' }, ifMatch: null },
+			{ method: 'PATCH', path: '/projects/p%2F1', body: { commandId: 'c2', name: 'Renamed' }, ifMatch: null },
+			{ method: 'PUT', path: '/projects/p1/appearance', body: { commandId: 'c3', icon: 'Bug', color: '#ffffff' }, ifMatch: null },
+			{ method: 'DELETE', path: '/projects/p1/repositories/2', body: { commandId: 'c4' }, ifMatch: '"v2"' },
+			{ method: 'DELETE', path: '/projects/p1', body: { commandId: 'c5' }, ifMatch: null },
+		]);
+	});
+
+	test('reads the repository list version from the ETag header', async () => {
+		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token',
+			async () => json({ repositories: [{ repositoryId: 1, fullName: 'octo/a' }] }, { status: 200, headers: { ETag: '"abc"' } })));
+
+		assert.deepStrictEqual(await client.listRepositories('p1'), { repositories: [{ repositoryId: '1', fullName: 'octo/a' }], etag: '"abc"' });
+	});
+
+	test('maps icons and rejects colors that are not plain hex', () => {
+		assert.deepStrictEqual({
+			known: cloudProjectIcon('Bug').id,
+			unknown: cloudProjectIcon('NotAnIcon') === cloudProjectFallbackIcon,
+			missing: cloudProjectIcon(undefined) === cloudProjectFallbackIcon,
+			fallbackIsProject: cloudProjectFallbackIcon === Codicon.project,
+			color: sanitizeCloudProjectColor('#aabbcc'),
+			shortColor: sanitizeCloudProjectColor('#abc'),
+			injected: sanitizeCloudProjectColor('red; background: url(x)'),
+		}, {
+			known: Codicon.bug.id,
+			unknown: true,
+			missing: true,
+			fallbackIsProject: true,
+			color: '#aabbcc',
+			shortColor: '#abc',
+			injected: undefined,
+		});
+	});
+
+	test('derives the condition of a project and whether a repository can be removed', () => {
+		const ready = { ...project('a'), coordinator: { sessionId: 's' } } as never;
+		const stopped = { ...project('b'), status: 'stopped', coordinator: { sessionId: 's' } } as never;
+		const pending = { ...project('c'), coordinator: null } as never;
+		const single = { ...project('d'), repositories: { mode: 'selected', repositories: [{ repositoryId: '1', fullName: 'octo/a' }] } } as never;
+
+		assert.deepStrictEqual({
+			ready: getCloudProjectCondition(ready),
+			stopped: getCloudProjectCondition(stopped),
+			pending: getCloudProjectCondition(pending),
+			removeFromTwo: canRemoveCloudProjectRepository(ready),
+			removeLast: canRemoveCloudProjectRepository(single),
+		}, {
+			ready: CloudProjectCondition.Ready,
+			stopped: CloudProjectCondition.Stopped,
+			pending: CloudProjectCondition.CoordinatorPending,
+			removeFromTwo: true,
+			removeLast: false,
+		});
+	});
+});
+
+suite('Cloud Projects model', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	function createModel(management: CloudProjectsMockManagement): CloudProjectsModel {
+		return store.add(new CloudProjectsModel(() => management));
+	}
+
+	test('reports signed-out and not-authorized states, and recovers on refresh', async () => {
+		const failing = new CloudProjectsMockManagement();
+		let failure: Error | undefined = new CloudProjectsApiError('x', 'not_signed_in', undefined, false);
+		failing.listProjects = async () => { if (failure) { throw failure; } return { projects: [], writable: true }; };
+		const model = createModel(failing);
+
+		const states: string[] = [];
+		await model.refresh();
+		states.push(model.state.kind);
+		failure = new CloudProjectsApiError('x', 'not_authorized', 403, false);
+		await model.refresh();
+		states.push(model.state.kind);
+		failure = new Error('boom');
+		await model.refresh();
+		states.push(model.state.kind);
+		failure = undefined;
+		await model.refresh();
+		states.push(model.state.kind);
+
+		assert.deepStrictEqual(states, ['signedOut', 'notAuthorized', 'error', 'ready']);
+	});
+
+	test('keeps projects usable when shared projects fail, and ignores a stale refresh', async () => {
+		const management = new CloudProjectsMockManagement();
+		management.listSharedProjects = async () => { throw new Error('unavailable'); };
+		const model = createModel(management);
+		await model.refresh();
+		const state = model.state;
+		assert.deepStrictEqual(state.kind === 'ready' ? { shared: state.shared.length, sharedUnavailable: state.sharedUnavailable, writable: state.writable } : state, { shared: 0, sharedUnavailable: true, writable: true });
+
+		let releaseFirst!: () => void;
+		const slow = new CloudProjectsMockManagement();
+		const original = slow.listProjects.bind(slow);
+		let calls = 0;
+		slow.listProjects = async () => {
+			if (calls++ === 0) {
+				await new Promise<void>(resolve => releaseFirst = resolve);
+				return { projects: [], writable: false };
+			}
+			return original();
+		};
+		const staleModel = createModel(slow);
+		const first = staleModel.refresh();
+		await staleModel.refresh();
+		releaseFirst();
+		await first;
+
+		assert.strictEqual(staleModel.state.kind === 'ready' ? staleModel.state.projects.length : -1, 1);
+	});
+
+	test('reads each project part on its own', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const mine = model.state.kind === 'ready' ? model.state.projects[0] : undefined;
+		assert.ok(mine);
+
+		const details = await model.getDetails(mine);
+		management.getOpenInboxCount = async () => { throw new Error('inbox'); };
+		const partial = await model.getDetails(mine);
+
+		assert.deepStrictEqual({ workers: details.workers.length, inbox: details.inboxCount, partialWorkers: partial.workers.length, partialInbox: partial.inboxCount }, { workers: 2, inbox: 1, partialWorkers: 2, partialInbox: undefined });
+	});
+});
+
+suite('Cloud Projects write runner', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	function createUi(retry: boolean) {
+		const errors: string[] = [];
+		const ui: ICloudProjectsWriteUi = {
+			confirmRetryAfterUnknownOutcome: async () => retry,
+			showError: message => errors.push(message),
+		};
+		return { ui, errors };
+	}
+
+	test('retries an unknown outcome with the same command identifier', async () => {
+		const { ui } = createUi(true);
+		const commandIds: string[] = [];
+
+		const result = await runCloudProjectsWrite(ui, 'Renaming', async commandId => {
+			commandIds.push(commandId);
+			if (commandIds.length === 1) {
+				throw new CloudProjectsApiError('lost', 'unknown_outcome', undefined, true);
+			}
+			return 'done';
+		});
+
+		assert.deepStrictEqual({ status: result.status, same: commandIds.length === 2 && commandIds[0] === commandIds[1] }, { status: CloudProjectsWriteStatus.Succeeded, same: true });
+	});
+
+	test('does not send again when the user declines, or after a known failure', async () => {
+		const declined = createUi(false);
+		let declinedCalls = 0;
+		const unknown = await runCloudProjectsWrite(declined.ui, 'Renaming', async () => { declinedCalls++; throw new CloudProjectsApiError('lost', 'unknown_outcome', undefined, true); });
+
+		const conflict = createUi(true);
+		let conflictCalls = 0;
+		const precondition = await runCloudProjectsWrite(conflict.ui, 'Removing', async () => { conflictCalls++; throw new CloudProjectsApiError('changed', 'precondition_failed', 412, false); });
+
+		const gone = createUi(true);
+		const missing = await runCloudProjectsWrite(gone.ui, 'Renaming', async () => { throw new CloudProjectsApiError('no', 'http_404', 404, false); });
+
+		assert.deepStrictEqual({
+			unknown: [unknown.status, declinedCalls],
+			precondition: [precondition.status, conflictCalls, conflict.errors.length],
+			missing: [missing.status, gone.errors.length],
+		}, {
+			unknown: [CloudProjectsWriteStatus.Unknown, 1],
+			precondition: [CloudProjectsWriteStatus.Conflict, 1, 1],
+			missing: [CloudProjectsWriteStatus.Gone, 1],
+		});
+	});
+});

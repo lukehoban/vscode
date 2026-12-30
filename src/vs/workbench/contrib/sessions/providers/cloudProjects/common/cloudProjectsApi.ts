@@ -139,6 +139,28 @@ export class CloudProjectsApiClient {
 		return body as T;
 	}
 
+	/** Reads a resource together with its `ETag`, which a later conditional write sends as `If-Match`. */
+	async getWithEtag<T>(path: string): Promise<{ readonly body: T; readonly etag: string | undefined }> {
+		const token = await this.getAccessToken();
+		const response = await this.fetcher(this._url(path), {
+			method: 'GET',
+			headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+		});
+		const { body, invalid } = await parseResponseBody(response);
+		if (!response.ok) {
+			throw createHttpError(response, body, false);
+		}
+		if (invalid) {
+			throw new CloudProjectsApiError(
+				localize('cloudProjects.invalidResponse', "The Cloud Projects service returned an invalid response."),
+				'invalid_response',
+				response.status,
+				false,
+			);
+		}
+		return { body: body as T, etag: response.headers.get('ETag') ?? undefined };
+	}
+
 	/**
 	 * Sends a JSON write with a stable idempotency identifier. Network failures,
 	 * timeouts, and server failures are retried with the identical serialized body.

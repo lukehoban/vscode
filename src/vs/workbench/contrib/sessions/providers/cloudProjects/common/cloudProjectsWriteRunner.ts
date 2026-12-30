@@ -1,0 +1,66 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { localize } from '../../../../../../nls.js';
+import { createCloudProjectsCommandId } from './cloudProjects.js';
+import { classifyCloudProjectsError, CloudProjectErrorKind } from './cloudProjectsManagement.js';
+
+/** How a write reaches the user. */
+export interface ICloudProjectsWriteUi {
+	/** Asks whether to send the same command again; resolves `false` when the user would rather check first. */
+	confirmRetryAfterUnknownOutcome(actionLabel: string): Promise<boolean>;
+	showError(message: string): void;
+}
+
+export const enum CloudProjectsWriteStatus {
+	Succeeded = 'succeeded',
+	/** The state changed since it was read. The write was not sent again; the caller re-reads and lets the user decide. */
+	Conflict = 'conflict',
+	/** The project no longer exists or the user no longer has access to it. */
+	Gone = 'gone',
+	/** The service did not accept the write. */
+	Failed = 'failed',
+	/** The service may or may not have applied the write, and the user chose not to retry. */
+	Unknown = 'unknown',
+}
+
+export type CloudProjectsWriteResult<T> =
+	| { readonly status: CloudProjectsWriteStatus.Succeeded; readonly value: T }
+	| { readonly status: Exclude<CloudProjectsWriteStatus, CloudProjectsWriteStatus.Succeeded> };
+
+/**
+ * Runs one user command as a write. The command identifier is created once, so every retry after an unknown outcome
+ * sends the identical command, which the service applies at most once. A write that failed with a known outcome is
+ * never sent again.
+ */
+export async function runCloudProjectsWrite<T>(
+	ui: ICloudProjectsWriteUi,
+	actionLabel: string,
+	perform: (commandId: string) => Promise<T>,
+): Promise<CloudProjectsWriteResult<T>> {
+	const commandId = createCloudProjectsCommandId();
+	for (; ;) {
+		try {
+			return { status: CloudProjectsWriteStatus.Succeeded, value: await perform(commandId) };
+		} catch (error) {
+			switch (classifyCloudProjectsError(error)) {
+				case CloudProjectErrorKind.OutcomeUnknown:
+					if (await ui.confirmRetryAfterUnknownOutcome(actionLabel)) {
+						continue;
+					}
+					return { status: CloudProjectsWriteStatus.Unknown };
+				case CloudProjectErrorKind.PreconditionFailed:
+					ui.showError(localize('cloudProjects.write.conflict', "{0} was not applied because the project changed in the meantime. Review its current state and try again.", actionLabel));
+					return { status: CloudProjectsWriteStatus.Conflict };
+				case CloudProjectErrorKind.NotFound:
+					ui.showError(localize('cloudProjects.write.gone', "{0} was not applied. The project was deleted or you no longer have access to it.", actionLabel));
+					return { status: CloudProjectsWriteStatus.Gone };
+				default:
+					ui.showError(localize('cloudProjects.write.failed', "{0} failed: {1}", actionLabel, error instanceof Error ? error.message : String(error)));
+					return { status: CloudProjectsWriteStatus.Failed };
+			}
+		}
+	}
+}

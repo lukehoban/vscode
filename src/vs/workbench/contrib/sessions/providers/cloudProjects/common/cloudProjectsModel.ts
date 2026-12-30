@@ -1,0 +1,130 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { Disposable } from '../../../../../../base/common/lifecycle.js';
+import { ICloudProject } from './cloudProjects.js';
+import { classifyCloudProjectsError, CloudProjectErrorKind, ICloudProjectsManagement, ICloudProjectWorkerSession } from './cloudProjectsManagement.js';
+
+/** What the project tree shows in place of, or above, its projects. */
+export type CloudProjectsViewState =
+	| { readonly kind: 'loading' }
+	| { readonly kind: 'signedOut' }
+	| { readonly kind: 'notAuthorized' }
+	| { readonly kind: 'error'; readonly message: string }
+	| {
+		readonly kind: 'ready';
+		readonly projects: readonly ICloudProject[];
+		readonly shared: readonly ICloudProject[];
+		/** Whether the shared projects could not be read, which leaves the rest usable. */
+		readonly sharedUnavailable: boolean;
+		/** Whether the service allows the signed-in user to change projects. */
+		readonly writable: boolean;
+	};
+
+/** What a project's own state says about how it can be used. */
+export const enum CloudProjectCondition {
+	Ready = 'ready',
+	Stopped = 'stopped',
+	CoordinatorPending = 'coordinatorPending',
+}
+
+export function getCloudProjectCondition(project: ICloudProject): CloudProjectCondition {
+	if (project.status === 'stopped') {
+		return CloudProjectCondition.Stopped;
+	}
+	if (!project.coordinator?.sessionId) {
+		return CloudProjectCondition.CoordinatorPending;
+	}
+	return CloudProjectCondition.Ready;
+}
+
+export interface ICloudProjectDetails {
+	readonly workers: readonly ICloudProjectWorkerSession[];
+	/** The number of open inbox items, or `undefined` when it could not be read. */
+	readonly inboxCount: number | undefined;
+	/** Whether the workers could not be read. */
+	readonly workersUnavailable: boolean;
+}
+
+/**
+ * Holds what the project tree shows. Loading only lists data over read endpoints, so opening or refreshing
+ * the tree never resumes a project's sandbox.
+ */
+export class CloudProjectsModel extends Disposable {
+
+	private readonly _onDidChange = this._register(new Emitter<void>());
+	readonly onDidChange: Event<void> = this._onDidChange.event;
+
+	private _state: CloudProjectsViewState = { kind: 'loading' };
+	private _generation = 0;
+
+	constructor(private readonly management: () => ICloudProjectsManagement) {
+		super();
+	}
+
+	get state(): CloudProjectsViewState {
+		return this._state;
+	}
+
+	get writable(): boolean {
+		return this._state.kind === 'ready' && this._state.writable;
+	}
+
+	/** Reloads the index. A slower earlier refresh never replaces the result of a later one. */
+	async refresh(options: { readonly showLoading?: boolean } = {}): Promise<void> {
+		const generation = ++this._generation;
+		if (options.showLoading) {
+			this._setState({ kind: 'loading' });
+		}
+		const management = this.management();
+		const [index, shared] = await Promise.allSettled([management.listProjects(), management.listSharedProjects()]);
+		if (generation !== this._generation) {
+			return;
+		}
+		if (index.status === 'rejected') {
+			this._setState(this._toErrorState(index.reason));
+			return;
+		}
+		this._setState({
+			kind: 'ready',
+			projects: index.value.projects,
+			shared: shared.status === 'fulfilled' ? shared.value : [],
+			sharedUnavailable: shared.status === 'rejected',
+			writable: index.value.writable,
+		});
+	}
+
+	/** Reads the children of one project. Each part fails on its own so one failure does not hide the other. */
+	async getDetails(project: ICloudProject): Promise<ICloudProjectDetails> {
+		const management = this.management();
+		const coordinatorSessionId = project.coordinator?.sessionId;
+		const [workers, inbox] = await Promise.allSettled([
+			coordinatorSessionId ? management.listWorkerSessions(coordinatorSessionId) : Promise.resolve([]),
+			management.getOpenInboxCount(project.projectId),
+		]);
+		return {
+			workers: workers.status === 'fulfilled' ? workers.value : [],
+			workersUnavailable: workers.status === 'rejected',
+			inboxCount: inbox.status === 'fulfilled' ? inbox.value : undefined,
+		};
+	}
+
+	private _toErrorState(error: unknown): CloudProjectsViewState {
+		switch (classifyCloudProjectsError(error)) {
+			case CloudProjectErrorKind.SignedOut:
+				return { kind: 'signedOut' };
+			case CloudProjectErrorKind.NotAuthorized:
+				return { kind: 'notAuthorized' };
+			default:
+				return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
+	private _setState(state: CloudProjectsViewState): void {
+		this._state = state;
+		this._onDidChange.fire();
+	}
+}

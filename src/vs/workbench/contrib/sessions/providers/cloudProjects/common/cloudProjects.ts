@@ -20,6 +20,8 @@ export interface ICloudProject {
 	readonly color?: string;
 	readonly icon?: string;
 	readonly orchestrator?: boolean;
+	/** The service-reported lifecycle state, such as `stopped`. Unknown values are preserved but not interpreted. */
+	readonly status?: string;
 	readonly repositories: {
 		readonly mode: string;
 		readonly repositories: readonly ICloudProjectRepository[];
@@ -68,6 +70,8 @@ export interface ICloudProjectSession {
 	readonly status?: string;
 	readonly activeTurnId?: string;
 	readonly error?: string;
+	/** The coordinator session that started this session, when it is a worker session. */
+	readonly parentSessionId?: string;
 	readonly messages: readonly ICloudProjectMessage[];
 }
 
@@ -136,7 +140,7 @@ export function asRepositoryId(value: unknown): string | undefined {
 	return asString(value);
 }
 
-function parseRepository(value: unknown): ICloudProjectRepository | undefined {
+export function parseCloudProjectRepository(value: unknown): ICloudProjectRepository | undefined {
 	const record = asRecord(value);
 	const repositoryId = asRepositoryId(record?.repositoryId);
 	const fullName = asString(record?.fullName);
@@ -155,7 +159,7 @@ export function parseCloudProject(value: unknown): ICloudProject | undefined {
 
 	const repositoryData = asRecord(record.repositories);
 	const repositories = Array.isArray(repositoryData?.repositories)
-		? repositoryData.repositories.map(parseRepository).filter((repository): repository is ICloudProjectRepository => !!repository)
+		? repositoryData.repositories.map(parseCloudProjectRepository).filter((repository): repository is ICloudProjectRepository => !!repository)
 		: [];
 	const coordinatorData = record.coordinator === null ? null : asRecord(record.coordinator);
 	const holdData = asRecord(coordinatorData?.hold);
@@ -172,6 +176,7 @@ export function parseCloudProject(value: unknown): ICloudProject | undefined {
 		color: asString(record.color),
 		icon: asString(record.icon),
 		orchestrator: typeof record.orchestrator === 'boolean' ? record.orchestrator : undefined,
+		status: asString(record.status),
 		repositories: {
 			mode: asString(repositoryData?.mode) ?? 'selected',
 			repositories,
@@ -278,6 +283,7 @@ export function parseCloudProjectSession(value: unknown): ICloudProjectSession |
 		status: asString(sessionRecord.status),
 		activeTurnId: asString(sessionRecord.activeTurnId),
 		error: asString(sessionRecord.error),
+		parentSessionId: asString(asRecord(sessionRecord.navigation)?.parentSessionId),
 		messages,
 	};
 }
