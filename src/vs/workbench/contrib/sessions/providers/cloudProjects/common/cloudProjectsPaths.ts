@@ -46,9 +46,8 @@ export const cloudProjectsPaths = {
 	projectState: (projectId: string) => `projects/${segment(projectId)}/state`,
 	projectCapacity: (projectId: string) => `projects/${segment(projectId)}/capacity`,
 	projectDigest: (projectId: string, since?: string) => withQuery(`projects/${segment(projectId)}/digest`, { since }),
-	/** The service does not accept an order together with the merge kind, so that combination never sends one. */
-	projectReceipts: (projectId: string, params: { readonly kind?: string; readonly order?: 'asc' | 'desc'; readonly limit?: number; readonly cursor?: string } = {}) =>
-		withQuery(`projects/${segment(projectId)}/receipts`, { ...params, order: params.kind === 'merge' ? undefined : params.order }),
+	projectOutputs: (projectId: string, params: { readonly order?: string; readonly limit?: number; readonly cursor?: string; readonly bucket?: string; readonly since?: string; readonly until?: string } = {}) =>
+		withQuery(`projects/${segment(projectId)}/outputs`, { ...params }),
 	projectLooked: (projectId: string) => `projects/${segment(projectId)}/looked`,
 	projectArtifacts: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/artifacts`, { ...page }),
 	/** Downloads are not scoped to a project. */

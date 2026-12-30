@@ -7,7 +7,7 @@ import { ICloudProject } from './cloudProjects.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
 import { ICloudProjectOverviewProvider } from './cloudProjectsOverviewClient.js';
-import { ICloudProjectArtifact, ICloudProjectCapacity, ICloudProjectDigest, ICloudProjectLink, ICloudProjectReceipt, ICloudProjectState } from './cloudProjectsOverviewTypes.js';
+import { ICloudProjectArtifact, ICloudProjectCapacity, ICloudProjectDigest, ICloudProjectLink, ICloudProjectOutput, ICloudProjectState } from './cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus, CloudProjectsPagedModel } from './cloudProjectsPagedModel.js';
 import { CloudProjectCondition, getCloudProjectCondition } from './cloudProjectsModel.js';
 import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
@@ -15,8 +15,8 @@ import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 const pageSize = 25;
 
 /** Polling reads the first page only. It is skipped for a project that is stopped or has no coordinator yet. */
-function canPollProject(project: ICloudProject, state: ICloudProjectState | undefined): boolean {
-	return getCloudProjectCondition(project) === CloudProjectCondition.Ready && !state?.stopped && state?.coordinatorStarted !== false;
+function canPollProject(project: ICloudProject): boolean {
+	return getCloudProjectCondition(project) === CloudProjectCondition.Ready;
 }
 
 function isUpstreamGatewayMiss(error: unknown): boolean {
@@ -24,7 +24,7 @@ function isUpstreamGatewayMiss(error: unknown): boolean {
 }
 
 /** The recent activity of one project, newest first, read a page at a time, with its state, capacity and open inbox count. */
-export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudProjectReceipt> {
+export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudProjectOutput> {
 
 	private _state: ICloudProjectState | undefined;
 	private _capacity: ICloudProjectCapacity | undefined;
@@ -47,7 +47,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 		return this._capacity;
 	}
 
-	/** What changed since the overview was last looked at. */
+	/** The fingerprint of the last digest. A different one means the project changed. */
 	get digest(): ICloudProjectDigest | undefined {
 		return this._digest;
 	}
@@ -59,11 +59,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 
 	/** Whether the project is stopped or its coordinator has not started. Both are shown above the activity. */
 	get condition(): CloudProjectCondition {
-		if (this._state?.stopped) {
-			return CloudProjectCondition.Stopped;
-		}
-		const condition = getCloudProjectCondition(this.project);
-		return condition === CloudProjectCondition.Ready && this._state?.coordinatorStarted === false ? CloudProjectCondition.CoordinatorPending : condition;
+		return getCloudProjectCondition(this.project);
 	}
 
 	/** The issues and pull requests the loaded activity links to, each listed once. */
@@ -97,14 +93,31 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	}
 
 	protected override get _canPoll(): boolean {
-		return super._canPoll && canPollProject(this.project, this._state);
+		return super._canPoll && canPollProject(this.project);
 	}
 
-	protected _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectReceipt>> {
-		return this._provider.listReceipts(this.project.projectId, { limit: pageSize, cursor: page.cursor });
+	/** Reads the digest, and only reads the list again when the digest differs from the last one. */
+	override async poll(): Promise<void> {
+		if (!this._canPoll) {
+			return;
+		}
+		try {
+			const digest = await this._provider.getDigest(this.project.projectId);
+			if (digest.fingerprint === this._digest?.fingerprint) {
+				return;
+			}
+			this._digest = digest;
+		} catch {
+			return;
+		}
+		await super.poll();
 	}
 
-	protected _key(item: ICloudProjectReceipt): string {
+	protected _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectOutput>> {
+		return this._provider.listOutputs(this.project.projectId, { limit: pageSize, cursor: page.cursor });
+	}
+
+	protected _key(item: ICloudProjectOutput): string {
 		return item.id;
 	}
 }
@@ -120,7 +133,7 @@ export class CloudProjectsLibraryModel extends CloudProjectsPagedModel<ICloudPro
 	}
 
 	protected override get _canPoll(): boolean {
-		return super._canPoll && canPollProject(this.project, undefined);
+		return super._canPoll && canPollProject(this.project);
 	}
 
 	protected override _toStatus(error: unknown): CloudProjectsListStatus {

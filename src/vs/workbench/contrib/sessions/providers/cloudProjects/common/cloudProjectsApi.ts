@@ -150,12 +150,16 @@ export class CloudProjectsApiClient {
 	 * Reads a binary resource, stopping as soon as it is larger than `maxBytes` so an oversized body is never held in memory.
 	 * The content type is whatever the service declared; callers decide how far to trust it.
 	 */
-	async getBytes(path: string, maxBytes: number): Promise<{ readonly bytes: Uint8Array; readonly contentType: string | undefined }> {
+	async getBytes(path: string, maxBytes: number): Promise<{ readonly bytes: Uint8Array; readonly contentType: string | undefined; readonly etag: string | undefined }> {
 		const token = await this.getAccessToken();
 		const response = await this.fetcher(this._url(path), {
 			method: 'GET',
 			headers: { Accept: '*/*', Authorization: `Bearer ${token}` },
 		});
+		if (response.status === 416) {
+			// An empty file can answer a range read this way; it holds no bytes.
+			return { bytes: new Uint8Array(0), contentType: response.headers.get('Content-Type') ?? undefined, etag: response.headers.get('ETag') ?? undefined };
+		}
 		if (!response.ok) {
 			const { body } = await parseResponseBody(response);
 			throw createHttpError(response, body, false);
@@ -201,7 +205,7 @@ export class CloudProjectsApiClient {
 			bytes.set(chunk, offset);
 			offset += chunk.byteLength;
 		}
-		return { bytes, contentType: response.headers.get('Content-Type') ?? undefined };
+		return { bytes, contentType: response.headers.get('Content-Type') ?? undefined, etag: response.headers.get('ETag') ?? undefined };
 	}
 
 	/** Reads a resource together with its `ETag`, which a later conditional write sends as `If-Match`. */
