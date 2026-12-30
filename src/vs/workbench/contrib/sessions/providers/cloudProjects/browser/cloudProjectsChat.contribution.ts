@@ -7,6 +7,8 @@ import { CancellationToken } from '../../../../../../base/common/cancellation.js
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../../../base/common/map.js';
+import { disposableTimeout } from '../../../../../../base/common/async.js';
+import { onUnexpectedError } from '../../../../../../base/common/errors.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { CommandsRegistry } from '../../../../../../platform/commands/common/commands.js';
@@ -23,14 +25,16 @@ import { IDefaultAccountService } from '../../../../../../platform/defaultAccoun
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { closeCloudProjectsChatEditors } from './cloudProjectsChatEditors.js';
+import { IChatWidgetService } from '../../../../chat/browser/chat.js';
+import { isImageVariableEntry } from '../../../../chat/common/attachments/chatVariableEntries.js';
 import { IChatSession, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem, IChatSessionsService } from '../../../../chat/common/chatSessionsService.js';
 import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constants.js';
-import { IChatAgentData, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
+import { IChatAgentData, IChatAgentRequest, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
 import { ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
-import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND } from '../common/cloudProjectsChatHistory.js';
+import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from './cloudProjectsChatSession.js';
@@ -51,6 +55,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 	static readonly ID = 'workbench.contrib.cloudProjectsChat';
 
 	private readonly _registration = this._register(new MutableDisposable<DisposableStore>());
+	private readonly _draftRestores = this._register(new MutableDisposable());
 	private readonly _sessions = new ResourceMap<CloudProjectsCoordinatorChatSession>();
 	/** The model each open conversation last accepted, to restore the picker when a change is refused. */
 	private readonly _acceptedModels = new ResourceMap<string>();
@@ -67,6 +72,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		@INotificationService private readonly _notificationService: INotificationService,
 		@IStorageService private readonly _storageService: IStorageService,
 		@ILogService private readonly _logService: ILogService,
+		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
 		@IEditorService private readonly _editorService: IEditorService,
@@ -115,6 +121,13 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			}
 		}));
 		store.add(CommandsRegistry.registerCommand(CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, (_accessor, coordinatorSessionId: unknown) => this._openProjectSettings(coordinatorSessionId)));
+		// The Automations section lists the project's proposals; it has no way yet to focus one.
+		store.add(CommandsRegistry.registerCommand(CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND, (_accessor, coordinatorSessionId: unknown, proposalId: unknown) => {
+			const project = this._findProject(coordinatorSessionId);
+			if (project && typeof proposalId === 'string' && proposalId) {
+				this._cloudProjectsService.sections.find(section => section.id === 'automations')?.open(project);
+			}
+		}));
 		store.add(this._chatSessionsService.onDidChangeSessionOptions(e => {
 			const session = this._sessions.get(e.sessionResource);
 			if (!session || this._isRevertingModel) {
@@ -142,6 +155,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					backend,
 					outbox,
 					onCoordinatorReplaced: () => void this._cloudProjectsService.model.refresh(),
+					restoreDraft: request => this._restoreDraft(request),
 					openProjectSettings: async () => this._openProjectSettings(sessionId),
 					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),
 					checkProjectGone: async () => {
@@ -294,6 +308,25 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			},
 			save: entries => this._storageService.store(outboxStorageKey, JSON.stringify(entries), StorageScope.PROFILE, StorageTarget.MACHINE),
 		};
+	}
+
+	/** Puts a refused message and its images back in the input once the widget has cleared it. */
+	private _restoreDraft(request: IChatAgentRequest): void {
+		const widget = this._chatWidgetService.getWidgetBySessionResource(request.sessionResource);
+		if (!widget) {
+			return;
+		}
+		this._draftRestores.value = disposableTimeout(() => {
+			const current = widget.getInput();
+			if (current && current !== request.message) {
+				return;
+			}
+			widget.input.setValue(request.message, false);
+			const attachments = request.variables.variables.filter(isImageVariableEntry);
+			if (attachments.length && !widget.input.attachmentModel.attachments.length) {
+				void widget.input.restoreAttachments(attachments).catch(onUnexpectedError);
+			}
+		}, 0);
 	}
 
 	private _findProject(coordinatorSessionId: unknown): ICloudProject | undefined {

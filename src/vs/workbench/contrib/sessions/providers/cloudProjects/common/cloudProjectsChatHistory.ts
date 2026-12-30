@@ -85,6 +85,7 @@ export interface ICloudProjectsCardContext {
 }
 
 export const CLOUD_PROJECTS_OPEN_SESSION_COMMAND = 'cloudProjects.chat.openSession';
+export const CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND = 'cloudProjects.chat.reviewProposal';
 export const CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND = 'cloudProjects.chat.openProjectSettings';
 
 /** A link that runs one of the commands above; only those are enabled in the card, so the link can't run anything else. */
@@ -96,13 +97,18 @@ function appendCommandLink(text: MarkdownString, label: string, command: string,
 /** A tool call as a card when it means more to the person than a tool row, otherwise as the ordinary tool row. */
 export function createCloudProjectsToolPart(tool: ICloudProjectMessage['tools'][number], context?: ICloudProjectsCardContext): IChatProgress {
 	const card = classifyCloudProjectsTool(tool);
-	const text = new MarkdownString(undefined, { isTrusted: { enabledCommands: [CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND] }, supportHtml: false });
+	const text = new MarkdownString(undefined, { isTrusted: { enabledCommands: [CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND, CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND] }, supportHtml: false });
 	const coordinator = context?.coordinatorSessionId;
 	switch (card.kind) {
 		case 'kit':
 			text.appendMarkdown('**').appendText(localize('cloudProjects.chat.kitTeam', "{0} team", card.kitName)).appendMarkdown('**');
 			for (const lane of card.lanes) {
 				text.appendMarkdown('\n- ').appendText(lane.title || lane.name);
+				// Apply is not offered: the Automations section sends proposals to be approved on GitHub.
+				if (coordinator && lane.proposalId) {
+					text.appendText(' ');
+					appendCommandLink(text, localize('cloudProjects.chat.reviewProposal', "Review"), CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND, [coordinator, lane.proposalId]);
+				}
 			}
 			return { kind: 'markdownContent', content: text };
 		case 'memoryUpdated':

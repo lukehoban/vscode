@@ -7,6 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectMessage, ICloudProjectToolCall } from '../../common/cloudProjects.js';
 import { groupCloudProjectMessagesIntoTurns, neutralizeExternalCloudProjectImages } from '../../common/cloudProjectsChat.js';
+import { createCloudProjectsToolPart } from '../../common/cloudProjectsChatHistory.js';
 import { classifyCloudProjectsTool, parseCloudProjectsRefusal } from '../../common/cloudProjectsToolCards.js';
 
 function tool(name: string, output: string | undefined, extra: Partial<ICloudProjectToolCall> = {}): ICloudProjectToolCall {
@@ -16,6 +17,15 @@ function tool(name: string, output: string | undefined, extra: Partial<ICloudPro
 suite('Cloud Projects tool cards', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('each lane of a team card has a Review link and the card has no Apply or Apply all', () => {
+		const part = createCloudProjectsToolPart(tool('factory_kit_propose', JSON.stringify({ kit: 'Web', lanes: [{ name: 'a', title: 'A', proposalId: 'p1' }, { name: 'b', proposalId: 'p2' }] })), { coordinatorSessionId: 'coord' });
+		const value = part.kind === 'markdownContent' ? part.content.value : '';
+		assert.deepStrictEqual({
+			reviews: value.match(/command:cloudProjects\.chat\.reviewProposal\?[^)]*/gu)?.map(link => decodeURIComponent(link.split('?')[1])),
+			apply: /apply/iu.test(value),
+		}, { reviews: ['["coord","p1"]', '["coord","p2"]'], apply: false });
+	});
 
 	test('a finished kit proposal becomes a team card of at most 32 lanes', () => {
 		const lanes = Array.from({ length: 40 }, (_, i) => ({ name: `n${i}`, title: `T${i}`, proposalId: `p${i}` }));
