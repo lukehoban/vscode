@@ -237,14 +237,14 @@ export const sessionsListConfigurationProperties = {
 		default: false,
 		scope: ConfigurationScope.APPLICATION,
 		tags: ['experimental'],
-		description: localize('sessions.cloudProjects.enabled', "Controls whether Cloud Projects are available in the Agents window."),
+		description: localize('sessions.cloudProjects.enabled', "Controls whether Cloud Projects, named groups of repositories worked on by a coordinator agent, are available in the Agents window. Cloud Projects needs VS Code for desktop and a signed-in GitHub account."),
 	},
 	[CLOUD_PROJECTS_USE_MOCK_SETTING]: {
 		type: 'boolean',
 		default: false,
 		scope: ConfigurationScope.APPLICATION,
 		included: false,
-		description: localize('sessions.cloudProjects.useMockProvider', "Uses local sample data for Cloud Projects instead of the service."),
+		description: localize('sessions.cloudProjects.useMockProvider', "Uses local sample data for Cloud Projects, including the coordinator chat, instead of the service. Only has an effect when Cloud Projects is enabled."),
 	},
 	[ENVIRONMENT_PICKER_SETTING]: {
 		type: 'boolean',
