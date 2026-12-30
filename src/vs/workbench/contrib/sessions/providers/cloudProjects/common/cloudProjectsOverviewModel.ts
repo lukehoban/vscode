@@ -66,6 +66,13 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	}
 
 	private _automationsReadAt = 0;
+	private _markedLooked = false;
+
+	/** Reads only the automations again, for the retry beside their error. */
+	async retryAutomations(): Promise<void> {
+		await this._readAutomations();
+		this._fireChange();
+	}
 
 	/** Reads the automations of the project. A failure keeps what was read before. */
 	private async _readAutomations(): Promise<void> {
@@ -189,8 +196,9 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 		await super.refresh();
 		await summaries;
 		this._fireChange();
-		if (this.status === CloudProjectsListStatus.Ready) {
-			// Opening the overview is what looks at it. The write never resumes a sandbox, and failing is harmless.
+		if (this.status === CloudProjectsListStatus.Ready && !this._markedLooked) {
+			// Opening the overview is what looks at it, once per open. The write never resumes a sandbox, and failing is harmless.
+			this._markedLooked = true;
 			this._provider.markLooked(this.project.projectId).catch(() => undefined);
 		}
 	}
@@ -241,7 +249,16 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	}
 
 	protected _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectOutput>> {
-		return this._provider.listOutputs(this.project.projectId, { limit: pageSize, cursor: page.cursor });
+		return this._provider.listOutputs(this.project.projectId, { limit: pageSize, cursor: page.cursor }).then(result => ({ ...result, items: result.items.map(output => this._resolveRepository(output)) }));
+	}
+
+	/** The service sends the id of the repository; its name comes from the repositories of the project. */
+	private _resolveRepository(output: ICloudProjectOutput): ICloudProjectOutput {
+		if (output.repository || !output.repositoryId) {
+			return output;
+		}
+		const repository = this.project.repositories.repositories.find(candidate => candidate.repositoryId === output.repositoryId)?.fullName;
+		return repository ? { ...output, repository, links: output.links.map(link => ({ ...link, repository: link.repository ?? repository })) } : output;
 	}
 
 	protected _key(item: ICloudProjectOutput): string {

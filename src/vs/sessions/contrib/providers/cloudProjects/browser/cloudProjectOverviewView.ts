@@ -25,7 +25,7 @@ import { getCloudProjectOpenPullRequests, getCloudProjectsPartialNotice } from '
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
-import { getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
+import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProjectOutputSource, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { appendIcon, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
@@ -200,7 +200,7 @@ export class CloudProjectOverviewView extends Disposable {
 		const section = appendSection(this._root, localize('cloudProjects.overview.automations', "Automations"));
 		const automations = model.automations;
 		if (!automations) {
-			this._renderInlineMessage(section, model.automationsFailed ? localize('cloudProjects.overview.automationsError', "Couldn't load automations.") : localize('cloudProjects.overview.automationsLoading', "Loading automations…"), model.automationsFailed, () => void model.refresh());
+			this._renderInlineMessage(section, model.automationsFailed ? localize('cloudProjects.overview.automationsError', "Couldn't load automations.") : localize('cloudProjects.overview.automationsLoading', "Loading automations…"), model.automationsFailed, () => void model.retryAutomations());
 			return;
 		}
 		const rows = getCloudProjectAutomationStrip(automations);
@@ -342,9 +342,9 @@ export class CloudProjectOverviewView extends Disposable {
 		const item = dom.append(list, dom.$('li.cloud-project-row'));
 		const text = dom.append(item, dom.$('span.cloud-project-row-text'));
 		dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(output.text)));
-		const when = relativeTime(output.createdAt);
-		if (when) {
-			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, when));
+		const detail = [describeCloudProjectOutputSource(output), relativeTime(output.createdAt)].filter((part): part is string => !!part).join(' · ');
+		if (detail) {
+			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, singleLine(detail)));
 		}
 		for (const link of output.links) {
 			this._renderLink(item, `output:${output.id}:${link.url}`, singleLine(getCloudProjectLinkLabel(link.url, link.title)), link.url);
