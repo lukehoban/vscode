@@ -14,6 +14,7 @@ import { IViewContainersRegistry, IViewsRegistry, Extensions as ViewContainerExt
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
+import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsInboxWorkers.contribution.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
 
