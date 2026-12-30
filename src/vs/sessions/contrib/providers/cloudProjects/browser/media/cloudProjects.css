@@ -63,3 +63,17 @@
 	cursor: pointer;
 	color: var(--vscode-textLink-foreground);
 }
+
+.cloud-projects-view .cloud-projects-row .action {
+	text-decoration: underline;
+}
+
+@media (forced-colors: active) {
+	.cloud-projects-view .cloud-projects-row .badge {
+		border: 1px solid CanvasText;
+	}
+
+	.cloud-projects-view .cloud-projects-row .action {
+		color: LinkText;
+	}
+}

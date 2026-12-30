@@ -46,7 +46,7 @@ export class CloudProjectWorkersView extends Disposable {
 		const coordinatorSessionId = _project.coordinator?.sessionId;
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');
-		this._content = dom.append(root, dom.$('.cp-content'));
+		this._content = dom.append(root, dom.$('.cp-content', { role: 'tabpanel' }));
 		if (!coordinatorSessionId) {
 			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.workers.noCoordinator', "This project has no coordinator yet, so it has no workers.")));
 			return;
@@ -84,6 +84,9 @@ export class CloudProjectWorkersView extends Disposable {
 			const tab = dom.append(this._tabs, dom.$('button.cp-tab', { type: 'button', role: 'tab', tabindex: view === model.view ? '0' : '-1' }, label));
 			tab.setAttribute('aria-selected', String(view === model.view));
 			tab.dataset.focusKey = `tab:${view}`;
+			if (view === model.view) {
+				this._content.setAttribute('aria-label', label);
+			}
 			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => { this._pendingFocus = `tab:${view}`; void model.setView(view); }));
 			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
 				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

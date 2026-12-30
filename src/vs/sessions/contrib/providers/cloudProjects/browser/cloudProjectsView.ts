@@ -27,6 +27,8 @@ import { IViewDescriptorService } from '../../../../../workbench/common/views.js
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { describeCloudProjectWorkerStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 
@@ -152,12 +154,13 @@ interface IPresentation {
 	readonly badge?: string;
 	readonly color?: string;
 	readonly dimmed?: boolean;
+	readonly ariaLabel?: string;
 }
 
 function getPresentation(element: CloudProjectsTreeElement): IPresentation {
 	switch (element.type) {
 		case 'message':
-			return { icon: element.icon ?? Codicon.info, label: element.text, dimmed: true };
+			return { icon: element.icon ?? Codicon.info, label: element.text, dimmed: true, ariaLabel: joinCloudProjectAriaLabel(element.text, describeCloudProjectRowAction(element.action?.label)) };
 		case 'group':
 			return { icon: element.shared ? Codicon.organization : Codicon.folderLibrary, label: element.label };
 		case 'project': {
@@ -168,16 +171,17 @@ function getPresentation(element: CloudProjectsTreeElement): IPresentation {
 				label: element.project.name,
 				description: condition === CloudProjectCondition.Stopped ? localize('cloudProjects.stopped', "Stopped") : undefined,
 				dimmed: condition === CloudProjectCondition.Stopped,
+				ariaLabel: joinCloudProjectAriaLabel(element.project.name, condition === CloudProjectCondition.Stopped ? localize('cloudProjects.stopped', "Stopped") : undefined),
 			};
 		}
 		case 'inbox':
-			return { icon: Codicon.inbox, label: localize('cloudProjects.inbox', "Inbox"), badge: element.count ? String(element.count) : undefined };
+			return { icon: Codicon.inbox, label: localize('cloudProjects.inbox', "Inbox"), badge: element.count ? String(element.count) : undefined, ariaLabel: joinCloudProjectAriaLabel(localize('cloudProjects.inbox', "Inbox"), describeCloudProjectInboxCount(element.count)) };
 		case 'section':
 			return { icon: element.icon, label: element.label };
 		case 'sessions':
 			return { icon: Codicon.commentDiscussion, label: localize('cloudProjects.sessions', "Sessions") };
 		case 'worker':
-			return { icon: Codicon.comment, label: element.worker.title, description: element.worker.status };
+			return { icon: Codicon.comment, label: element.worker.title, description: describeCloudProjectWorkerStatus(element.worker), ariaLabel: joinCloudProjectAriaLabel(element.worker.title, describeCloudProjectWorkerStatus(element.worker)) };
 	}
 }
 
@@ -311,7 +315,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			{
 				identityProvider: { getId: element => element.id },
 				accessibilityProvider: {
-					getAriaLabel: element => getPresentation(element).label,
+					getAriaLabel: element => { const presentation = getPresentation(element); return presentation.ariaLabel ?? presentation.label; },
 					getWidgetAriaLabel: () => localize('cloudProjects.treeAriaLabel', "Cloud Projects"),
 				},
 				keyboardNavigationLabelProvider: { getKeyboardNavigationLabel: element => getPresentation(element).label },
