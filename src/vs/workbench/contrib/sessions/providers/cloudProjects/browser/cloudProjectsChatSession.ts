@@ -492,32 +492,37 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		const entries = this._options.outbox.getEntries(this._options.sessionId);
 		const unsettled = entries.find(entry => entry.status === 'unknownOutcome');
 		if (unsettled) {
-			this._historyStatus.set({
+			this._setStatus({
 				kind: 'live',
 				message: localize('cloudProjects.chat.status.unknownOutcome', "Your message may not have been sent: its outcome is unknown. Checking with the service…"),
 				action: { label: localize('cloudProjects.chat.retry', "Retry"), run: () => this._retry(unsettled) },
-			}, undefined);
+			});
 			return;
 		}
 		const abandoned = entries.find(entry => entry.status === 'abandoned');
 		if (abandoned) {
-			this._historyStatus.set({
+			this._setStatus({
 				kind: 'live',
 				message: localize('cloudProjects.chat.status.abandoned', "Your message may not have been sent, and its outcome could not be confirmed."),
 				action: { label: localize('cloudProjects.chat.dismiss', "Dismiss"), run: async () => this._options.outbox.discard(abandoned.commandId) },
-			}, undefined);
+			});
 			return;
 		}
 		const failed = entries.find(entry => entry.status === 'failed' && entry.failure && entry.kind === CloudProjectsCommandKind.Send);
 		if (failed?.failure) {
-			this._historyStatus.set({
+			this._setStatus({
 				kind: 'live',
 				message: localize('cloudProjects.chat.status.sendFailed', "Your message was not sent. {0}", describeFailure(failed.failure)),
 				action: { label: localize('cloudProjects.chat.retry', "Retry"), run: () => this._retry(failed) },
-			}, undefined);
+			});
 			return;
 		}
-		this._historyStatus.set(this._describeState() ?? this._describeRefusal() ?? this._options.needsYou?.describe(), undefined);
+		this._setStatus(this._describeState() ?? this._describeRefusal() ?? this._options.needsYou?.describe());
+	}
+
+	/** What the chat says about itself is shown above the input of a chat that can be written to, not only in a read-only one. */
+	private _setStatus(status: IChatSessionHistoryStatus | undefined): void {
+		this._historyStatus.set(status && { ...status, alwaysShown: true }, undefined);
 	}
 
 	/** Tells the person when the coordinator's latest turn was refused for lack of autonomy. It goes away with the next turn. */
