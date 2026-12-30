@@ -370,12 +370,12 @@ export class CloudProjectsViewPane extends ViewPane {
 				element.action?.run();
 				break;
 			case 'project': {
-				this.actionsService.recordOpened(element.project);
 				if (element.shared) {
 					// A shared project has one conversation, addressed by the project.
 					this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.project.projectId, shared: true });
 					break;
 				}
+				this.actionsService.recordOpened(element.project);
 				const coordinatorSessionId = element.project.coordinator?.sessionId;
 				if (coordinatorSessionId) {
 					this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: coordinatorSessionId });

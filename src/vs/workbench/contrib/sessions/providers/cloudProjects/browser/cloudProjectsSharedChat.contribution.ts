@@ -16,7 +16,8 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../../
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
-import { IChatWidgetService } from '../../../../chat/browser/chat.js';
+import { IEditorService } from '../../../../../services/editor/common/editorService.js';
+import { closeCloudProjectsChatEditors } from './cloudProjectsChatEditors.js';
 import { IChatSession, IChatSessionsService } from '../../../../chat/common/chatSessionsService.js';
 import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constants.js';
 import { IChatAgentData, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
@@ -53,7 +54,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 		@ILogService private readonly _logService: ILogService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
-		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
+		@IEditorService private readonly _editorService: IEditorService,
 	) {
 		super();
 		this._update();
@@ -116,7 +117,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 							return error instanceof CloudProjectsApiError && (error.code === 'not_authorized' || error.status === 403 || error.status === 404 || error.status === 410) ? 'notShared' : undefined;
 						}
 					},
-					close: () => void this._chatWidgetService.getWidgetBySessionResource(sessionResource)?.clear(),
+					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),
 					pickRecovery: async () => undefined,
 					logService: this._logService,
 				});

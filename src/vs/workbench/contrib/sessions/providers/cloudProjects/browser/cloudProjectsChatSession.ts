@@ -69,6 +69,8 @@ export interface ICloudProjectsCoordinatorInfo {
 	readonly projectName?: string;
 }
 
+const projectGoneRetryMs = 30_000;
+
 /** Why the project of a conversation can no longer be read. */
 export type CloudProjectsProjectGoneReason = 'deleted' | 'notShared';
 
@@ -200,6 +202,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _isDisposed = false;
 	private _projectGone: CloudProjectsProjectGoneReason | undefined;
 	private _checkingProjectGone = false;
+	private _projectGoneCheckedAt: number | undefined;
 
 	private _pollFailures = 0;
 	private _retryAfterMs: number | undefined;
@@ -403,15 +406,18 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		this._updateStatus();
 	}
 
-	/** An unavailable conversation reads its project once to learn whether it was deleted or is no longer shared. */
+	/** An unavailable conversation reads its project when it becomes unavailable, and again at most every 30 s while that stays unanswered, to learn whether it was deleted or is no longer shared. */
 	private _checkProjectGone(): void {
 		if (this._state.kind !== 'unavailable') {
 			this._projectGone = undefined;
+			this._projectGoneCheckedAt = undefined;
 			return;
 		}
-		if (this._projectGone || this._checkingProjectGone || !this._options.checkProjectGone) {
+		const now = Date.now();
+		if (this._projectGone || this._checkingProjectGone || !this._options.checkProjectGone || this._projectGoneCheckedAt !== undefined && now - this._projectGoneCheckedAt < projectGoneRetryMs) {
 			return;
 		}
+		this._projectGoneCheckedAt = now;
 		this._checkingProjectGone = true;
 		this._options.checkProjectGone().then(reason => {
 			this._checkingProjectGone = false;

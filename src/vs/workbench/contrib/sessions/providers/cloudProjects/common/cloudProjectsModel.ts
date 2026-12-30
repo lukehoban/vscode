@@ -83,7 +83,7 @@ export class CloudProjectsModel extends Disposable {
 	private _state: CloudProjectsViewState = { kind: 'loading' };
 	private _generation = 0;
 	private _refreshing = false;
-	private readonly _knownCoordinatorSessionIds = new Set<string>();
+	private readonly _projectIdByCoordinator = new Map<string, string>();
 
 	constructor(private readonly management: () => ICloudProjectsManagement) {
 		super();
@@ -107,13 +107,12 @@ export class CloudProjectsModel extends Disposable {
 	}
 
 	/**
-	 * Whether the coordinator was listed earlier and a successful read no longer lists it, which means its project was deleted.
-	 * A failed read says nothing, and a session never listed as a coordinator (a worker, say) is never called deleted.
+	 * Whether the coordinator was listed earlier and a successful read no longer lists its project, which means the project was deleted.
+	 * A replaced coordinator keeps its project, a failed read says nothing, and a session never listed as a coordinator is never called deleted.
 	 */
 	isCoordinatorGone(coordinatorSessionId: string): boolean {
-		return this._state.kind === 'ready'
-			&& this._knownCoordinatorSessionIds.has(coordinatorSessionId)
-			&& !this._state.projects.some(project => project.coordinator?.sessionId === coordinatorSessionId);
+		const projectId = this._projectIdByCoordinator.get(coordinatorSessionId);
+		return this._state.kind === 'ready' && projectId !== undefined && !this._state.projects.some(project => project.projectId === projectId);
 	}
 
 	/** The loaded shared project with this identifier. */
@@ -130,7 +129,7 @@ export class CloudProjectsModel extends Disposable {
 		const generation = ++this._generation;
 		this._refreshing = true;
 		try {
-			await this._refresh(generation, options.showLoading);
+			await this._refresh(generation, options.showLoading, options.background === true);
 		} finally {
 			if (generation === this._generation) {
 				this._refreshing = false;
@@ -138,7 +137,7 @@ export class CloudProjectsModel extends Disposable {
 		}
 	}
 
-	private async _refresh(generation: number, showLoading: boolean | undefined): Promise<void> {
+	private async _refresh(generation: number, showLoading: boolean | undefined, background: boolean): Promise<void> {
 		if (showLoading) {
 			this._setState({ kind: 'loading' });
 		}
@@ -153,12 +152,17 @@ export class CloudProjectsModel extends Disposable {
 			return;
 		}
 		if (index.status === 'rejected') {
-			this._setState(this._toErrorState(index.reason));
+			const errorState = this._toErrorState(index.reason);
+			// A background read that fails for a passing reason keeps the list the person already has.
+			if (background && this._state.kind === 'ready' && errorState.kind === 'error') {
+				return;
+			}
+			this._setState(errorState);
 			return;
 		}
 		for (const project of index.value.projects) {
 			if (project.coordinator?.sessionId) {
-				this._knownCoordinatorSessionIds.add(project.coordinator.sessionId);
+				this._projectIdByCoordinator.set(project.coordinator.sessionId, project.projectId);
 			}
 		}
 		this._setState({

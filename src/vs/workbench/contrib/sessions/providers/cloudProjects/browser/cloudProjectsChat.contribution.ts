@@ -21,7 +21,8 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../../
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
-import { IChatWidgetService } from '../../../../chat/browser/chat.js';
+import { IEditorService } from '../../../../../services/editor/common/editorService.js';
+import { closeCloudProjectsChatEditors } from './cloudProjectsChatEditors.js';
 import { IChatSession, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem, IChatSessionsService } from '../../../../chat/common/chatSessionsService.js';
 import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constants.js';
 import { IChatAgentData, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
@@ -68,7 +69,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		@ILogService private readonly _logService: ILogService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
-		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
+		@IEditorService private readonly _editorService: IEditorService,
 		@IInstantiationService _instantiationService: IInstantiationService,
 	) {
 		super();
@@ -148,7 +149,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 						await model.refresh({ background: true });
 						return model.isCoordinatorGone(sessionId) ? 'deleted' : undefined;
 					},
-					close: () => void this._chatWidgetService.getWidgetBySessionResource(sessionResource)?.clear(),
+					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),
 					pickRecovery: recovery => this._pickRecovery(recovery),
 					logService: this._logService,
 				});

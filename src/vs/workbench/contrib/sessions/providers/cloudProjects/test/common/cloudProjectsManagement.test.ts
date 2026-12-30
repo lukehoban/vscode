@@ -179,6 +179,39 @@ suite('Cloud Projects model', () => {
 		assert.deepStrictEqual(results, [false, false, false, true, false]);
 	});
 
+	test('a replaced coordinator is not a deleted project', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const original = model.state.kind === 'ready' ? model.state.projects.find(p => p.coordinator?.sessionId) : undefined;
+		const list = management.listProjects.bind(management);
+		management.listProjects = async () => {
+			const index = await list();
+			return { ...index, projects: index.projects.map(p => p.projectId === original!.projectId ? { ...p, coordinator: { sessionId: 'replacement' } } : p) };
+		};
+		await model.refresh();
+		assert.deepStrictEqual([model.isCoordinatorGone(original!.coordinator!.sessionId!), model.isCoordinatorGone('replacement')], [false, false]);
+	});
+
+	test('a background refresh that fails for a passing reason keeps the list, but sign-out still shows', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const list = management.listProjects.bind(management);
+		const kinds: string[] = [];
+		for (const failure of [new Error('boom'), new CloudProjectsApiError('x', 'not_authorized', 403, false)]) {
+			management.listProjects = async () => { throw failure; };
+			await model.refresh({ background: true });
+			kinds.push(model.state.kind);
+			management.listProjects = list;
+			await model.refresh();
+		}
+		management.listProjects = async () => { throw new Error('boom'); };
+		await model.refresh();
+		kinds.push(model.state.kind);
+		assert.deepStrictEqual(kinds, ['ready', 'notAuthorized', 'error']);
+	});
+
 	test('reports signed-out and not-authorized states, and recovers on refresh', async () => {
 		const failing = new CloudProjectsMockManagement();
 		let failure: Error | undefined = new CloudProjectsApiError('x', 'not_signed_in', undefined, false);
