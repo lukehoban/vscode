@@ -55,8 +55,9 @@ suite('Cloud Projects tool cards', () => {
 			count: card.kind === 'kit' ? card.lanes.length : undefined,
 			first: card.kind === 'kit' ? card.lanes[0] : undefined,
 			running: classifyCloudProjectsTool(tool('factory_kit_propose', '{"kit":"Web","lanes":[]}', { status: 'running' })).kind,
+			noLanes: classifyCloudProjectsTool(tool('factory_kit_propose', '{"kit":"Web","lanes":[{"name":"no id"}]}')).kind,
 			malformed: classifyCloudProjectsTool(tool('factory_kit_propose', 'nope')).kind,
-		}, { kind: 'kit', kit: 'Web', count: 32, first: { name: 'n0', title: 'T0', proposalId: 'p0' }, running: 'ordinary', malformed: 'ordinary' });
+		}, { kind: 'kit', kit: 'Web', count: 32, first: { name: 'n0', title: 'T0', proposalId: 'p0' }, running: 'ordinary', noLanes: 'ordinary', malformed: 'ordinary' });
 	});
 
 	test('memory reads are hidden and a memory update is told once per turn', () => {

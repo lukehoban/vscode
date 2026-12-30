@@ -194,6 +194,10 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	get modelSelection(): ICloudProjectModelSelection | undefined { return this._snapshot?.modelSelection; }
 	get modelConfig(): ICloudProjectModelConfig | undefined { return this._snapshot?.modelConfig; }
+	get sessionStatus(): string | undefined { return this._snapshot?.session.status; }
+
+	/** What the model pickers show; the chat surface only offers a picker for an option the session has set. */
+	options: ReadonlyMap<string, string> | undefined;
 
 	private readonly _onDidChangeHistory = this._register(new Emitter<readonly IChatSessionHistoryItem[]>());
 	readonly onDidChangeHistory: Event<readonly IChatSessionHistoryItem[]> = this._onDidChangeHistory.event;
