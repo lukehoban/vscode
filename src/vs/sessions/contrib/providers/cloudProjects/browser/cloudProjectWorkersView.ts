@@ -13,7 +13,7 @@ import { ICloudProjectSessionSummary } from '../../../../../workbench/contrib/se
 import { CloudProjectsWriteOutcome } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsViewModelBase.js';
 import { CloudProjectsWorkersModel, CloudProjectsWorkersView } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersModel.js';
 import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
-import { appendButton, describeWriteOutcome, relativeTime, singleLine } from './cloudProjectInboxWorkersUtils.js';
+import { appendButton, captureFocus, describeWriteOutcome, relativeTime, restoreFocus, singleLine } from './cloudProjectInboxWorkersUtils.js';
 
 type WorkerEdit = { readonly sessionId: string; readonly mode: 'message' | 'rename' };
 
@@ -28,6 +28,9 @@ export class CloudProjectWorkersView extends Disposable {
 	private readonly _messages = new Map<string, string>();
 	private readonly _drafts = new Map<string, string>();
 	private readonly _collapsed = new Set<string>(['older']);
+	private readonly _root: HTMLElement;
+	private _renderedSignature: string | undefined;
+	private _pendingFocus: string | undefined;
 	private _edit: WorkerEdit | undefined;
 
 	constructor(
@@ -36,7 +39,7 @@ export class CloudProjectWorkersView extends Disposable {
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 	) {
 		super();
-		const root = dom.append(container, dom.$('.cloud-project-workers'));
+		const root = this._root = dom.append(container, dom.$('.cloud-project-workers'));
 		const header = dom.append(root, dom.$('.cp-header'));
 		dom.append(header, dom.$('h1.cp-title', undefined, localize('cloudProjects.workers.title', "Workers")));
 		dom.append(header, dom.$('.cp-project', undefined, _project.name));
@@ -44,7 +47,6 @@ export class CloudProjectWorkersView extends Disposable {
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');
 		this._content = dom.append(root, dom.$('.cp-content'));
-		this._content.setAttribute('aria-live', 'polite');
 		if (!coordinatorSessionId) {
 			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.workers.noCoordinator', "This project has no coordinator yet, so it has no workers.")));
 			return;
@@ -65,8 +67,15 @@ export class CloudProjectWorkersView extends Disposable {
 		if (!model) {
 			return;
 		}
-		const focused = dom.getActiveElement();
-		const focusKey = focused instanceof HTMLElement ? focused.dataset.focusKey : undefined;
+		const signature = JSON.stringify([
+			model.view, model.workers, model.loadError, model.loading, this._edit,
+			[...this._busy], [...this._messages], [...this._collapsed],
+		]);
+		if (signature === this._renderedSignature) {
+			return;
+		}
+		this._renderedSignature = signature;
+		const focus = captureFocus(this._root);
 		this._rowStore.clear();
 		dom.clearNode(this._tabs);
 		dom.clearNode(this._content);
@@ -75,11 +84,13 @@ export class CloudProjectWorkersView extends Disposable {
 			const tab = dom.append(this._tabs, dom.$('button.cp-tab', { type: 'button', role: 'tab', tabindex: view === model.view ? '0' : '-1' }, label));
 			tab.setAttribute('aria-selected', String(view === model.view));
 			tab.dataset.focusKey = `tab:${view}`;
-			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => void model.setView(view)));
+			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => { this._pendingFocus = `tab:${view}`; void model.setView(view); }));
 			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
 				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 					event.preventDefault();
-					void model.setView(view === 'active' ? 'archived' : 'active');
+					const next = view === 'active' ? 'archived' : 'active';
+					this._pendingFocus = `tab:${next}`;
+					void model.setView(next);
 				}
 			}));
 		}
@@ -111,13 +122,8 @@ export class CloudProjectWorkersView extends Disposable {
 		if (model.workers.length === 0 && !model.loadError && !model.loading) {
 			dom.append(this._content, dom.$('.cp-message', undefined, model.view === 'active' ? localize('cloudProjects.workers.empty', "No workers.") : localize('cloudProjects.workers.emptyArchived', "No archived workers.")));
 		}
-		if (focusKey) {
-			this._content.ownerDocument.querySelectorAll<HTMLElement>('[data-focus-key]').forEach(element => {
-				if (element.dataset.focusKey === focusKey && element !== dom.getActiveElement()) {
-					element.focus();
-				}
-			});
-		}
+		restoreFocus(this._root, this._pendingFocus ? { key: this._pendingFocus, selectionStart: null, selectionEnd: null } : focus);
+		this._pendingFocus = undefined;
 	}
 
 	private _renderList(parent: HTMLElement, workers: readonly ICloudProjectSessionSummary[]): void {
@@ -165,8 +171,8 @@ export class CloudProjectWorkersView extends Disposable {
 		if (mode === 'rename' && !this._drafts.has(`${worker.sessionId}:rename`)) {
 			this._drafts.set(`${worker.sessionId}:rename`, worker.title ?? '');
 		}
+		this._pendingFocus = `${worker.sessionId}:edit`;
 		this._render();
-		this._content.ownerDocument.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(`${worker.sessionId}:edit`)}"]`)?.focus();
 	}
 
 	private _renderEdit(element: HTMLElement, worker: ICloudProjectSessionSummary, mode: WorkerEdit['mode'], busy: boolean): void {

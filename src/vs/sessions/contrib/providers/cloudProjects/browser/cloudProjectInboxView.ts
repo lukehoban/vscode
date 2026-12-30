@@ -19,7 +19,7 @@ import {
 	describeCloudProjectInboxGroupBy, describeCloudProjectInboxKind, describeCloudProjectInboxSortBy, describeCloudProjectInboxSource, getCloudProjectSnoozePresets, groupCloudProjectInboxItems,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsInboxPresentation.js';
 import { CloudProjectsWriteOutcome } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsViewModelBase.js';
-import { appendButton, describeWriteOutcome, relativeTime, singleLine } from './cloudProjectInboxWorkersUtils.js';
+import { appendButton, captureFocus, describeWriteOutcome, relativeTime, restoreFocus, singleLine } from './cloudProjectInboxWorkersUtils.js';
 
 /** How often the summary is read while the view is visible. */
 const summaryRefreshMs = 2 * 60 * 1000;
@@ -43,6 +43,9 @@ export class CloudProjectInboxView extends Disposable {
 	private readonly _busy = new Set<string>();
 	private readonly _snoozeOpen = new Set<string>();
 	private readonly _newItems = new CloudProjectInboxNewItemTracker();
+	private readonly _root: HTMLElement;
+	private _renderedSignature: string | undefined;
+	private _pendingFocus: string | undefined;
 	private _tab: 'open' | 'history' = 'open';
 	private _groupBy: CloudProjectInboxGroupBy = 'type';
 	private _sortBy: CloudProjectInboxSortBy = 'priority';
@@ -60,7 +63,7 @@ export class CloudProjectInboxView extends Disposable {
 		this._snoozed = this._register(new CloudProjectsInboxModel(provider, _project.projectId));
 		this._history = this._register(new CloudProjectsInboxModel(provider, _project.projectId));
 
-		const root = dom.append(container, dom.$('.cloud-project-inbox'));
+		const root = this._root = dom.append(container, dom.$('.cloud-project-inbox'));
 		const header = dom.append(root, dom.$('.cp-header'));
 		dom.append(header, dom.$('h1.cp-title', undefined, localize('cloudProjects.inbox.title', "Inbox")));
 		dom.append(header, dom.$('.cp-project', undefined, _project.name));
@@ -72,7 +75,6 @@ export class CloudProjectInboxView extends Disposable {
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');
 		this._content = dom.append(root, dom.$('.cp-content'));
-		this._content.setAttribute('aria-live', 'polite');
 
 		for (const model of [this._open, this._snoozed, this._history]) {
 			this._register(model.onDidChange(() => this._render()));
@@ -127,8 +129,18 @@ export class CloudProjectInboxView extends Disposable {
 	//#region Rendering
 
 	private _render(): void {
-		const focused = dom.getActiveElement();
-		const focusKey = focused instanceof HTMLElement && this._content.contains(focused) || focused instanceof HTMLElement && this._tabs.contains(focused) ? focused.dataset.focusKey : undefined;
+		const signature = JSON.stringify([
+			this._tab, this._groupBy, this._sortBy,
+			this._open.items, this._snoozed.items, this._history.items,
+			this._open.loadError, this._snoozed.loadError, this._history.loadError,
+			this._open.hasMore, this._open.loading, this._history.loading, this._open.openCount,
+			[...this._busy], [...this._messages], [...this._snoozeOpen],
+		]);
+		if (signature === this._renderedSignature) {
+			return;
+		}
+		this._renderedSignature = signature;
+		const focus = captureFocus(this._root);
 		this._itemStore.clear();
 		dom.clearNode(this._tabs);
 		dom.clearNode(this._content);
@@ -138,13 +150,8 @@ export class CloudProjectInboxView extends Disposable {
 		} else {
 			this._renderHistory();
 		}
-		if (focusKey) {
-			this._content.ownerDocument.querySelectorAll<HTMLElement>('[data-focus-key]').forEach(element => {
-				if (element.dataset.focusKey === focusKey && element !== dom.getActiveElement()) {
-					element.focus();
-				}
-			});
-		}
+		restoreFocus(this._root, this._pendingFocus ? { key: this._pendingFocus, selectionStart: null, selectionEnd: null } : focus);
+		this._pendingFocus = undefined;
 	}
 
 	private _renderTabs(): void {
@@ -168,17 +175,20 @@ export class CloudProjectInboxView extends Disposable {
 
 	private async _selectTab(tab: 'open' | 'history'): Promise<void> {
 		this._tab = tab;
+		this._pendingFocus = `tab:${tab}`;
 		this._render();
 		if (tab === 'history') {
 			await this._history.setTab('resolved');
 		}
-		this._tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
 	}
 
 	private _renderOpen(): void {
 		const model = this._open;
 		if (model.loadError) {
 			dom.append(this._content, dom.$('.cp-message.error', { role: 'alert' }, localize('cloudProjects.inbox.loadError', "Couldn't load the inbox: {0}", singleLine(model.loadError))));
+		}
+		if (this._snoozed.loadError) {
+			dom.append(this._content, dom.$('.cp-message.error', { role: 'alert' }, localize('cloudProjects.inbox.snoozedError', "Couldn't load the snoozed items: {0}", singleLine(this._snoozed.loadError))));
 		}
 		const sections = groupCloudProjectInboxItems(model.items, this._snoozed.items, this._groupBy, this._sortBy);
 		for (const section of sections) {
@@ -239,7 +249,8 @@ export class CloudProjectInboxView extends Disposable {
 		dom.append(head, dom.$('h3.cp-item-title', undefined, title));
 		const meta = [describeCloudProjectInboxSource(item.source), item.repository, relativeTime(item.createdAt)].filter((part): part is string => !!part);
 		dom.append(element, dom.$('.cp-item-meta', undefined, meta.join(' · ')));
-		if (item.body) {
+		const isPermissionItem = getCloudProjectInboxPermission(item).isPermission;
+		if (item.body && !(isPermissionItem && item.requestText)) {
 			dom.append(element, dom.$('.cp-item-body', undefined, item.body.length > 1000 ? `${item.body.slice(0, 1000)}…` : item.body));
 		}
 		if (item.state === 'snoozed' && item.snoozedUntil) {

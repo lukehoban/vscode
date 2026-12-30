@@ -64,3 +64,44 @@ export function appendSection(parent: HTMLElement, title: string, className: str
 	section.setAttribute('aria-label', title);
 	return { section, heading };
 }
+
+/** Where the focus was inside a view that is about to be rebuilt. */
+export interface ICloudProjectFocusState {
+	readonly key: string;
+	readonly selectionStart: number | null;
+	readonly selectionEnd: number | null;
+}
+
+/** Remembers the focused control of `root` by its focus key, with the caret and selection of a text field. */
+export function captureFocus(root: HTMLElement): ICloudProjectFocusState | undefined {
+	const focused = dom.getActiveElement();
+	if (!(focused instanceof HTMLElement) || !root.contains(focused) || !focused.dataset.focusKey) {
+		return undefined;
+	}
+	const isText = focused instanceof HTMLInputElement && focused.type === 'text' || focused instanceof HTMLTextAreaElement;
+	return {
+		key: focused.dataset.focusKey,
+		selectionStart: isText ? focused.selectionStart : null,
+		selectionEnd: isText ? focused.selectionEnd : null,
+	};
+}
+
+/** Focuses the control with the given key again and puts the caret and selection back. */
+export function restoreFocus(root: HTMLElement, state: ICloudProjectFocusState | undefined): void {
+	if (!state) {
+		return;
+	}
+	for (const element of root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
+		if (element.dataset.focusKey === state.key) {
+			element.focus();
+			if (state.selectionStart !== null && (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
+				try {
+					element.setSelectionRange(state.selectionStart, state.selectionEnd ?? state.selectionStart);
+				} catch {
+					// Some input types have no selection.
+				}
+			}
+			return;
+		}
+	}
+}
