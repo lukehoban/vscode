@@ -6,7 +6,6 @@
 import { timeout, RunOnceScheduler } from '../../../../../../base/common/async.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
-import { MarkdownString } from '../../../../../../base/common/htmlContent.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { IObservable, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
@@ -38,7 +37,7 @@ import {
 import {
 	createCloudProjectsHistory,
 	createCloudProjectsMarkdown,
-	createCloudProjectsResponsePart,
+	getCloudProjectsToolProgress,
 	isCloudProjectsPermissionConfirmationData,
 } from '../common/cloudProjectsChatHistory.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
@@ -463,7 +462,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	/** Streams what the coordinator does after a send by polling, until its turn ends or the user cancels. */
 	private async _follow(baseline: ReadonlySet<string>, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<IChatAgentResult> {
 		const shownText = new Map<string, string>();
-		const shownTools = new Set<string>();
+		const shownTools = new Map<string, string>();
 		const startedAt = Date.now();
 		let sawActivity = false;
 		this._streamingSends++;
@@ -481,15 +480,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 								parts.push({ kind: 'markdownContent', content: createCloudProjectsMarkdown(delta) });
 							}
 						} else if (part.kind === 'tool') {
-							const rendered = createCloudProjectsResponsePart(part);
-							if (rendered.kind === 'toolInvocationSerialized' && rendered.isComplete) {
-								if (!shownTools.has(part.tool.id)) {
-									shownTools.add(part.tool.id);
-									parts.push({ kind: 'progressMessage', id: `tool:${part.tool.id}`, remove: true, content: new MarkdownString() }, rendered);
-								}
-							} else {
-								parts.push({ kind: 'progressMessage', id: `tool:${part.tool.id}`, content: new MarkdownString().appendText(part.tool.progressMessage ?? part.tool.name) });
-							}
+							parts.push(...getCloudProjectsToolProgress(shownTools, part.tool));
 						}
 					}
 				}

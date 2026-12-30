@@ -7,7 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectMessage, ICloudProjectSession } from '../../common/cloudProjects.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
-import { ICloudProjectsChatBackend, ICloudProjectsCommand } from '../../common/cloudProjectsChatApi.js';
+import { ICloudProjectsChatBackend, ICloudProjectsCommand, parseCloudProjectsModels } from '../../common/cloudProjectsChatApi.js';
 import {
 	canSendInCloudProjectsChatState,
 	classifyCloudProjectsSendFailure,
@@ -19,6 +19,7 @@ import {
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
 } from '../../common/cloudProjectsChat.js';
+import { getCloudProjectsToolProgress } from '../../common/cloudProjectsChatHistory.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../../common/cloudProjectsOutbox.js';
 
 function message(id: string, role: string, text: string, extra: Partial<ICloudProjectMessage> = {}): ICloudProjectMessage {
@@ -90,6 +91,37 @@ suite('Cloud Projects chat', () => {
 			getCloudProjectsStreamedDelta('Hel', 'Hello'),
 			getCloudProjectsStreamedDelta('Hello', 'Help'),
 		], [{ delta: 'lo', rewritten: false }, { delta: 'Help', rewritten: true }]);
+	});
+
+	test('reads the model catalog tolerantly', () => {
+		assert.deepStrictEqual([
+			parseCloudProjectsModels({ models: [{ id: 'a', displayName: 'Model A', description: 'd' }, { id: 'b' }, { name: 'no id' }, { id: 'a' }, 'c'] }),
+			parseCloudProjectsModels(['x']),
+			parseCloudProjectsModels({ models: 'nope' }),
+		], [
+			[{ id: 'a', name: 'Model A', description: 'd' }, { id: 'b', name: 'b', description: undefined }, { id: 'c', name: 'c', description: undefined }],
+			[{ id: 'x', name: 'x', description: undefined }],
+			[],
+		]);
+	});
+
+	test('running tool calls update in place and finish as a card', () => {
+		const shown = new Map<string, string>();
+		const tool = (status: string, progressMessage?: string) => ({ id: 't', name: 'Search', status, progressMessage });
+		const kinds = (status: string, progressMessage?: string) => getCloudProjectsToolProgress(shown, tool(status, progressMessage)).map(p => p.kind === 'progressMessage' ? `${p.kind}${p.remove ? ':remove' : ''}:${p.id}` : p.kind);
+		assert.deepStrictEqual([
+			kinds('running', 'Searching'),
+			kinds('running', 'Searching'),
+			kinds('running', 'Reading'),
+			kinds('completed'),
+			kinds('completed'),
+		], [
+			['progressMessage:tool:t'],
+			[],
+			['progressMessage:tool:t'],
+			['progressMessage:remove:tool:t', 'toolInvocationSerialized'],
+			[],
+		]);
 	});
 
 	suite('outbox', () => {
