@@ -509,18 +509,39 @@ export function parseCloudProjectsInboxSummary(value: unknown): ICloudProjectsIn
 
 //#region Settings and account
 
+/** The autonomy levels the service accepts for a project or a repository, from the least to the most autonomous. */
+export const cloudProjectAutonomyLevels = ['L1', 'L2', 'L3', 'L4', 'L5'] as const;
+
+/** How far the coordinator may change its own setup. The set is open: other values are kept as they are. */
+export const cloudProjectFactoryAutonomyLevels = ['propose', 'tune', 'self_manage'] as const;
+
 export interface ICloudProjectRepositoryAutonomy {
 	readonly repositoryId: string;
 	readonly fullName?: string;
-	readonly autonomy: string;
+	/** An autonomy level, or undefined when the repository follows the project. */
+	readonly autonomy?: string;
+	readonly factoryAutonomy?: string;
+	/** What applies to the repository after the project's level is taken into account. */
+	readonly effectiveAutonomy?: string;
+	readonly effectiveFactoryAutonomy?: string;
+	/** Sent back as `If-Match` exactly as read when this repository's autonomy is changed. */
+	readonly etag?: string;
 }
 
 export interface ICloudProjectSettings {
 	readonly stopped: boolean;
+	readonly autonomy?: string;
+	readonly factoryAutonomy?: string;
+	/** The level that applies, which may come from a default when the project has no saved value. */
+	readonly effectiveAutonomy?: string;
+	readonly effectiveFactoryAutonomy?: string;
+	/** Why the project cannot be changed: a sentence or an open set of codes. */
+	readonly readOnlyReason?: string;
 	readonly workerLimit?: number;
 	readonly memory?: string;
-	readonly repositories: readonly ICloudProjectRepositoryAutonomy[];
-	/** Opaque version used for optimistic concurrency, if the service supplies one. */
+	/** Undefined when the service does not report repositories, in which case their autonomy is not offered. */
+	readonly repositories: readonly ICloudProjectRepositoryAutonomy[] | undefined;
+	/** Sent back as `If-Match` exactly as read when the project's settings are changed. */
 	readonly version?: string;
 }
 
@@ -532,7 +553,19 @@ export interface ICloudProjectWorkerLimit {
 
 export interface ICloudProjectMemory {
 	readonly memory: string;
+	/** The most UTF-8 bytes the memory may hold. */
+	readonly maxBytes?: number;
+	/** Who last updated it: `owner` is the person and `coordinator` is the project's agent; the set is open. */
+	readonly updatedBy?: string;
 	readonly version?: string;
+}
+
+/** How many sessions of a project are running now. */
+export interface ICloudProjectRunning {
+	readonly running?: number;
+	readonly limit?: number;
+	/** True when the count may be lower than the real one. */
+	readonly partial: boolean;
 }
 
 export interface ICloudProjectStopState {
@@ -541,9 +574,19 @@ export interface ICloudProjectStopState {
 }
 
 export interface ICloudProjectsAccountSettings {
-	readonly defaultModelId?: string;
-	readonly defaultEnvironmentId?: string;
-	readonly version?: string;
+	/**
+	 * `notSetUp` when the service has no settings for the account yet, `incomplete` when a value or the etag is missing
+	 * or unreadable, so that saving could clear what is stored.
+	 */
+	readonly status: 'ready' | 'notSetUp' | 'incomplete';
+	/** The stored autonomy, which an update sends back unchanged. */
+	readonly autonomy?: string | null;
+	/** The most workers started per day; 0 means none. */
+	readonly dailyWorkerCap?: number;
+	/** The most items waiting for the person at once. */
+	readonly needsYouCap?: number;
+	/** Sent back in the body of the update as `expectedETag`. */
+	readonly etag?: string;
 }
 
 export interface ICloudProjectsUserGrant {
@@ -554,6 +597,19 @@ export interface ICloudProjectsUserGrant {
 export interface ICloudProjectsEnvironment {
 	readonly environmentId: string;
 	readonly name: string;
+	readonly enabled?: boolean;
+	/** `user-local`, `user-codespace` or another kind; the set is open. */
+	readonly kind?: string;
+	/** `online`, `offline` and so on; the set is open. */
+	readonly status?: string;
+}
+
+export interface ICloudProjectsEnvironments {
+	readonly environments: readonly ICloudProjectsEnvironment[];
+	/** Sent back as `expectedGeneration` when the enabled environments are changed. */
+	readonly generation?: number;
+	/** True when the service could not tell the status of the environments. */
+	readonly statusUnavailable?: boolean;
 }
 
 export interface ICloudProjectsModel {
@@ -562,21 +618,40 @@ export interface ICloudProjectsModel {
 }
 
 function parseVersion(record: Record<string, unknown> | undefined): string | undefined {
-	return asString(record?.version) ?? asString(record?.etag);
+	return asString(record?.etag) ?? asString(record?.version);
+}
+
+/** A limit that may be a plain number, null (no limit) or an object that holds it. */
+function parseLimit(value: unknown): number | undefined {
+	return num(value) ?? num(asRecord(value)?.limit);
 }
 
 export function parseCloudProjectSettings(value: unknown): ICloudProjectSettings {
 	const record = asRecord(value);
-	const repositories = parseCloudProjectsList(record?.repositories, ['repositories'], entry => {
-		const repository = asRecord(entry);
-		const repositoryId = asRepositoryId(repository?.repositoryId);
-		const autonomy = asString(repository?.autonomy);
-		return repositoryId && autonomy ? { repositoryId, fullName: asString(repository?.fullName), autonomy } : undefined;
-	});
+	const repositories = Array.isArray(record?.repositories)
+		? parseCloudProjectsList(record.repositories, [], entry => {
+			const repository = asRecord(entry);
+			const repositoryId = asRepositoryId(repository?.repositoryId) ?? asRepositoryId(repository?.id);
+			return repositoryId ? {
+				repositoryId,
+				fullName: asString(repository?.fullName),
+				autonomy: asString(repository?.autonomy),
+				factoryAutonomy: asString(repository?.factoryAutonomy),
+				effectiveAutonomy: asString(repository?.effectiveAutonomy),
+				effectiveFactoryAutonomy: asString(repository?.effectiveFactoryAutonomy),
+				etag: parseVersion(repository),
+			} : undefined;
+		})
+		: undefined;
 	return {
 		stopped: bool(record?.stopped) ?? false,
-		workerLimit: num(record?.workerLimit),
-		memory: text(record?.memory),
+		autonomy: asString(record?.autonomy),
+		factoryAutonomy: asString(record?.factoryAutonomy),
+		effectiveAutonomy: asString(record?.effectiveAutonomy) ?? asString(asRecord(record?.effective)?.autonomy),
+		effectiveFactoryAutonomy: asString(record?.effectiveFactoryAutonomy) ?? asString(asRecord(record?.effective)?.factoryAutonomy),
+		readOnlyReason: asString(record?.readOnlyReason),
+		workerLimit: parseLimit(record?.workerLimit),
+		memory: text(asRecord(record?.memory)?.text) ?? text(record?.memory),
 		repositories,
 		version: parseVersion(record),
 	};
@@ -584,12 +659,20 @@ export function parseCloudProjectSettings(value: unknown): ICloudProjectSettings
 
 export function parseCloudProjectWorkerLimit(value: unknown): ICloudProjectWorkerLimit {
 	const record = asRecord(value);
-	return { workerLimit: num(record?.workerLimit), maxWorkerLimit: num(record?.maxWorkerLimit) ?? num(record?.max), version: parseVersion(record) };
+	return { workerLimit: num(record?.limit) ?? parseLimit(record?.workerLimit), maxWorkerLimit: num(record?.maxLimit) ?? num(record?.maxWorkerLimit), version: parseVersion(record) };
 }
 
 export function parseCloudProjectMemory(value: unknown): ICloudProjectMemory {
 	const record = asRecord(value);
-	return { memory: text(record?.memory) ?? text(record?.content) ?? '', version: parseVersion(record) };
+	return { memory: text(record?.text) ?? text(record?.memory) ?? '', maxBytes: num(record?.maxBytes), updatedBy: asString(record?.updatedBy), version: parseVersion(record) };
+}
+
+/** Reads the number of running sessions, saying when it is only partial (at least that many). */
+export function parseCloudProjectRunning(value: unknown): ICloudProjectRunning {
+	const record = asRecord(value);
+	const workers = asRecord(record?.concurrentWorkers) ?? asRecord(record?.workers);
+	const running = num(workers?.running) ?? num(record?.running) ?? num(record?.runningSessions);
+	return { running, limit: num(workers?.limit) ?? num(record?.workerLimit), partial: bool(workers?.partial) ?? bool(record?.partial) ?? false };
 }
 
 export function parseCloudProjectStopState(value: unknown): ICloudProjectStopState {
@@ -597,13 +680,19 @@ export function parseCloudProjectStopState(value: unknown): ICloudProjectStopSta
 	return { stopped: bool(record?.stopped) ?? false, stoppedAt: asString(record?.stoppedAt) };
 }
 
+/** Reads the answer for the account. The settings are in `settings`; without them nothing is set up yet. */
 export function parseCloudProjectsAccountSettings(value: unknown): ICloudProjectsAccountSettings {
 	const record = asRecord(value);
-	return {
-		defaultModelId: asString(record?.defaultModelId) ?? asString(record?.defaultModel),
-		defaultEnvironmentId: asString(record?.defaultEnvironmentId) ?? asString(record?.defaultEnvironment),
-		version: parseVersion(record),
-	};
+	const stored = asRecord(record?.settings);
+	if (!stored) {
+		return { status: 'notSetUp' };
+	}
+	const dailyWorkerCap = num(stored.dailyWorkerCap);
+	const needsYouCap = num(stored.needsYouCap);
+	const etag = parseVersion(record) ?? parseVersion(stored);
+	const autonomy = stored.autonomy === null ? null : asString(stored.autonomy);
+	const readable = dailyWorkerCap !== undefined && needsYouCap !== undefined && !!etag && (stored.autonomy === undefined || stored.autonomy === null || autonomy !== undefined);
+	return { status: readable ? 'ready' : 'incomplete', autonomy, dailyWorkerCap, needsYouCap, etag };
 }
 
 export function parseCloudProjectsUserGrant(value: unknown): ICloudProjectsUserGrant {
@@ -611,12 +700,14 @@ export function parseCloudProjectsUserGrant(value: unknown): ICloudProjectsUserG
 	return { granted: bool(record?.granted) ?? false, scopes: stringList(record?.scopes) };
 }
 
-export function parseCloudProjectsEnvironments(value: unknown): readonly ICloudProjectsEnvironment[] {
-	return parseCloudProjectsList(value, ['environments', 'items'], entry => {
-		const record = asRecord(entry);
-		const environmentId = asString(record?.environmentId) ?? asString(record?.id);
-		return environmentId ? { environmentId, name: title(record?.name) ?? environmentId } : undefined;
+export function parseCloudProjectsEnvironments(value: unknown): ICloudProjectsEnvironments {
+	const record = asRecord(value);
+	const environments = parseCloudProjectsList(value, ['environments', 'items'], entry => {
+		const item = asRecord(entry);
+		const environmentId = asString(item?.environmentId) ?? asString(item?.id);
+		return environmentId ? { environmentId, name: title(item?.name) ?? environmentId, enabled: bool(item?.enabled), kind: asString(item?.kind), status: asString(item?.status) } : undefined;
 	});
+	return { environments, generation: num(record?.generation), statusUnavailable: bool(record?.statusUnavailable) };
 }
 
 export function parseCloudProjectsModels(value: unknown): readonly ICloudProjectsModel[] {

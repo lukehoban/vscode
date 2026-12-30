@@ -93,5 +93,6 @@ export const cloudProjectsPaths = {
 	// Account
 	userGrant: () => 'user/grant',
 	environments: () => 'environments',
+	enabledEnvironments: () => 'environments/enabled',
 	copilotModels: () => 'copilot-models',
 } as const;

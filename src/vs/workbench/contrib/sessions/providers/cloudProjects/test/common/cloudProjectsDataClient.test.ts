@@ -29,6 +29,7 @@ interface IRecordedRequest {
 	readonly method: string;
 	readonly url: string;
 	readonly body: unknown;
+	readonly headers?: Readonly<Record<string, string>>;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -38,7 +39,7 @@ function json(body: unknown, status = 200): Response {
 function createClient(respond: (request: IRecordedRequest, requests: IRecordedRequest[]) => Response | Promise<Response>, delays: number[] = []) {
 	const requests: IRecordedRequest[] = [];
 	const fetcher: CloudProjectsFetch = async (input, init) => {
-		const request: IRecordedRequest = { method: init?.method ?? 'GET', url: String(input).replace('https://api.github.com/takeoff/api/v1/', ''), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+		const request: IRecordedRequest = { method: init?.method ?? 'GET', url: String(input).replace('https://api.github.com/takeoff/api/v1/', ''), body: init?.body ? JSON.parse(String(init.body)) : undefined, headers: Object.fromEntries(new Headers(init?.headers).entries()) };
 		requests.push(request);
 		return respond(request, requests);
 	};
@@ -79,7 +80,8 @@ suite('Cloud Projects data layer', () => {
 
 	test('settings accept string or numeric repository identifiers', () => {
 		assert.deepStrictEqual(parseCloudProjectSettings({ stopped: true, workerLimit: 2, repositories: [{ repositoryId: 1, autonomy: 'full' }, { repositoryId: '2' }], etag: 'v3' }), {
-			stopped: true, workerLimit: 2, memory: undefined, repositories: [{ repositoryId: '1', fullName: undefined, autonomy: 'full' }], version: 'v3',
+			stopped: true, autonomy: undefined, factoryAutonomy: undefined, effectiveAutonomy: undefined, effectiveFactoryAutonomy: undefined, readOnlyReason: undefined, workerLimit: 2, memory: undefined,
+			repositories: [{ repositoryId: '1', fullName: undefined, autonomy: 'full', factoryAutonomy: undefined, effectiveAutonomy: undefined, effectiveFactoryAutonomy: undefined, etag: undefined }, { repositoryId: '2', fullName: undefined, autonomy: undefined, factoryAutonomy: undefined, effectiveAutonomy: undefined, effectiveFactoryAutonomy: undefined, etag: undefined }], version: 'v3',
 		});
 	});
 
@@ -133,7 +135,27 @@ suite('Cloud Projects data layer', () => {
 		const { client, requests } = createClient(() => json({ runId: 'r' }));
 		await client.setWorkerLimit('p', 4, { version: 'v9', commandId: 'c' });
 		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body]), [
-			['PUT', 'projects/p/worker-limit', { commandId: 'c', workerLimit: 4 }],
+			['PUT', 'projects/p/worker-limit', { commandId: 'c', limit: 4 }],
+		]);
+	});
+
+	test('settings writes send the contract bodies and If-Match only when there is a version', async () => {
+		const { client, requests } = createClient(() => json({}));
+		await client.setMemory('p', 'notes', { version: 'm1', commandId: 'c1' });
+		await client.setMemory('p', 'notes', { version: '', commandId: 'c1' });
+		await client.setMemory('p', 'notes', { version: '"q"', commandId: 'c1' });
+		await client.setProjectAutonomy('p', { autonomy: 'L3', factoryAutonomy: null }, { version: 'v1', commandId: 'c2' });
+		await client.setRepositoryAutonomy('p', 'r', { autonomy: 'L2' }, { version: 'r1', commandId: 'c3' });
+		await client.setAccountSettings({ dailyWorkerCap: 5, needsYouCap: 2 }, { commandId: 'c4' });
+		await client.setEnabledEnvironments(['e1'], 4);
+		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body, request.headers?.['if-match']]), [
+			['PUT', 'projects/p/memory', { commandId: 'c1', text: 'notes' }, '"m1"'],
+			['PUT', 'projects/p/memory', { commandId: 'c1', text: 'notes' }, undefined],
+			['PUT', 'projects/p/memory', { commandId: 'c1', text: 'notes' }, '"q"'],
+			['PUT', 'projects/p/settings', { commandId: 'c2', autonomy: 'L3', factoryAutonomy: null }, '"v1"'],
+			['PUT', 'projects/p/repositories/r/autonomy', { commandId: 'c3', autonomy: 'L2' }, '"r1"'],
+			['PUT', 'settings', { commandId: 'c4', expectedETag: '', dailyWorkerCap: 5, needsYouCap: 2 }, undefined],
+			['PUT', 'environments/enabled', { expectedGeneration: 4, ids: ['e1'] }, undefined],
 		]);
 	});
 

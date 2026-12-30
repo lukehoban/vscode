@@ -11,6 +11,7 @@ import { createDecorator } from '../../../../../platform/instantiation/common/in
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
+import { getCloudProjectAutonomyOptions } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { cloudProjectIcon, CloudProjectAutonomy, getCloudProjectIconChoices, ICloudProjectsManagement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
@@ -98,11 +99,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!repositories?.length) {
 			return;
 		}
-		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: CloudProjectAutonomy }>([
-			{ label: localize('cloudProjects.autonomy.review', "Review"), description: localize('cloudProjects.autonomy.review.description', "The coordinator asks for review before it acts."), value: CloudProjectAutonomy.Review },
-			{ label: localize('cloudProjects.autonomy.balanced', "Balanced"), description: localize('cloudProjects.autonomy.balanced.description', "The coordinator starts routine work and asks about the rest."), value: CloudProjectAutonomy.Balanced },
-			{ label: localize('cloudProjects.autonomy.autonomous', "Autonomous"), description: localize('cloudProjects.autonomy.autonomous.description', "The coordinator starts work on its own."), value: CloudProjectAutonomy.Autonomous },
-		], { title: localize('cloudProjects.create.autonomy', "How Much Should the Coordinator Do on Its Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently the coordinator acts") });
+		const autonomy = await this.quickInputService.pick<IQuickPickItem & { value: CloudProjectAutonomy }>(getCloudProjectAutonomyOptions().map(option => ({ label: option.label, value: option.value as CloudProjectAutonomy })), { title: localize('cloudProjects.create.autonomy', "How Much Should the Coordinator Do on Its Own?"), placeHolder: localize('cloudProjects.create.autonomy.placeholder', "Select how independently the coordinator acts") });
 		if (!autonomy) {
 			return;
 		}
