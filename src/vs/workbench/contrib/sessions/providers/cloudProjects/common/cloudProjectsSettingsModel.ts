@@ -25,7 +25,7 @@ import { CloudProjectsWriteResult, CloudProjectsWriteStatus, ICloudProjectsWrite
 export const CLOUD_PROJECT_MEMORY_MAX_LENGTH = 20000;
 
 /** The autonomy levels offered when the service does not supply its own. */
-export const cloudProjectAutonomyChoices: readonly string[] = [CloudProjectAutonomy.Supervised, CloudProjectAutonomy.Balanced, CloudProjectAutonomy.Autonomous];
+export const cloudProjectAutonomyChoices: readonly string[] = [CloudProjectAutonomy.Review, CloudProjectAutonomy.Balanced, CloudProjectAutonomy.Autonomous];
 
 /** The reasons a view of settings has nothing to show. */
 export type CloudProjectsSettingsFailure =

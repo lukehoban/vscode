@@ -35,7 +35,7 @@ import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
 
 function autonomyLabel(autonomy: string): string {
 	switch (autonomy) {
-		case CloudProjectAutonomy.Supervised: return localize('cloudProjects.settings.autonomy.supervised', "Supervised");
+		case CloudProjectAutonomy.Review: return localize('cloudProjects.settings.autonomy.review', "Review");
 		case CloudProjectAutonomy.Balanced: return localize('cloudProjects.settings.autonomy.balanced', "Balanced");
 		case CloudProjectAutonomy.Autonomous: return localize('cloudProjects.settings.autonomy.autonomous', "Autonomous");
 		default: return autonomy;
