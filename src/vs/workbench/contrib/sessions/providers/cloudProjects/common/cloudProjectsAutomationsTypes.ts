@@ -74,6 +74,14 @@ export interface ICloudProjectAutomationRun {
 	readonly blocked: boolean;
 }
 
+/** Something a run produced. Only the fields this client can show are read; the text and title are untrusted. */
+export interface ICloudProjectAutomationRunOutput {
+	readonly kind?: string;
+	readonly title: string;
+	readonly url?: string;
+	readonly text?: string;
+}
+
 export interface ICloudProjectAutomationRunsPage {
 	readonly runs: readonly ICloudProjectAutomationRun[];
 	/** `false` when the history stopped early and more exists. */
@@ -245,6 +253,27 @@ export function parseCloudProjectAutomationRun(value: unknown): ICloudProjectAut
 		code: text(record.code, maxName),
 		blocked: record.blocked === true || state === 'blocked',
 	};
+}
+
+const maxRunOutputs = 50;
+
+/** Reads the outputs of a run. A body without an `items` list is not an answer, so it is `undefined` rather than "no outputs". */
+export function parseCloudProjectAutomationRunOutputs(value: unknown): { readonly outputs: readonly ICloudProjectAutomationRunOutput[]; readonly truncated: boolean } | undefined {
+	const items = asRecord(value)?.items;
+	if (!Array.isArray(items)) {
+		return undefined;
+	}
+	const outputs = items.flatMap((item): ICloudProjectAutomationRunOutput[] => {
+		const record = asRecord(item);
+		const title = text(record?.title, maxName) ?? text(record?.name, maxName);
+		const url = asString(record?.url);
+		const body = text(record?.text, 2000) ?? text(record?.summary, 2000);
+		if (!record || (!title && !url && !body)) {
+			return [];
+		}
+		return [{ kind: text(record.kind, 100) ?? text(record.type, 100), title: title ?? url ?? '', url: url && /^https:\/\//i.test(url) ? url : undefined, text: body }];
+	});
+	return { outputs: outputs.slice(0, maxRunOutputs), truncated: outputs.length > maxRunOutputs };
 }
 
 export function parseCloudProjectAutomationStopResult(value: unknown): ICloudProjectAutomationStopResult {
