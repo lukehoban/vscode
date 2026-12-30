@@ -294,6 +294,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
 		const conclusionChoices = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { multiple: 'true', 'aria-label': localize('cloudProjects.automations.form.conclusionChoices', "Conclusions") }));
+		const conclusionsHint = dom.append(picker, dom.$('.form-hint'));
 		const labels = this._register(new InputBox(picker, this._contextViewService, {
 			ariaLabel: localize('cloudProjects.automations.form.labels', "Labels, separated by commas"),
 			placeholder: localize('cloudProjects.automations.form.labelsPlaceholder', "Only for these labels, separated by commas (optional)"),
@@ -335,6 +336,14 @@ export class CloudProjectAutomationForm extends Disposable {
 				dom.append(conclusionChoices, dom.$<HTMLOptionElement>('option', { value: choice }, sanitizeCloudProjectsText(choice, 100)));
 			}
 			conclusionChoices.style.display = needsConclusions && hasChoices ? '' : 'none';
+			const conclusionsRequired = joined === 'workflow_run.completed';
+			const conclusionsText = conclusionsRequired
+				? localize('cloudProjects.automations.form.conclusionsRequired', "Conclusions (required): choose at least one")
+				: localize('cloudProjects.automations.form.conclusionsOptional', "Conclusions (optional): leave empty to run for any conclusion");
+			conclusionsHint.textContent = conclusionsText;
+			conclusionsHint.style.display = needsConclusions ? '' : 'none';
+			conclusions.setAriaLabel(conclusionsText);
+			conclusionChoices.setAttribute('aria-label', conclusionsText);
 			labels.element.style.display = entry.event === 'issues' || entry.event === 'pull_request' ? (['labeled', 'unlabeled'].includes(actionSelect.value) ? '' : 'none') : 'none';
 			draftSelect.style.display = entry.event === 'pull_request' ? '' : 'none';
 			const itemLabelsOffered = supportsCloudProjectItemLabels(joined);
