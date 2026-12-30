@@ -15,6 +15,10 @@ export const enum CloudProjectsListStatus {
 	Ready = 'ready',
 	/** The signed-in user cannot read this project. */
 	NoAccess = 'noAccess',
+	/** There is no signed-in GitHub account. */
+	SignedOut = 'signedOut',
+	/** The list could not be reached after repeated attempts; shown as unavailable with a retry. */
+	Unavailable = 'unavailable',
 	/** The project no longer exists. */
 	NotFound = 'notFound',
 	/** Loading failed; the user can retry. The reason is not shown because it may hold service text. */
@@ -60,9 +64,23 @@ export abstract class CloudProjectsPagedModel<T> extends Disposable {
 		return this._loadMoreFailed;
 	}
 
+	protected _fireChange(): void {
+		this._onDidChange.fire();
+	}
+
 	protected abstract _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<T>>;
 
 	protected abstract _key(item: T): string;
+
+	/** Maps a failure to the state shown. Unknown failures are generic errors, since their codes may be specific to a client. */
+	protected _toStatus(error: unknown): CloudProjectsListStatus {
+		switch (classifyCloudProjectsError(error)) {
+			case CloudProjectErrorKind.SignedOut: return CloudProjectsListStatus.SignedOut;
+			case CloudProjectErrorKind.NotAuthorized: return CloudProjectsListStatus.NoAccess;
+			case CloudProjectErrorKind.NotFound: return CloudProjectsListStatus.NotFound;
+			default: return CloudProjectsListStatus.Error;
+		}
+	}
 
 	/** Loads the first page again, discarding every loaded page. */
 	async refresh(): Promise<void> {
@@ -86,7 +104,7 @@ export abstract class CloudProjectsPagedModel<T> extends Disposable {
 			if (generation !== this._generation) {
 				return;
 			}
-			this._status = toListStatus(error);
+			this._status = this._toStatus(error);
 			this._items = [];
 			this._nextCursor = undefined;
 			this._pagesLoaded = 0;
@@ -172,12 +190,4 @@ function dedupe<T>(items: readonly T[], key: (item: T) => string): readonly T[] 
 		seen.add(id);
 		return true;
 	});
-}
-
-function toListStatus(error: unknown): CloudProjectsListStatus {
-	switch (classifyCloudProjectsError(error)) {
-		case CloudProjectErrorKind.NotAuthorized: return CloudProjectsListStatus.NoAccess;
-		case CloudProjectErrorKind.NotFound: return CloudProjectsListStatus.NotFound;
-		default: return CloudProjectsListStatus.Error;
-	}
 }

@@ -43,8 +43,16 @@ export const cloudProjectsPaths = {
 	inboxSnooze: (itemId: string) => `inbox/${segment(itemId)}/snooze`,
 
 	// Overview and library
-	activity: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/activity`, { ...page }),
-	outputs: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/outputs`, { ...page }),
+	projectState: (projectId: string) => `projects/${segment(projectId)}/state`,
+	projectCapacity: (projectId: string) => `projects/${segment(projectId)}/capacity`,
+	projectDigest: (projectId: string, since?: string) => withQuery(`projects/${segment(projectId)}/digest`, { since }),
+	/** The service does not accept an order together with the merge kind, so that combination never sends one. */
+	projectReceipts: (projectId: string, params: { readonly kind?: string; readonly order?: 'asc' | 'desc'; readonly limit?: number; readonly cursor?: string } = {}) =>
+		withQuery(`projects/${segment(projectId)}/receipts`, { ...params, order: params.kind === 'merge' ? undefined : params.order }),
+	projectLooked: (projectId: string) => `projects/${segment(projectId)}/looked`,
+	projectArtifacts: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/artifacts`, { ...page }),
+	/** Downloads are not scoped to a project. */
+	artifact: (tag: string, name: string, etag?: string) => withQuery('artifacts', { tag, name, etag }),
 
 	// Automations are scoped to a repository; a project lists them for each of its repositories.
 	automations: (repositoryId: string, params: { readonly state?: 'live' | 'deleted'; readonly limit?: number; readonly cursor?: string } = {}) =>

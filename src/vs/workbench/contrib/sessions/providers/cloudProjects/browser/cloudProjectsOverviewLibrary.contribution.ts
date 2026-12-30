@@ -11,20 +11,21 @@ import { fromNow } from '../../../../../../base/common/date.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { localize } from '../../../../../../nls.js';
-import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
-import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { VSBuffer } from '../../../../../../base/common/buffer.js';
+import { URI } from '../../../../../../base/common/uri.js';
+import { IFileDialogService } from '../../../../../../platform/dialogs/common/dialogs.js';
+import { IFileService } from '../../../../../../platform/files/common/files.js';
 import { IOpenerService } from '../../../../../../platform/opener/common/opener.js';
 import { IQuickInputService, IQuickPickItem, IQuickPickSeparator } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
-import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
-import { CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
+import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { ICloudProject } from '../common/cloudProjects.js';
-import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
-import { CloudProjectsDataClient, ICloudProjectsDataProvider } from '../common/cloudProjectsDataClient.js';
-import { ICloudProjectActivityRow, ICloudProjectLibraryItem, ICloudProjectLinkedItem, sanitizeGitHubUrl } from '../common/cloudProjectsDataModels.js';
-import { CloudProjectsMockDataClient } from '../common/cloudProjectsMockDataClient.js';
+import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
+import { sanitizeGitHubUrl } from '../common/cloudProjectsDataModels.js';
+import { CloudProjectArtifactPresentation, ICloudProjectArtifact, ICloudProjectLink, ICloudProjectReceipt } from '../common/cloudProjectsOverviewTypes.js';
 import { CloudProjectCondition } from '../common/cloudProjectsModel.js';
 import { CloudProjectsLibraryModel, CloudProjectsOverviewModel } from '../common/cloudProjectsOverviewModel.js';
+import { ICloudProjectOverviewProvider } from '../common/cloudProjectsOverviewClient.js';
 import { CloudProjectsListStatus, CloudProjectsPagedModel } from '../common/cloudProjectsPagedModel.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
 
@@ -38,6 +39,7 @@ const MAX_LABEL_LENGTH = 200;
 type Target =
 	| { readonly kind: 'url'; readonly url: string }
 	| { readonly kind: 'session'; readonly sessionId: string }
+	| { readonly kind: 'artifact'; readonly artifact: ICloudProjectArtifact }
 	| { readonly kind: 'retry' }
 	| { readonly kind: 'more' };
 
@@ -71,6 +73,8 @@ function formatBytes(bytes: number): string {
 function statusMessage(status: CloudProjectsListStatus, loading: string, error: string): string | undefined {
 	switch (status) {
 		case CloudProjectsListStatus.Loading: return loading;
+		case CloudProjectsListStatus.SignedOut: return localize('cloudProjects.signedOut', "Sign in to GitHub to see this project.");
+		case CloudProjectsListStatus.Unavailable: return localize('cloudProjects.unavailable', "Library unavailable. Try again in a moment.");
 		case CloudProjectsListStatus.NoAccess: return localize('cloudProjects.noAccess', "You don't have access to this project.");
 		case CloudProjectsListStatus.NotFound: return localize('cloudProjects.notFound', "This project no longer exists.");
 		case CloudProjectsListStatus.Error: return error;
@@ -78,7 +82,7 @@ function statusMessage(status: CloudProjectsListStatus, loading: string, error: 
 	}
 }
 
-function linkedItemLabel(link: ICloudProjectLinkedItem): string {
+function linkedItemLabel(link: ICloudProjectLink): string {
 	const reference = link.number !== undefined ? `#${link.number}` : undefined;
 	const text = [reference, link.title && singleLine(link.title)].filter(Boolean).join(' ');
 	return text || link.url;
@@ -103,7 +107,7 @@ function pushState(items: ListItem[], model: CloudProjectsPagedModel<unknown>, l
 	const message = statusMessage(model.status, loading, error);
 	if (message) {
 		items.push({ id: 'status', label: message, alwaysShow: true, iconClass: ThemeIcon.asClassName(model.status === CloudProjectsListStatus.Loading ? ThemeIcon.modify(Codicon.loading, 'spin') : Codicon.info) });
-		if (model.status === CloudProjectsListStatus.Error) {
+		if (model.status === CloudProjectsListStatus.Error || model.status === CloudProjectsListStatus.Unavailable || model.status === CloudProjectsListStatus.SignedOut) {
 			items.push({ id: 'retry', label: localize('cloudProjects.retry', "Retry"), iconClass: ThemeIcon.asClassName(Codicon.refresh), alwaysShow: true, target: { kind: 'retry' } });
 		}
 		return true;
@@ -127,9 +131,9 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 
 	constructor(
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
-		@IConfigurationService private readonly _configurationService: IConfigurationService,
-		@IAuthenticationService private readonly _authenticationService: IAuthenticationService,
-		@IDefaultAccountService private readonly _defaultAccountService: IDefaultAccountService,
+		@IEditorService private readonly _editorService: IEditorService,
+		@IFileDialogService private readonly _fileDialogService: IFileDialogService,
+		@IFileService private readonly _fileService: IFileService,
 		@IQuickInputService private readonly _quickInputService: IQuickInputService,
 		@IOpenerService private readonly _openerService: IOpenerService,
 	) {
@@ -157,15 +161,9 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 		}));
 	}
 
-	private _getProvider(): ICloudProjectsDataProvider {
-		return this._configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING) === true
-			? new CloudProjectsMockDataClient()
-			: new CloudProjectsDataClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService)));
-	}
-
-	private _present<M extends CloudProjectsPagedModel<unknown>>(project: ICloudProject, title: string, createModel: (provider: ICloudProjectsDataProvider) => M, buildItems: (model: M) => ListItem[]): void {
+	private _present<M extends CloudProjectsPagedModel<unknown>>(project: ICloudProject, title: string, createModel: (provider: ICloudProjectOverviewProvider) => M, buildItems: (model: M) => ListItem[]): void {
 		const store = new DisposableStore();
-		const model = store.add(createModel(this._getProvider()));
+		const model = store.add(createModel(this._cloudProjectsService.overview));
 		const quickPick = store.add(this._quickInputService.createQuickPick<ITargetItem>({ useSeparators: true }));
 		quickPick.title = title;
 		quickPick.placeholder = title;
@@ -228,6 +226,9 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 				}
 				return;
 			}
+			case 'artifact':
+				await this._openArtifact(target.artifact);
+				return;
 			case 'session':
 				// Opening shows the conversation only; the sandbox starts when the user sends input.
 				this._cloudProjectsService.requestOpenSession({ project, sessionId: target.sessionId });
@@ -246,6 +247,15 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 			case CloudProjectCondition.CoordinatorPending:
 				items.push({ id: 'condition', label: localize('cloudProjects.overview.coordinatorPending', "The coordinator has not started yet. Activity appears once it does."), iconClass: ThemeIcon.asClassName(Codicon.clock), alwaysShow: true });
 				break;
+		}
+		if (model.capacity?.atCapacity) {
+			items.push({ id: 'capacity', label: localize('cloudProjects.overview.atCapacity', "At capacity. New workers wait for a running one to finish."), iconClass: ThemeIcon.asClassName(Codicon.warning), alwaysShow: true });
+		}
+		if (model.needsYou) {
+			items.push({ id: 'needsYou', label: localize('cloudProjects.overview.needsYou', "{0} waiting for you in the inbox", model.needsYou), iconClass: ThemeIcon.asClassName(Codicon.bell), alwaysShow: true });
+		}
+		if (model.digest?.summary) {
+			items.push({ id: 'digest', label: singleLine(model.digest.summary), iconClass: ThemeIcon.asClassName(Codicon.sparkle), alwaysShow: true });
 		}
 		if (pushState(items, model, localize('cloudProjects.overview.loading', "Loading activity…"), localize('cloudProjects.overview.error', "Couldn't load activity."), localize('cloudProjects.overview.empty', "No activity yet."))) {
 			return items;
@@ -275,11 +285,11 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 		return items;
 	}
 
-	private _activityItem(row: ICloudProjectActivityRow): ITargetItem {
+	private _activityItem(row: ICloudProjectReceipt): ITargetItem {
 		const text = singleLine(row.text) || localize('cloudProjects.overview.untitled', "Activity");
 		const time = relativeTime(row.createdAt);
 		return {
-			id: `activity:${row.activityId}`,
+			id: `activity:${row.id}`,
 			label: text,
 			description: time,
 			ariaLabel: time ? localize('cloudProjects.overview.activityAria', "{0}, {1}", text, time) : text,
@@ -303,21 +313,44 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 		return items;
 	}
 
-	private _libraryItem(item: ICloudProjectLibraryItem): ITargetItem {
-		const isArtifact = item.kind === 'artifact';
-		const kind = isArtifact ? localize('cloudProjects.library.artifact', "Artifact") : localize('cloudProjects.library.output', "Output");
-		const label = singleLine(item.title) || item.id;
-		const details = [kind, item.bytes !== undefined ? formatBytes(item.bytes) : undefined, relativeTime(item.createdAt)].filter((part): part is string => !!part);
-		// An output opens on GitHub; an artifact is revealed by showing the conversation that produced it.
-		const target: Target | undefined = item.url ? { kind: 'url', url: item.url } : item.sessionId ? { kind: 'session', sessionId: item.sessionId } : undefined;
+	private _libraryItem(item: ICloudProjectArtifact): ITargetItem {
+		const label = singleLine(item.name) || item.tag;
+		const details = [item.contentType && singleLine(item.contentType), item.bytes !== undefined ? formatBytes(item.bytes) : undefined, relativeTime(item.createdAt)].filter((part): part is string => !!part);
 		return {
-			id: `${item.kind}:${item.id}`,
+			id: `artifact:${item.tag}/${item.name}`,
 			label,
 			description: details.join(' · '),
-			iconClass: ThemeIcon.asClassName(isArtifact ? Codicon.package : Codicon.output),
-			ariaLabel: localize('cloudProjects.library.itemAria', "{0}, {1}", label, details.join(', ')),
-			target,
+			iconClass: ThemeIcon.asClassName(Codicon.package),
+			ariaLabel: localize('cloudProjects.library.itemAria', "{0}, {1}. Opens or saves the file.", label, details.join(', ')),
+			target: { kind: 'artifact', artifact: item },
 		};
+	}
+
+	/**
+	 * Text and Markdown open as plain text, HTML as its source, and images are saved and then opened. Nothing is rendered
+	 * from the artifact itself, and SVG or any unrecognized type is only saved.
+	 */
+	private async _openArtifact(artifact: ICloudProjectArtifact): Promise<void> {
+		try {
+			const content = await this._cloudProjectsService.overview.downloadArtifact(artifact);
+			if (content.text !== undefined) {
+				const languageId = content.presentation === CloudProjectArtifactPresentation.Markdown ? 'markdown' : content.presentation === CloudProjectArtifactPresentation.HtmlSource ? 'html' : 'plaintext';
+				await this._editorService.openEditor({ resource: undefined, contents: content.text, languageId, options: { pinned: true } });
+				return;
+			}
+			const target = await this._fileDialogService.showSaveDialog({ title: localize('cloudProjects.library.save', "Save Artifact"), defaultUri: URI.file(artifact.name.replace(/[\\/]/gu, '_')) });
+			if (!target) {
+				return;
+			}
+			await this._fileService.writeFile(target, VSBuffer.wrap(content.bytes));
+			if (content.presentation === CloudProjectArtifactPresentation.Image) {
+				await this._editorService.openEditor({ resource: target });
+			}
+		} catch (error) {
+			alert(error instanceof CloudProjectsApiError && error.code === 'content_too_large'
+				? localize('cloudProjects.library.tooLarge', "This file is too large to open here.")
+				: localize('cloudProjects.library.openFailed', "Couldn't open the file."));
+		}
 	}
 
 	//#endregion

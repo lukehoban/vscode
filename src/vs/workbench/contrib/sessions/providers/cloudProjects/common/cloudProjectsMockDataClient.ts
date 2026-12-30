@@ -7,16 +7,13 @@ import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
-	ICloudProjectsListActivityOptions,
 	ICloudProjectsStopOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
 import {
 	filterCoordinatorWorkers,
-	ICloudProjectActivityRow,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
-	ICloudProjectLibraryItem,
 	ICloudProjectMemory,
 	ICloudProjectSessionSummary,
 	ICloudProjectSettings,
@@ -28,7 +25,6 @@ import {
 	ICloudProjectsUserGrant,
 	ICloudProjectWorkerLimit,
 } from './cloudProjectsDataModels.js';
-import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 
 const mockProjectId = 'project-aster';
 const mockCoordinatorSessionId = 'session-coordinator';
@@ -58,25 +54,6 @@ function createMockInbox(): ICloudProjectInboxEntry[] {
 		{ itemId: 'inbox-done', projectId: mockProjectId, kind: 'task', state: 'resolved', title: 'Update the changelog', choices: [], actions: [], createdAt: '2025-01-17T09:00:00Z' },
 	];
 }
-
-function createMockActivity(): ICloudProjectActivityRow[] {
-	return [
-		{ activityId: 'activity-1', kind: 'worker', text: 'A review worker started.', sessionId: 'session-review', createdAt: '2025-01-18T16:22:00Z', links: [] },
-		{
-			activityId: 'activity-2', kind: 'pullRequest', text: 'The test worker opened a pull request.', sessionId: 'session-tests', createdAt: '2025-01-18T16:24:00Z',
-			links: [{ kind: 'pullRequest', url: 'https://github.com/octo/aster-editor/pull/42', title: 'Improve keyboard navigation', number: 42, repository: 'octo/aster-editor' }],
-		},
-		{
-			activityId: 'activity-3', kind: 'issue', text: 'A related issue was linked.', createdAt: '2025-01-18T16:25:00Z',
-			links: [{ kind: 'issue', url: 'https://github.com/octo/aster-editor/issues/7', title: 'Tab order is inconsistent', number: 7, repository: 'octo/aster-editor' }],
-		},
-	];
-}
-
-const mockLibrary: readonly ICloudProjectLibraryItem[] = [
-	{ id: 'output-review', kind: 'output', title: 'Keyboard navigation review', url: 'https://github.com/octo/aster-editor/pull/42', createdAt: '2025-01-18T16:25:00Z' },
-	{ id: 'artifact-report', kind: 'artifact', title: 'Accessibility report', contentType: 'text/markdown', bytes: 2048, sessionId: 'session-review', createdAt: '2025-01-18T16:28:00Z' },
-];
 
 /** A deterministic, stateful in-memory implementation of the data surface for developing and testing views. */
 export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
@@ -160,32 +137,6 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	private _settle(itemId: string, state: ICloudProjectInboxEntry['state']): ICloudProjectsInboxSettleResult {
 		this._update(this._inbox, item => item.itemId === itemId, { state });
 		return { item: this._inbox.find(item => item.itemId === itemId), settled: true, released: false };
-	}
-
-	//#endregion
-
-	//#region Overview and library
-
-	async listActivityPage(_projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectActivityRow>> {
-		const all = createMockActivity();
-		const start = page.cursor ? Number(page.cursor) : 0;
-		const end = start + (page.limit ?? all.length);
-		return { items: all.slice(start, end), nextCursor: end < all.length ? String(end) : undefined };
-	}
-
-	async listActivityRows(projectId: string, options: ICloudProjectsListActivityOptions = {}): Promise<readonly ICloudProjectActivityRow[]> {
-		const rows: ICloudProjectActivityRow[] = [];
-		let cursor: string | undefined;
-		do {
-			const page = await this.listActivityPage(projectId, { limit: options.limit, cursor });
-			rows.push(...page.items);
-			cursor = page.nextCursor;
-		} while (cursor);
-		return options.maxItems !== undefined ? rows.slice(0, options.maxItems) : rows;
-	}
-
-	async listLibraryPage(): Promise<ICloudProjectsPage<ICloudProjectLibraryItem>> {
-		return { items: mockLibrary };
 	}
 
 	//#endregion
