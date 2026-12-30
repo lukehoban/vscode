@@ -535,7 +535,7 @@ export class CloudProjectsAccountSettingsModel extends Disposable {
 				}
 				throw error;
 			}
-		});
+		}, false);
 		const after = this._state.kind === 'ready' ? this._state.environments?.generation : undefined;
 		this._generationChanged = outcome === 'unknown' && after !== undefined && after !== generation;
 		return outcome;
@@ -556,12 +556,14 @@ export class CloudProjectsAccountSettingsModel extends Disposable {
 		this._onDidChange.fire();
 	}
 
-	private async _write(label: string, perform: (commandId: string) => Promise<void>): Promise<CloudProjectSettingsWriteOutcome> {
+	private async _write(label: string, perform: (commandId: string) => Promise<void>, askToResend = true): Promise<CloudProjectSettingsWriteOutcome> {
 		this._busy = true;
 		this._onDidChange.fire();
 		let result: CloudProjectsWriteResult<void>;
+		// A write without a command identifier is sent once, so after a lost answer the person is never offered a blind resend; the re-read below shows what the service has.
+		const ui: ICloudProjectsWriteUi = askToResend ? this._ui : { showError: message => this._ui.showError(message), confirmRetryAfterUnknownOutcome: async () => false };
 		try {
-			result = await runCloudProjectsWrite(this._ui, label, perform, undefined, { conflictIsStale: true });
+			result = await runCloudProjectsWrite(ui, label, perform, undefined, { conflictIsStale: true });
 		} finally {
 			this._busy = false;
 		}

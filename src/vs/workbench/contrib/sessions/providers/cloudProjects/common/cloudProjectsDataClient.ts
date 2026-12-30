@@ -513,7 +513,7 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async setEnabledEnvironments(ids: readonly string[], expectedGeneration: number): Promise<void> {
-		await this._api.write(cloudProjectsPaths.enabledEnvironments(), { expectedGeneration, ids: ids.slice(0, CLOUD_PROJECTS_MAX_ENABLED_ENVIRONMENTS) }, { method: 'PUT', idField: 'none' });
+		await this._api.write(cloudProjectsPaths.enabledEnvironments(), { expectedGeneration, ids: ids.slice(0, CLOUD_PROJECTS_MAX_ENABLED_ENVIRONMENTS) }, { method: 'PUT', idField: 'none', retries: 0 });
 	}
 
 	async listCopilotModels(): Promise<readonly ICloudProjectsModel[]> {
