@@ -30,7 +30,8 @@ export interface ICloudProjectsActionsService {
 	changeAppearance(project: ICloudProject): Promise<void>;
 	deleteProject(project: ICloudProject): Promise<void>;
 	addRepositories(project: ICloudProject): Promise<void>;
-	removeRepository(project: ICloudProject): Promise<void>;
+	/** Removes the given repository, or asks which one to remove when none is given. */
+	removeRepository(project: ICloudProject, repository?: ICloudProjectRepository): Promise<void>;
 }
 
 interface IRepositoryItem extends IQuickPickItem {
@@ -181,7 +182,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		await this._write(localize('cloudProjects.addRepositories.label', "Adding the repositories"), commandId => this._management.addRepositories(project.projectId, repositories.map(repository => repository.repositoryId), commandId));
 	}
 
-	async removeRepository(project: ICloudProject): Promise<void> {
+	async removeRepository(project: ICloudProject, repository?: ICloudProjectRepository): Promise<void> {
 		if (!this._canWrite()) {
 			return;
 		}
@@ -193,15 +194,18 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 			this.notificationService.info(localize('cloudProjects.removeRepository.last', "A project needs at least one repository, so the last one can't be removed."));
 			return;
 		}
-		const picked = await this.quickInputService.pick<IRepositoryItem>(
-			current.repositories.map(repository => ({ label: repository.fullName, repository })),
-			{ title: localize('cloudProjects.removeRepository.title', "Select a Repository to Remove") },
-		);
+		const picked = repository
+			? { repository }
+			: await this.quickInputService.pick<IRepositoryItem>(
+				current.repositories.map(candidate => ({ label: candidate.fullName, repository: candidate })),
+				{ title: localize('cloudProjects.removeRepository.title', "Select a Repository to Remove") },
+			);
 		if (!picked) {
 			return;
 		}
 		const { confirmed } = await this.dialogService.confirm({
 			message: localize('cloudProjects.removeRepository.message', "Remove \"{0}\" from the project \"{1}\"?", picked.repository.fullName, project.name),
+			detail: localize('cloudProjects.removeRepository.detail', "Removing a repository doesn't stop sessions already running in it."),
 			primaryButton: localize({ key: 'cloudProjects.removeRepository.confirm', comment: ['&& denotes a mnemonic'] }, "&&Remove"),
 		});
 		if (!confirmed) {

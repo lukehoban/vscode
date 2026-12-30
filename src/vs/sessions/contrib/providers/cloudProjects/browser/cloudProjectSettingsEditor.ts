@@ -47,6 +47,9 @@ function describeOutcome(outcome: CloudProjectSettingsWriteOutcome): string | un
 	}
 }
 
+/** The most repositories a project can have. */
+const MAX_PROJECT_REPOSITORIES = 50;
+
 /** Names an environment status. Statuses the service adds later read as unknown. */
 function describeEnvironmentStatus(status: string): string {
 	switch (status) {
@@ -75,6 +78,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	private _status: string | undefined;
 	private _memoryDraft: string | undefined;
 	private _workerLimitDraft: string | undefined;
+	private readonly _focusables: HTMLElement[] = [];
 	private _workerLimitBase: number | undefined;
 	private _dailyWorkerCapDraft: string | undefined;
 	private _needsYouCapDraft: string | undefined;
@@ -124,6 +128,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			const model = this._accountModel = this._inputStore.add(new CloudProjectsAccountSettingsModel(writable, data, ui));
 			this._inputStore.add(model.onDidChange(() => this._render()));
 		}
+		this._inputStore.add(this.cloudProjectsService.model.onDidChange(() => this._render()));
 		this._render();
 		void this._reload(true);
 	}
@@ -159,7 +164,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		if (!this._root) {
 			return;
 		}
+		// A re-render replaces the controls, so focus is put back on the one that had it, found by its accessible name.
+		const active = dom.getActiveElement();
+		const focusedLabel = active && this._root.contains(active) ? active.getAttribute('aria-label') ?? active.textContent ?? undefined : undefined;
 		this._content.clear();
+		this._focusables.length = 0;
 		dom.clearNode(this._root);
 		const page = dom.append(this._root, dom.$('.cloud-project-settings-page'));
 
@@ -169,7 +178,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		title.textContent = project
 			? localize('cloudProjects.settings.projectTitle', "{0} Settings", project.name)
 			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings");
-		const refresh = this._button(header, localize('cloudProjects.settings.refresh', "Refresh"), () => this._reload(false), { secondary: true, icon: Codicon.refresh });
+		const refresh = this._button(header, localize('cloudProjects.settings.refresh', "Refresh"), async () => {
+			await Promise.all([this._reload(false), this.cloudProjectsService.model.refresh()]);
+			this._status = localize('cloudProjects.settings.refreshed', "Settings refreshed.");
+			this._render();
+		}, { secondary: true, icon: Codicon.refresh });
 		refresh.enabled = !(this._projectModel?.busy || this._accountModel?.busy);
 
 		const status = dom.append(page, dom.$('.status'));
@@ -180,6 +193,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			this._renderProject(page, this._projectModel, project);
 		} else if (this._accountModel) {
 			this._renderAccount(page, this._accountModel);
+		}
+		if (focusedLabel) {
+			this._focusables.find(element => (element.getAttribute('aria-label') ?? element.textContent) === focusedLabel)?.focus();
 		}
 	}
 
@@ -203,6 +219,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const busy = model.busy;
 		const editable = model.writable && !busy && !model.readOnlyReason;
 
+		if (project) {
+			this._renderRepositories(page, project, model.writable && !busy);
+		}
 		this._renderStop(page, model, data, editable);
 		if (data.workerLimitReadFailed) {
 			this._renderReadFailure(page, localize('cloudProjects.settings.workerLimit', "Sessions at Once"), localize('cloudProjects.settings.workerLimit.loadFailed', "Couldn't load the session limit."));
@@ -235,6 +254,39 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				}
 			}, { secondary: true, enabled: !busy });
 		}
+	}
+
+	private _renderRepositories(page: HTMLElement, project: ICloudProject, editable: boolean): void {
+		const repositories = project.repositories.repositories;
+		const section = this._section(page, localize('cloudProjects.settings.repositories', "Repositories"), localize('cloudProjects.settings.repositories.description', "The repositories the project's sessions work in."));
+		const list = dom.append(section, dom.$('ul'));
+		list.setAttribute('aria-label', localize('cloudProjects.settings.repositories.list', "Repositories of the project"));
+		const onlyOne = repositories.length <= 1;
+		for (const repository of repositories) {
+			const item = dom.append(list, dom.$('li.row'));
+			dom.append(item, dom.$('span.name')).textContent = repository.fullName;
+			if (onlyOne) {
+				dom.append(item, dom.$('span.muted')).textContent = localize('cloudProjects.settings.repositories.kept', "Only repository, kept");
+			} else if (editable) {
+				const remove = this._button(item, localize('cloudProjects.settings.repositories.remove', "Remove"), async () => {
+					await this.actionsService.removeRepository(project, repository);
+					this._render();
+				}, { secondary: true });
+				remove.element.setAttribute('aria-label', localize('cloudProjects.settings.repositories.removeNamed', "Remove {0}", repository.fullName));
+			}
+		}
+		const atLimit = repositories.length >= MAX_PROJECT_REPOSITORIES;
+		if (editable) {
+			const add = this._button(section, localize('cloudProjects.settings.repositories.add', "Add Repositories…"), async () => {
+				await this.actionsService.addRepositories(project);
+				this._render();
+			}, { secondary: true, enabled: !atLimit });
+			add.element.setAttribute('aria-label', localize('cloudProjects.settings.repositories.addLabel', "Add repositories to the project"));
+		}
+		if (atLimit) {
+			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.repositories.limit', "A project can have at most {0} repositories.", MAX_PROJECT_REPOSITORIES);
+		}
+		dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.repositories.note', "Removing a repository doesn't stop sessions already running in it.");
 	}
 
 	private _renderStop(page: HTMLElement, model: CloudProjectSettingsModel, data: ICloudProjectSettingsData, editable: boolean): void {
@@ -666,6 +718,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			button.icon = options.icon;
 		}
 		button.enabled = options.enabled ?? true;
+		this._focusables.push(button.element);
 		this._content.add(button.onDidClick(() => void run()));
 		return button;
 	}
