@@ -386,7 +386,11 @@ export async function verifyCloudProjectAutomationValue(joined: string, expected
 }
 
 export function normalizeProposalChange(field: string, before: string | undefined, after: string | undefined, json = false): ICloudProjectAutomationProposalChange | undefined {
-	if (field === 'tags' && json) {
+	if (field === 'tags') {
+		// Without a JSON declaration the tags cannot be told from the service's own bookkeeping tags, so they are not shown.
+		if (!json) {
+			return { field, before: undefined, after: undefined, json };
+		}
 		const visibleBefore = stripBookkeepingTags(before);
 		const visibleAfter = stripBookkeepingTags(after);
 		return visibleBefore === visibleAfter ? undefined : { field, before: visibleBefore, after: visibleAfter, json };
