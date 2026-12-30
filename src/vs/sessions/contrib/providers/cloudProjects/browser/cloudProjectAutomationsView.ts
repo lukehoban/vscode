@@ -28,6 +28,7 @@ import { classifyCloudProjectRevision, ICloudProjectAutomation, ICloudProjectAut
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
+import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
 
 function formatTime(value: string | undefined): string | undefined {
 	if (!value) {
@@ -90,6 +91,7 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _newButton: Button | undefined;
 	private readonly _rowStore = this._register(new DisposableStore());
 	private readonly _form = this._register(new MutableDisposable<CloudProjectAutomationForm>());
+	private readonly _credentialsPanel = this._register(new MutableDisposable<CloudProjectAutomationCredentialsPanel>());
 	private readonly _buttons = new Map<string, Button>();
 	private readonly _expandedHistory = new Set<string>();
 	private readonly _expandedChanges = new Set<string>();
@@ -207,9 +209,20 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._render();
 	}
 
+	private _openCredentials(automation: ICloudProjectAutomation): void {
+		this._editing = { automation };
+		this._formContainer.style.display = '';
+		this._list.style.display = 'none';
+		dom.clearNode(this._formContainer);
+		this._credentialsPanel.value = this._instantiationService.createInstance(CloudProjectAutomationCredentialsPanel, this._formContainer, automation, this._model, () => this._closeForm());
+		this._credentialsPanel.value.focus();
+		this._render();
+	}
+
 	private _closeForm(): void {
 		this._editing = undefined;
 		this._form.clear();
+		this._credentialsPanel.clear();
 		dom.clearNode(this._formContainer);
 		this._formContainer.style.display = 'none';
 		this._list.style.display = '';
@@ -444,6 +457,9 @@ export class CloudProjectAutomationsView extends Disposable {
 				this._button(actions, localize('cloudProjects.automations.delete', "Delete"), `delete:${key}`, () => void this._delete(automation), { disabled: busy || readOnly });
 			}
 			this._button(actions, localize('cloudProjects.automations.runWithInstructions', "Run With Instructions…"), `run-with:${key}`, () => void this._runWithInstructions(automation), { disabled: busy || readOnly || !executionEnabled, secondary: true });
+			if (this._model.canManageCredentials) {
+				this._button(actions, localize('cloudProjects.automations.credentials.open', "Credentials…"), `credentials:${key}`, () => this._openCredentials(automation), { secondary: true });
+			}
 			const insightsOpen = this._expandedInsights.has(key);
 			this._button(actions, insightsOpen ? localize('cloudProjects.automations.hideInsights', "Hide Insights") : localize('cloudProjects.automations.showInsights', "Insights"), `insights:${key}`, () => this._toggleInsights(automation), { secondary: true });
 			const revisionsOpen = this._expandedRevisions.has(key);
