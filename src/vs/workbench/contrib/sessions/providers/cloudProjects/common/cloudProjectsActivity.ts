@@ -97,12 +97,13 @@ export interface ICloudProjectActivitySession {
 	readonly repositoryFullName?: string;
 	readonly step?: { readonly label?: string; readonly done?: number; readonly total?: number };
 	readonly groupName?: string;
+	readonly groupKind?: string;
 	readonly item?: ICloudProjectActivityItem;
 	/** Only GitHub links survive parsing. */
 	readonly linkedItems: readonly ICloudProjectActivityLink[];
 	readonly lastActivityAt?: string;
 	readonly startedAt?: string;
-	readonly latestRun?: { readonly id?: string; readonly state?: string; readonly outcome?: string };
+	readonly latestRun?: { readonly id?: string; readonly state?: string; readonly outcome?: string; readonly origin?: string; readonly trigger?: string };
 	readonly error?: string;
 	readonly archived: boolean;
 }
@@ -139,6 +140,7 @@ export function parseCloudProjectActivitySession(value: unknown): ICloudProjectA
 		repositoryFullName: title(record.repositoryFullName),
 		step: step ? { label: title(step.label), done: num(step.done), total: num(step.total) } : undefined,
 		groupName: title(asRecord(record.group)?.name),
+		groupKind: title(asRecord(record.group)?.kind),
 		item: parseItem(record.item),
 		linkedItems: parseCloudProjectsList(record.linkedItems, [], entry => {
 			const link = asRecord(entry);
@@ -147,7 +149,7 @@ export function parseCloudProjectActivitySession(value: unknown): ICloudProjectA
 		}),
 		lastActivityAt: title(record.lastActivityAt),
 		startedAt: title(record.startedAt),
-		latestRun: run ? { id: title(run.id), state: title(run.state), outcome: title(run.outcome) } : undefined,
+		latestRun: run ? { id: title(run.id), state: title(run.state), outcome: title(run.outcome), origin: title(run.origin), trigger: title(run.trigger) } : undefined,
 		error: record.error ? title(asRecord(record.error)?.message ?? record.error) : undefined,
 		archived: record.archived === true,
 	};
@@ -189,4 +191,94 @@ export function sortCloudProjectActivity(sessions: readonly ICloudProjectActivit
 /** A label for a session, falling back to its item or status when it has no title. */
 export function getCloudProjectActivityLabel(session: ICloudProjectActivitySession): string {
 	return session.title || session.item?.title || describeCloudProjectWorkerStatus(session.status, session.state);
+}
+
+/**
+ * The name of an automation as shown. The inbox agent is described by what it does, and a leading "Factory " is dropped
+ * with the next letter capitalized.
+ */
+export function getCloudProjectAutomationName(name: string): string {
+	if (/^inbox agent(?: · [0-9a-f]{8})?$/iu.test(name.trim())) {
+		return localize('cloudProjects.activity.inboxAgent', "Sorts what needs you");
+	}
+	const match = /^factory\s+(?<first>\S)(?<rest>.*)$/isu.exec(name.trim());
+	return match?.groups ? `${match.groups.first.toUpperCase()}${match.groups.rest}` : name;
+}
+
+/** Events that only record a setup step are not shown in the activity. */
+export function isHiddenCloudProjectActivity(session: ICloudProjectActivitySession): boolean {
+	const hidden = /repository[_\s-]?selection|session[_\s-]?created/iu;
+	return hidden.test(session.groupKind ?? '') || hidden.test(session.item?.kind ?? '') || hidden.test(session.latestRun?.trigger ?? '');
+}
+
+/**
+ * What a session did, in words, from the fields the response has: the state of its item, then the outcome of its latest run.
+ * `undefined` means no field says more than the status, so the status label stays.
+ */
+export function getCloudProjectActivityOutcome(session: ICloudProjectActivitySession): string | undefined {
+	const itemState = session.item?.state?.toLowerCase().replace(/[\s-]+/gu, '_');
+	const isPullRequest = /pull/iu.test(session.item?.kind ?? '');
+	switch (itemState) {
+		case 'merged': return localize('cloudProjects.activity.merged', "Merged");
+		case 'open': case 'opened': return localize('cloudProjects.activity.opened', "Opened");
+		case 'not_planned': case 'closed_as_not_planned': return localize('cloudProjects.activity.notPlanned', "Closed as not planned");
+		case 'closed': return isPullRequest ? localize('cloudProjects.activity.closedWithoutMerging', "Closed without merging") : localize('cloudProjects.activity.closed', "Closed");
+	}
+	if (/review|comment/iu.test(session.latestRun?.trigger ?? '')) {
+		return localize('cloudProjects.activity.respondedToReview', "Responded to review");
+	}
+	if (session.latestRun?.outcome?.toLowerCase() === 'skipped') {
+		return localize('cloudProjects.activity.skipped', "Skipped");
+	}
+	return undefined;
+}
+
+/** One line of the activity: a session, or the finished runs of one automation folded into a line. */
+export interface ICloudProjectActivityRow {
+	readonly key: string;
+	readonly session?: ICloudProjectActivitySession;
+	/** The text before the details, such as "Merged" or "Completed". */
+	readonly detail: string;
+	readonly title: string;
+	readonly runs?: number;
+}
+
+function hasNothingToShow(session: ICloudProjectActivitySession): boolean {
+	return getCloudProjectWorkerStatus(session.status, session.state) === CloudProjectWorkerStatus.Completed && !session.item && session.linkedItems.length === 0 && !session.error && getCloudProjectActivityOutcome(session) === undefined;
+}
+
+/**
+ * The rows of the activity. Finished runs of an automation with nothing to show become one row per automation, such as
+ * "Completed · name · 3 runs"; the others are one row per session. Hidden events are dropped.
+ */
+export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActivitySession[]): readonly ICloudProjectActivityRow[] {
+	const rows: ICloudProjectActivityRow[] = [];
+	const folded = new Map<string, { row: ICloudProjectActivityRow; runs: number }>();
+	for (const session of sortCloudProjectActivity(sessions)) {
+		if (session.archived || isHiddenCloudProjectActivity(session)) {
+			continue;
+		}
+		const automation = session.groupName && /automation/iu.test(session.groupKind ?? '') ? getCloudProjectAutomationName(session.groupName) : undefined;
+		if (automation && hasNothingToShow(session)) {
+			const existing = folded.get(automation);
+			if (existing) {
+				existing.runs++;
+				continue;
+			}
+			const entry = { row: { key: `automation:${automation}`, detail: describeCloudProjectWorkerStatus(session.status, session.state), title: automation, runs: 1 }, runs: 1 };
+			folded.set(automation, entry);
+			rows.push(entry.row);
+			continue;
+		}
+		const outcome = getCloudProjectActivityOutcome(session);
+		const status = describeCloudProjectWorkerStatus(session.status, session.state);
+		const number = session.item?.number ? `#${session.item.number}` : undefined;
+		const isRunning = [CloudProjectWorkerStatus.Running, CloudProjectWorkerStatus.Starting, CloudProjectWorkerStatus.WaitingForAnswer].includes(getCloudProjectWorkerStatus(session.status, session.state));
+		const detail = outcome && !isRunning ? [outcome, number].filter(Boolean).join(' · ') : [status, number].filter(Boolean).join(' · ');
+		rows.push({ key: `session:${session.sessionId}`, session, detail: outcome === localize('cloudProjects.activity.skipped', "Skipped") && automation ? `${outcome} · ${automation}` : detail, title: getCloudProjectActivityLabel(session) });
+	}
+	return rows.map(row => {
+		const entry = row.session ? undefined : folded.get(row.title);
+		return entry ? { ...row, runs: entry.runs, detail: entry.runs === 1 ? `${row.detail} · ${row.title}` : `${row.detail} · ${row.title} · ${localize('cloudProjects.activity.runs', "{0} runs", entry.runs)}` } : row;
+	});
 }

@@ -291,6 +291,15 @@ suite('Cloud Projects overview and library', () => {
 			});
 		});
 
+		test('a poll with nothing new does not fire a change', async () => {
+			const model = store.add(new CloudProjectsOverviewModel(provider({}), project()));
+			await model.refresh();
+			let changes = 0;
+			store.add(model.onDidChange(() => changes++));
+			await model.poll();
+			assert.strictEqual(changes, 0);
+		});
+
 		test('opening the overview marks it as looked at once it is shown', async () => {
 			const looked: string[] = [];
 			const model = store.add(new CloudProjectsOverviewModel(provider({ async markLooked(projectId) { looked.push(projectId); } }), project()));

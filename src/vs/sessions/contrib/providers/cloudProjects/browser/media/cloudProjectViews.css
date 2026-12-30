@@ -180,3 +180,43 @@
 .monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button {
 	border: 1px solid var(--vscode-contrastBorder);
 }
+
+.cloud-project-view .cloud-project-chart {
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+	height: 80px;
+	border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, currentColor));
+}
+
+.cloud-project-view .cloud-project-chart-bar {
+	flex: 1;
+	min-height: 2px;
+	max-width: 32px;
+	background: var(--vscode-charts-blue);
+	border: 1px solid var(--vscode-contrastBorder, transparent);
+}
+
+/* The list repeats the bars for screen readers. */
+.cloud-project-view .cloud-project-chart-text {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.cloud-project-view .cloud-project-markdown {
+	padding: 8px;
+	max-height: 480px;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-view .cloud-project-preview-toggle {
+	display: flex;
+	gap: 6px;
+}
