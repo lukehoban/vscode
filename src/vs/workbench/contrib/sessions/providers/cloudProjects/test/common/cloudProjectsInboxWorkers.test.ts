@@ -7,7 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsDataProvider } from '../../common/cloudProjectsDataClient.js';
-import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
+import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxDefaultInputs, getCloudProjectInboxDraftClearing, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsInboxModel, getCloudProjectsInboxActionUrl } from '../../common/cloudProjectsInboxModel.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsPendingWrites } from '../../common/cloudProjectsViewModelBase.js';
@@ -118,7 +118,7 @@ suite('Cloud Projects inbox and workers', () => {
 
 	test('several questions of mixed kinds are all answered; required ones must be present and optional ones are skipped', () => {
 		const choices = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
-		const base = { title: undefined, text: 'q', multiple: false, choices: [] };
+		const base = { title: undefined, text: 'q', multiple: false, choices: [], allowFreeformInput: false };
 		const questions: ICloudProjectInboxQuestion[] = [
 			{ ...base, id: 'one', kind: 'single-select', required: true, choices },
 			{ ...base, id: 'many', kind: 'multi-select', required: true, choices, multiple: true },
@@ -131,7 +131,7 @@ suite('Cloud Projects inbox and workers', () => {
 		const incomplete = buildCloudProjectInboxAnswers(questions, { one: 'nope', many: [], count: 1.5 });
 		assert.deepStrictEqual({ complete, incomplete: incomplete.missing, none: buildCloudProjectInboxAnswers([], {}) }, {
 			complete: {
-				missing: [], answers: {
+				missing: [], invalid: [], answers: {
 					one: { state: 'submitted', value: { kind: 'selected', value: 'a' } },
 					many: { state: 'submitted', value: { kind: 'selected-many', value: ['a', 'b'] } },
 					note: { state: 'skipped' },
@@ -140,8 +140,52 @@ suite('Cloud Projects inbox and workers', () => {
 					odd: { state: 'skipped' },
 				},
 			},
-			incomplete: ['one', 'many', 'count', 'flag'], none: { missing: [] },
+			incomplete: ['one', 'many', 'count', 'flag'], none: { missing: [], invalid: [] },
 		});
+	});
+
+	test('a successful write clears only the part of the draft it used', () => {
+		assert.deepStrictEqual(
+			(['answer', 'accept', 'decline', 'cancel', 'reply', 'snooze'] as const).map(kind => getCloudProjectInboxDraftClearing(kind)),
+			[{ answers: true, reply: false }, { answers: true, reply: false }, { answers: true, reply: false }, { answers: true, reply: false }, { answers: false, reply: true }, { answers: false, reply: false }]);
+	});
+
+	test('freeform input and defaults are parsed leniently and used when answering', () => {
+		const entry = parseCloudProjectInboxEntry({
+			id: 'i', kind: 'question', state: 'open', elicitation: { kind: 'inputRequest', request: { id: 'r', questions: [
+				{ id: 'pick', kind: 'single-select', allowFreeformInput: true, defaultValue: 'b', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
+				{ id: 'n', kind: 'number', min: 1, max: 5, defaultValue: 3 },
+				{ id: 'bad', kind: 'text', defaultValue: 7, allowFreeformInput: 'yes' },
+			] } },
+		})!;
+		const questions = entry.questions;
+		const defaults = getCloudProjectInboxDefaultInputs(questions);
+		const withText = buildCloudProjectInboxAnswers(questions, defaults, { pick: ' other ' });
+		const typedOnly = buildCloudProjectInboxAnswers(questions, { n: 2 }, { pick: 'mine' });
+		assert.deepStrictEqual({ flags: questions.map(q => q.allowFreeformInput), defaults, picked: withText.answers?.pick, typedOnly: typedOnly.answers?.pick }, {
+			flags: [true, false, false],
+			defaults: { pick: 'b', n: 3 },
+			picked: { state: 'submitted', value: { kind: 'selected', value: 'b', freeformValues: ['other'] } },
+			typedOnly: { state: 'submitted', value: { kind: 'text', value: 'mine' } },
+		});
+	});
+
+	test('a number outside its range is reported and nothing is sent', async () => {
+		const provider = new CloudProjectsMockDataClient();
+		let sent = 0;
+		const watched = new Proxy(provider, {
+			get: (target, property, receiver) => {
+				if (property === 'respondToInboxEntry') {
+					return async () => { sent++; };
+				}
+				return Reflect.get(target, property, receiver).bind?.(target) ?? Reflect.get(target, property, receiver);
+			},
+		});
+		const model = store.add(new CloudProjectsInboxModel(watched, 'project-aster'));
+		await model.refresh();
+		const item = { ...model.items[0], answerable: true, questions: [{ id: 'n', kind: 'number' as const, text: 'n', required: false, choices: [], multiple: false, allowFreeformInput: false, minimum: 1, maximum: 5 }] };
+		const outcome = await model.answer(item, { n: 9 });
+		assert.deepStrictEqual({ kind: outcome.kind, sent }, { kind: 'failed', sent: 0 });
 	});
 
 	test('answering with a required question missing sends nothing', async () => {

@@ -51,7 +51,7 @@ function createMockInbox(): ICloudProjectInboxEntry[] {
 			itemId: 'inbox-question', projectId: mockProjectId, sessionId: 'session-review', kind: 'question', state: 'open',
 			title: 'Which shortcut scheme should the review follow?', body: 'The editor and the docs describe two schemes.',
 			requestId: 'request-scheme', source: 'session_question',
-			questions: [{ id: 'scheme', kind: 'single-select', required: true, text: 'Which shortcut scheme should the review follow?', choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], multiple: false }],
+			questions: [{ id: 'scheme', kind: 'single-select', required: true, text: 'Which shortcut scheme should the review follow?', choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], multiple: false, allowFreeformInput: false }],
 			choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], requestTextComplete: false, answerable: true, actions: [], createdAt: '2025-01-18T16:26:00Z',
 		},
 		{
