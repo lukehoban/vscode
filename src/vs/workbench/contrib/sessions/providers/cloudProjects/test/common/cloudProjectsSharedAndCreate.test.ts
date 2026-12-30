@@ -12,12 +12,24 @@ import { CloudProjectsCommandKind, deriveCloudProjectsChatState } from '../../co
 import { CloudProjectsOutbox, type ICloudProjectsOutboxEntry } from '../../common/cloudProjectsOutbox.js';
 import { createCloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName, type ICloudProjectCreatePlan, type ICloudProjectCreateSteps } from '../../common/cloudProjectsCreateFlow.js';
 import { CloudProjectsMockManagement } from '../../common/cloudProjectsManagement.js';
+import { CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../common/cloudProjectsRepositoryRules.js';
 import { getCloudProjectActionAvailability } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, parseCloudProjectsSharedEvents, type CloudProjectsSharedEventsQuery, type ICloudProjectsSharedClient } from '../../common/cloudProjectsShared.js';
 
 const unknownOutcome = () => new CloudProjectsApiError('unknown', 'unknown_outcome', undefined, true);
 
 suite('Cloud Projects create flow', () => {
+	test('the repository selection of a new project follows the one-owner and 50-repository rules, and may be empty', () => {
+		const repository = (id: string, owner = 'acme') => ({ repositoryId: id, fullName: `${owner}/${id}` });
+		const many = Array.from({ length: 51 }, (_, i) => repository(`r${i}`));
+		assert.deepStrictEqual([
+			getCloudProjectRepositoryAddProblem([], []),
+			getCloudProjectRepositoryAddProblem([], many.slice(0, 50)),
+			getCloudProjectRepositoryAddProblem([], many),
+			getCloudProjectRepositoryAddProblem([], [repository('a'), repository('b', 'other')]),
+		], [undefined, undefined, CloudProjectRepositoryAddProblem.TooMany, CloudProjectRepositoryAddProblem.MixedOwners]);
+	});
+
 	ensureNoDisposablesAreLeakedInTestSuite();
 
 	type Step = 'create' | 'autonomy' | 'send';
