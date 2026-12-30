@@ -3,22 +3,17 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { createCloudProjectsCommandId, createCloudProjectsRequestId } from './cloudProjects.js';
+import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
 	ICloudProjectsListActivityOptions,
 	ICloudProjectsStopOptions,
-	ICloudProjectsVersionedWriteOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
 import {
 	filterCoordinatorWorkers,
 	ICloudProjectActivityRow,
-	ICloudProjectAutomationDetails,
-	ICloudProjectAutomationInput,
-	ICloudProjectAutomationProposal,
-	ICloudProjectAutomationRunResult,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
 	ICloudProjectLibraryItem,
@@ -83,16 +78,10 @@ const mockLibrary: readonly ICloudProjectLibraryItem[] = [
 	{ id: 'artifact-report', kind: 'artifact', title: 'Accessibility report', contentType: 'text/markdown', bytes: 2048, sessionId: 'session-review', createdAt: '2025-01-18T16:28:00Z' },
 ];
 
-function createMockAutomations(): ICloudProjectAutomationDetails[] {
-	return [{ automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, schedule: '0 9 * * 1', prompt: 'Review outdated dependencies.', repositoryIds: ['981234'], lastRunAt: '2025-01-13T09:00:00Z', lastRunStatus: 'succeeded' }];
-}
-
 /** A deterministic, stateful in-memory implementation of the data surface for developing and testing views. */
 export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	private readonly _sessions = createMockSessions();
 	private readonly _inbox = createMockInbox();
-	private readonly _automations = createMockAutomations();
-	private _proposals: ICloudProjectAutomationProposal[] = [{ proposalId: 'proposal-triage', name: 'Daily issue triage', schedule: '0 8 * * *', prompt: 'Triage new issues.' }];
 	private _workerLimit = 3;
 	private _memory = 'Prefer small, focused pull requests.';
 	private _stopped = false;
@@ -197,45 +186,6 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 
 	async listLibraryPage(): Promise<ICloudProjectsPage<ICloudProjectLibraryItem>> {
 		return { items: mockLibrary };
-	}
-
-	//#endregion
-
-	//#region Automations
-
-	async listAutomationDetails(): Promise<readonly ICloudProjectAutomationDetails[]> {
-		return this._automations;
-	}
-
-	async createAutomation(_projectId: string, input: ICloudProjectAutomationInput): Promise<ICloudProjectAutomationDetails | undefined> {
-		const automation: ICloudProjectAutomationDetails = { automationId: `automation-${this._nextId++}`, name: input.name, enabled: input.enabled ?? true, schedule: input.schedule, prompt: input.prompt, repositoryIds: input.repositoryIds ?? [] };
-		this._automations.push(automation);
-		return automation;
-	}
-
-	async updateAutomation(_projectId: string, automationId: string, input: ICloudProjectAutomationInput, _options?: ICloudProjectsVersionedWriteOptions): Promise<ICloudProjectAutomationDetails | undefined> {
-		this._update(this._automations, automation => automation.automationId === automationId, { name: input.name, schedule: input.schedule, prompt: input.prompt, repositoryIds: input.repositoryIds ?? [] });
-		return this._automations.find(automation => automation.automationId === automationId);
-	}
-
-	async runAutomation(_projectId: string, _automationId: string, options?: { readonly requestId?: string }): Promise<ICloudProjectAutomationRunResult> {
-		return { requestId: options?.requestId ?? createCloudProjectsRequestId(), runId: `run-${this._nextId++}`, status: 'started' };
-	}
-
-	async setAutomationEnabled(_projectId: string, automationId: string, enabled: boolean): Promise<void> {
-		this._update(this._automations, automation => automation.automationId === automationId, { enabled });
-	}
-
-	async listAutomationProposals(): Promise<readonly ICloudProjectAutomationProposal[]> {
-		return this._proposals;
-	}
-
-	async resolveAutomationProposal(_projectId: string, proposalId: string, accept: boolean): Promise<void> {
-		const proposal = this._proposals.find(candidate => candidate.proposalId === proposalId);
-		this._proposals = this._proposals.filter(candidate => candidate !== proposal);
-		if (proposal && accept) {
-			this._automations.push({ automationId: `automation-${this._nextId++}`, name: proposal.name, enabled: true, schedule: proposal.schedule, prompt: proposal.prompt, repositoryIds: [] });
-		}
 	}
 
 	//#endregion

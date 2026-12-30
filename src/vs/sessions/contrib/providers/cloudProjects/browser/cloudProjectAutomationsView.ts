@@ -1,0 +1,509 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as dom from '../../../../../base/browser/dom.js';
+import { status } from '../../../../../base/browser/ui/aria/aria.js';
+import { Button } from '../../../../../base/browser/ui/button/button.js';
+import { Disposable, DisposableStore, MutableDisposable } from '../../../../../base/common/lifecycle.js';
+import { localize } from '../../../../../nls.js';
+import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
+import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
+import { INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { defaultButtonStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
+import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
+import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
+import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
+import {
+	canStopCloudProjectAutomationRun,
+	CloudProjectAutomationHistoryState,
+	CloudProjectAutomationProposalDetailState,
+	CloudProjectAutomationsModel,
+	describeCloudProjectTrigger,
+	getAutomationKey,
+} from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+import { ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
+import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
+import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
+
+function formatTime(value: string | undefined): string | undefined {
+	if (!value) {
+		return undefined;
+	}
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString();
+}
+
+/** The outcome, or while a run is active its state. Both are open sets, so an unknown value is shown as it is. */
+function describeRunStatus(state: string | undefined, outcome: string | undefined): string {
+	switch (outcome ?? state) {
+		case undefined:
+		case '':
+			return localize('cloudProjects.automations.run.never', "Never run");
+		case 'completed':
+			return localize('cloudProjects.automations.run.succeeded', "Completed");
+		case 'failed':
+			return localize('cloudProjects.automations.run.failed', "Failed");
+		case 'running':
+		case 'started':
+			return localize('cloudProjects.automations.run.running', "Running");
+		case 'queued':
+			return localize('cloudProjects.automations.run.queued', "Queued");
+		case 'blocked':
+			return localize('cloudProjects.automations.run.blocked', "Blocked");
+		case 'cancelled':
+			return localize('cloudProjects.automations.run.cancelled', "Cancelled");
+		case 'skipped':
+			return localize('cloudProjects.automations.run.skipped', "Skipped");
+		default:
+			return outcome ?? state ?? '';
+	}
+}
+
+function describeChangeField(field: string): string {
+	switch (field) {
+		case 'name': return localize('cloudProjects.automations.field.name', "Name");
+		case 'triggers': return localize('cloudProjects.automations.field.schedule', "Triggers");
+		case 'prompt': return localize('cloudProjects.automations.field.prompt', "Instructions");
+		case 'enabled': return localize('cloudProjects.automations.field.enabled', "Enabled");
+		case 'tags': return localize('cloudProjects.automations.field.tags', "Tags");
+		default: return field;
+	}
+}
+
+/** The Automations of one project: the list, proposals from the coordinator, run history and the form. */
+export class CloudProjectAutomationsView extends Disposable {
+
+	private readonly _model: CloudProjectAutomationsModel;
+	private readonly _list: HTMLElement;
+	private readonly _formContainer: HTMLElement;
+	private readonly _newButton: Button | undefined;
+	private readonly _rowStore = this._register(new DisposableStore());
+	private readonly _form = this._register(new MutableDisposable<CloudProjectAutomationForm>());
+	private readonly _buttons = new Map<string, Button>();
+	private readonly _expandedHistory = new Set<string>();
+	private readonly _expandedChanges = new Set<string>();
+	private _editing: { readonly automation: ICloudProjectAutomation | undefined } | undefined;
+
+	constructor(
+		container: HTMLElement,
+		private readonly _project: ICloudProject,
+		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
+		@IDialogService private readonly _dialogService: IDialogService,
+		@INotificationService private readonly _notificationService: INotificationService,
+		@IInstantiationService private readonly _instantiationService: IInstantiationService,
+		@IOpenerService private readonly _openerService: IOpenerService,
+	) {
+		super();
+
+		const ui: ICloudProjectsWriteUi = {
+			confirmRetryAfterUnknownOutcome: async actionLabel => (await this._dialogService.confirm({
+				type: 'warning',
+				message: localize('cloudProjects.automations.unknownOutcome.message', "The result of \"{0}\" is unknown.", actionLabel),
+				detail: localize('cloudProjects.automations.unknownOutcome.detail', "The connection failed before the service answered, so the change may or may not have been applied. Retrying sends the same request again, which the service applies at most once."),
+				primaryButton: localize({ key: 'cloudProjects.automations.unknownOutcome.retry', comment: ['&& denotes a mnemonic'] }, "&&Retry"),
+				cancelButton: localize('cloudProjects.automations.unknownOutcome.check', "Check First"),
+			})).confirmed,
+			showError: message => this._notificationService.error(message),
+		};
+		this._model = this._register(new CloudProjectAutomationsModel(_project.projectId, () => this._currentProject.repositories.repositories.map(repository => repository.repositoryId), this._cloudProjectsService.automations, ui));
+
+		const root = dom.append(container, dom.$('.cloud-project-automations'));
+		const header = dom.append(root, dom.$('.automations-header'));
+		dom.append(header, dom.$('h1.automations-title', undefined, localize('cloudProjects.automations.title', "Automations")));
+		dom.append(header, dom.$('.automations-project', undefined, _project.name));
+		const headerActions = dom.append(header, dom.$('.automations-header-actions'));
+		if (this._model.canAuthor) {
+			this._newButton = this._register(new Button(headerActions, { ...defaultButtonStyles }));
+			this._newButton.label = localize('cloudProjects.automations.new', "New Automation");
+			this._register(this._newButton.onDidClick(() => void this._openForm(undefined)));
+		}
+		const refresh = this._register(new Button(headerActions, { ...defaultButtonStyles, secondary: true }));
+		refresh.label = localize('cloudProjects.automations.refresh', "Refresh");
+		this._register(refresh.onDidClick(() => void this._model.refresh({ showLoading: true })));
+
+		this._list = dom.append(root, dom.$('.automations-list-container'));
+		this._formContainer = dom.append(root, dom.$('.automations-form-container'));
+		this._formContainer.style.display = 'none';
+
+		this._register(this._model.onDidChange(() => this._render()));
+		this._register(this._cloudProjectsService.model.onDidChange(() => this._render()));
+		this._render();
+		void this._model.refresh({ showLoading: true });
+	}
+
+	focus(): void {
+		if (this._form.value) {
+			this._form.value.focus();
+		} else {
+			this._buttons.values().next().value?.focus();
+		}
+	}
+
+	/** Whether the service allows this account to change the project. Reading stays available either way. */
+	private get _readOnly(): boolean {
+		return !this._cloudProjectsService.model.writable;
+	}
+
+	private get _currentProject(): ICloudProject {
+		const state = this._cloudProjectsService.model.state;
+		if (state.kind === 'ready') {
+			return [...state.projects, ...state.shared].find(candidate => candidate.projectId === this._project.projectId) ?? this._project;
+		}
+		return this._project;
+	}
+
+	private async _openForm(automation: ICloudProjectAutomation | undefined): Promise<void> {
+		if (this._readOnly || !this._model.canAuthor) {
+			return;
+		}
+		let prompt: string | undefined;
+		if (automation) {
+			try {
+				prompt = (await this._cloudProjectsService.automations.getAutomation(automation.repositoryId, automation.automationId)).prompt;
+			} catch (error) {
+				this._notificationService.error(error instanceof Error ? error.message : String(error));
+				return;
+			}
+		}
+		this._editing = { automation };
+		this._formContainer.style.display = '';
+		this._list.style.display = 'none';
+		dom.clearNode(this._formContainer);
+		this._form.value = this._instantiationService.createInstance(CloudProjectAutomationForm, this._formContainer, this._currentProject, automation, prompt, {
+			save: async (input: ICloudProjectAutomationInput) => {
+				const result = await this._model.save(input, automation);
+				if (result.status === CloudProjectsWriteStatus.Succeeded) {
+					status(localize('cloudProjects.automations.saved', "Automation saved."));
+					this._closeForm();
+					return true;
+				}
+				return false;
+			},
+			cancel: () => this._closeForm(),
+		});
+		this._form.value.focus();
+		this._render();
+	}
+
+	private _closeForm(): void {
+		this._editing = undefined;
+		this._form.clear();
+		dom.clearNode(this._formContainer);
+		this._formContainer.style.display = 'none';
+		this._list.style.display = '';
+		this._render();
+		this.focus();
+	}
+
+	private _render(): void {
+		const readOnly = this._readOnly;
+		if (this._newButton) {
+			this._newButton.enabled = !readOnly && !this._editing;
+		}
+		if (this._editing) {
+			return;
+		}
+		const active = dom.getActiveElement();
+		const focusedKey = [...this._buttons].find(([, button]) => button.element === active)?.[0];
+		this._rowStore.clear();
+		this._buttons.clear();
+		dom.clearNode(this._list);
+
+		const condition = getCloudProjectCondition(this._currentProject);
+		if (readOnly) {
+			this._message(localize('cloudProjects.automations.readOnly', "Your account can only view automations. Creating, changing and running them is turned off."));
+		}
+		if (!this._model.canAuthor) {
+			this._message(localize('cloudProjects.automations.authoringUnavailable', "Creating, editing and deleting automations is not available against the real service yet."));
+		}
+		if (condition === CloudProjectCondition.Stopped) {
+			this._message(localize('cloudProjects.automations.stopped', "This project is stopped, so its automations are paused."));
+		}
+
+		const state = this._model.state;
+		switch (state.kind) {
+			case 'loading':
+				this._message(localize('cloudProjects.automations.loading', "Loading automations…"), 'loading');
+				break;
+			case 'notAuthorized':
+				this._errorState(localize('cloudProjects.automations.notAuthorized', "You are not authorized to see the automations of this project. Check that your signed-in GitHub account has access."));
+				break;
+			case 'error':
+				this._errorState(state.message);
+				break;
+			case 'ready':
+				if (state.partial) {
+					this._message(localize('cloudProjects.automations.partial', "Some repositories could not be read, so this list may be incomplete."));
+				}
+				if (!state.executionEnabled) {
+					this._message(localize('cloudProjects.automations.executionOff', "Automations are not running right now, so they cannot be run by hand either."));
+				}
+				if (state.proposalsPartial) {
+					this._message(localize('cloudProjects.automations.proposalsPartial', "Some proposals could not be read, so that list may be incomplete."));
+				}
+				if (state.proposalsUnavailable) {
+					this._message(localize('cloudProjects.automations.proposalsUnavailable', "Proposals could not be loaded. Refresh to try again."));
+				}
+				if (state.proposals.length) {
+					this._renderProposals(state.proposals);
+				}
+				if (!state.automations.length) {
+					this._message(localize('cloudProjects.automations.empty', "This project has no automations yet. Create one to run work on a schedule."), 'empty');
+				} else {
+					this._renderAutomations(state.automations, state.executionEnabled);
+				}
+				break;
+		}
+		if (focusedKey) {
+			this._buttons.get(focusedKey)?.focus();
+		}
+	}
+
+	private _message(text: string, kind?: string): HTMLElement {
+		return dom.append(this._list, dom.$(`.automations-message${kind ? '.' + kind : ''}`, { role: 'status' }, text));
+	}
+
+	private _errorState(message: string): void {
+		const element = dom.append(this._list, dom.$('.automations-message.error', { role: 'alert' }));
+		dom.append(element, dom.$('span', undefined, message));
+		const retry = this._rowStore.add(new Button(element, { ...defaultButtonStyles, secondary: true }));
+		retry.label = localize('cloudProjects.automations.retry', "Retry");
+		this._rowStore.add(retry.onDidClick(() => void this._model.refresh({ showLoading: true })));
+	}
+
+	private _button(parent: HTMLElement, label: string, key: string, onClick: () => void, options: { readonly disabled?: boolean; readonly secondary?: boolean } = {}): Button {
+		const button = this._rowStore.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary ?? true, small: true }));
+		button.label = label;
+		button.enabled = !options.disabled;
+		this._buttons.set(key, button);
+		this._rowStore.add(button.onDidClick(onClick));
+		return button;
+	}
+
+	private _renderProposals(proposals: readonly ICloudProjectAutomationProposal[]): void {
+		const section = dom.append(this._list, dom.$('section.automations-section'));
+		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.automations.proposals', "Proposed Changes")));
+		dom.append(section, dom.$('.automation-note', undefined, localize('cloudProjects.automations.proposals.approval', "Proposals are approved on GitHub, not here. You can review a proposal's changes or dismiss it.")));
+		const list = dom.append(section, dom.$('ul.automations-items', { role: 'list' }));
+		for (const proposal of proposals) {
+			const item = dom.append(list, dom.$('li.automation-item.proposal', { role: 'listitem' }));
+			const line = dom.append(item, dom.$('.automation-line'));
+			dom.append(line, dom.$('span.automation-name', undefined, proposal.name ?? proposal.automationId));
+			dom.append(line, dom.$('span.automation-badge', undefined, proposal.isNew
+				? localize('cloudProjects.automations.proposal.create', "New")
+				: localize('cloudProjects.automations.proposal.update', "Change")));
+			if (proposal.gate) {
+				dom.append(line, dom.$('span.automation-badge', undefined, localize('cloudProjects.automations.proposal.gate', "Check: {0}", proposal.gate.outcome ?? proposal.gate.state)));
+			}
+			const actions = dom.append(line, dom.$('.automation-actions'));
+			const busy = this._model.isBusy(proposal.proposalId);
+			const expanded = this._expandedChanges.has(proposal.proposalId);
+			this._button(actions, expanded ? localize('cloudProjects.automations.proposal.hideChanges', "Hide Changes") : localize('cloudProjects.automations.proposal.viewChanges', "View Changes"), `changes:${proposal.proposalId}`, () => {
+				if (this._expandedChanges.delete(proposal.proposalId)) {
+					this._render();
+					return;
+				}
+				this._expandedChanges.add(proposal.proposalId);
+				void this._model.loadProposalDetail(proposal);
+			});
+			const repository = this._currentProject.repositories.repositories.find(candidate => candidate.repositoryId === proposal.repositoryId);
+			if (repository) {
+				this._button(actions, localize('cloudProjects.automations.proposal.openRepository', "Open on GitHub"), `open:${proposal.proposalId}`, () => void this._openerService.open(`https://github.com/${repository.fullName.split('/').map(encodeURIComponent).join('/')}`));
+			}
+			this._button(actions, localize('cloudProjects.automations.proposal.dismiss', "Dismiss"), `dismiss:${proposal.proposalId}`, () => void this._dismiss(proposal), { disabled: busy || this._readOnly });
+			if (proposal.reason) {
+				dom.append(item, dom.$('.automation-note', undefined, proposal.reason));
+			}
+			if (expanded) {
+				this._renderChanges(item, this._model.getProposalDetail(proposal));
+			}
+		}
+	}
+
+	private _renderChanges(parent: HTMLElement, state: CloudProjectAutomationProposalDetailState | undefined): void {
+		if (!state || state.kind === 'loading') {
+			dom.append(parent, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.changes.loading', "Loading changes…")));
+			return;
+		}
+		if (state.kind === 'error') {
+			dom.append(parent, dom.$('.automation-note.error', { role: 'alert' }, state.message));
+			return;
+		}
+		const { detail } = state;
+		if (!detail.comparisonComplete) {
+			dom.append(parent, dom.$('.automation-note', undefined, localize('cloudProjects.automations.changes.incomplete', "The current automation could not be compared with this proposal, so only the proposed values may be shown.")));
+		}
+		const unavailable = localize('cloudProjects.automations.changes.unavailable', "(unavailable)");
+		const none = localize('cloudProjects.automations.changes.empty', "(none)");
+		const table = dom.append(parent, dom.$('table.automation-changes'));
+		const head = dom.append(dom.append(table, dom.$('thead')), dom.$('tr'));
+		for (const label of [localize('cloudProjects.automations.changes.field', "Field"), localize('cloudProjects.automations.changes.before', "Before"), localize('cloudProjects.automations.changes.after', "After")]) {
+			dom.append(head, dom.$('th', { scope: 'col' }, label));
+		}
+		const body = dom.append(table, dom.$('tbody'));
+		if (!detail.changes.length) {
+			const row = dom.append(body, dom.$('tr'));
+			dom.append(row, dom.$('td', { colspan: '3' }, localize('cloudProjects.automations.changes.none', "No changes to show.")));
+		}
+		for (const change of detail.changes) {
+			const row = dom.append(body, dom.$('tr'));
+			dom.append(row, dom.$('th', { scope: 'row' }, describeChangeField(change.field)));
+			dom.append(row, dom.$('td.before', undefined, change.before === undefined ? unavailable : change.before || none));
+			dom.append(row, dom.$('td.after', undefined, change.after === undefined ? unavailable : change.after || none));
+		}
+	}
+
+	private async _dismiss(proposal: ICloudProjectAutomationProposal): Promise<void> {
+		const result = await this._model.dismiss(proposal);
+		if (result.status === CloudProjectsWriteStatus.Succeeded) {
+			this._expandedChanges.delete(proposal.proposalId);
+			status(localize('cloudProjects.automations.proposal.dismissed', "Proposal dismissed."));
+		}
+	}
+
+	private _renderAutomations(automations: readonly ICloudProjectAutomation[], executionEnabled: boolean): void {
+		const section = dom.append(this._list, dom.$('section.automations-section'));
+		const list = dom.append(section, dom.$('ul.automations-items', { role: 'list' }));
+		const readOnly = this._readOnly;
+		const multipleRepositories = new Set(automations.map(automation => automation.repositoryId)).size > 1;
+		for (const automation of automations) {
+			const key = getAutomationKey(automation);
+			const busy = this._model.isBusy(key);
+			const item = dom.append(list, dom.$('li.automation-item', { role: 'listitem' }));
+			const line = dom.append(item, dom.$('.automation-line'));
+			dom.append(line, dom.$('span.automation-name', undefined, automation.name));
+			dom.append(line, dom.$(`span.automation-badge${automation.enabled ? '.enabled' : '.disabled'}`, undefined, automation.enabled
+				? localize('cloudProjects.automations.enabled', "Enabled")
+				: localize('cloudProjects.automations.disabled', "Disabled")));
+
+			const details = dom.append(item, dom.$('.automation-details'));
+			const repository = multipleRepositories ? this._currentProject.repositories.repositories.find(candidate => candidate.repositoryId === automation.repositoryId) : undefined;
+			if (repository) {
+				dom.append(details, dom.$('span', undefined, repository.fullName));
+			}
+			const triggers = automation.triggers.length
+				? automation.triggers.map(describeCloudProjectTrigger).join('; ')
+				: localize('cloudProjects.automations.noTriggers', "No triggers");
+			dom.append(details, dom.$('span', undefined, triggers));
+			const lastRun = automation.lastRun;
+			const lastRunTime = formatTime(lastRun?.updatedAt ?? lastRun?.createdAt);
+			dom.append(details, dom.$('span', undefined, lastRun
+				? lastRunTime
+					? localize('cloudProjects.automations.lastRun', "Last run: {0}, {1}", describeRunStatus(lastRun.state, lastRun.outcome), lastRunTime)
+					: localize('cloudProjects.automations.lastRunNoTime', "Last run: {0}", describeRunStatus(lastRun.state, lastRun.outcome))
+				: localize('cloudProjects.automations.lastRunNever', "Last run: never")));
+			const history = this._model.getHistory(automation);
+			const nextRun = history?.kind === 'ready' && automation.enabled ? formatTime(history.details?.scheduleStartsAt) : undefined;
+			if (nextRun) {
+				dom.append(details, dom.$('span', undefined, localize('cloudProjects.automations.nextRun', "Next run: {0}", nextRun)));
+			}
+			if (history?.kind === 'ready' && history.details?.pausedBy) {
+				dom.append(details, dom.$('span', undefined, localize('cloudProjects.automations.pausedBy', "Paused by {0}", history.details.pausedBy)));
+			}
+
+			const actions = dom.append(item, dom.$('.automation-actions'));
+			this._button(actions, localize('cloudProjects.automations.runNow', "Run Now"), `run:${key}`, () => void this._run(automation), { disabled: busy || readOnly || !executionEnabled });
+			this._button(actions, automation.enabled ? localize('cloudProjects.automations.disable', "Disable") : localize('cloudProjects.automations.enable', "Enable"), `toggle:${key}`, () => void this._model.setEnabled(automation, !automation.enabled), { disabled: busy || readOnly });
+			if (this._model.canAuthor) {
+				this._button(actions, localize('cloudProjects.automations.edit', "Edit"), `edit:${key}`, () => void this._openForm(automation), { disabled: busy || readOnly });
+				this._button(actions, localize('cloudProjects.automations.delete', "Delete"), `delete:${key}`, () => void this._delete(automation), { disabled: busy || readOnly });
+			}
+			const expanded = this._expandedHistory.has(key);
+			this._button(actions, expanded ? localize('cloudProjects.automations.hideHistory', "Hide History") : localize('cloudProjects.automations.showHistory', "History"), `history:${key}`, () => this._toggleHistory(automation));
+			if (expanded) {
+				this._renderHistory(item, automation, history);
+			}
+		}
+	}
+
+	private _toggleHistory(automation: ICloudProjectAutomation): void {
+		const key = getAutomationKey(automation);
+		if (this._expandedHistory.delete(key)) {
+			this._render();
+			return;
+		}
+		this._expandedHistory.add(key);
+		void this._model.loadHistory(automation);
+	}
+
+	private _renderHistory(parent: HTMLElement, automation: ICloudProjectAutomation, runs: CloudProjectAutomationHistoryState | undefined): void {
+		const history = dom.append(parent, dom.$('.automation-history'));
+		if (!runs || runs.kind === 'loading') {
+			dom.append(history, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.history.loading', "Loading history…")));
+			return;
+		}
+		if (runs.kind === 'error') {
+			dom.append(history, dom.$('.automation-note.error', { role: 'alert' }, runs.message));
+			this._button(history, localize('cloudProjects.automations.history.retry', "Retry"), `history-retry:${getAutomationKey(automation)}`, () => void this._model.loadHistory(automation));
+			return;
+		}
+		if (!runs.runs.length) {
+			dom.append(history, dom.$('.automation-note', undefined, localize('cloudProjects.automations.history.empty', "This automation has not run yet.")));
+			return;
+		}
+		const list = dom.append(history, dom.$('ul', { role: 'list' }));
+		for (const run of runs.runs) {
+			const row = dom.append(list, dom.$('li.run-row', { role: 'listitem' }));
+			dom.append(row, dom.$('span.run-status', undefined, run.blocked && !run.outcome ? describeRunStatus('blocked', undefined) : describeRunStatus(run.state, run.outcome)));
+			const started = formatTime(run.createdAt);
+			if (started) {
+				dom.append(row, dom.$('span', undefined, started));
+			}
+			if (run.item) {
+				dom.append(row, dom.$('span', undefined, `${run.item.kind} #${run.item.number}`));
+			}
+			const sessionId = run.sessionId;
+			if (sessionId) {
+				this._button(row, localize('cloudProjects.automations.history.openSession', "Open Session"), `session:${run.runId}`, () => this._cloudProjectsService.requestOpenSession({ project: this._currentProject, sessionId }));
+			}
+			if (canStopCloudProjectAutomationRun(run)) {
+				this._button(row, localize('cloudProjects.automations.history.stop', "Stop"), `stop:${run.runId}`, () => void this._stop(automation, run), { disabled: this._readOnly || this._model.isBusy(`stop:${run.runId}`) });
+			}
+		}
+		if (!runs.exhausted) {
+			dom.append(history, dom.$('.automation-note', undefined, localize('cloudProjects.automations.history.more', "Older runs are not shown.")));
+		}
+	}
+
+	private async _run(automation: ICloudProjectAutomation): Promise<void> {
+		const result = await this._model.run(automation);
+		if (result.status === CloudProjectsWriteStatus.Succeeded) {
+			status(localize('cloudProjects.automations.run.requested', "Run requested for {0}.", automation.name));
+		}
+	}
+
+	private async _stop(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<void> {
+		const { confirmed } = await this._dialogService.confirm({
+			type: 'warning',
+			message: localize('cloudProjects.automations.stop.confirm', "Stop this run of \"{0}\"?", automation.name),
+			primaryButton: localize({ key: 'cloudProjects.automations.stop.button', comment: ['&& denotes a mnemonic'] }, "&&Stop"),
+		});
+		if (!confirmed) {
+			return;
+		}
+		const result = await this._model.stop(automation, run);
+		if (result.status === CloudProjectsWriteStatus.Succeeded) {
+			status(localize('cloudProjects.automations.run.stopped', "Run stopped."));
+		}
+	}
+
+	private async _delete(automation: ICloudProjectAutomation): Promise<void> {
+		const { confirmed } = await this._dialogService.confirm({
+			type: 'warning',
+			message: localize('cloudProjects.automations.delete.confirm', "Delete the automation \"{0}\"?", automation.name),
+			detail: localize('cloudProjects.automations.delete.detail', "It will stop running. Its past runs stay available in their sessions."),
+			primaryButton: localize({ key: 'cloudProjects.automations.delete.button', comment: ['&& denotes a mnemonic'] }, "&&Delete"),
+		});
+		if (!confirmed) {
+			return;
+		}
+		const result = await this._model.delete(automation);
+		if (result.status === CloudProjectsWriteStatus.Succeeded) {
+			this._expandedHistory.delete(getAutomationKey(automation));
+			status(localize('cloudProjects.automations.deleted', "Automation deleted."));
+		}
+	}
+}

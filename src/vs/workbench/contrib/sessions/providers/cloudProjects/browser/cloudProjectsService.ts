@@ -14,6 +14,8 @@ import { IAuthenticationService } from '../../../../../services/authentication/c
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { ICloudProject } from '../common/cloudProjects.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
+import { CloudProjectAutomationsClient, ICloudProjectAutomationsProvider } from '../common/cloudProjectsAutomationsClient.js';
+import { CloudProjectAutomationsMock } from '../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectsDataClient, ICloudProjectsDataProvider } from '../common/cloudProjectsDataClient.js';
 import { CloudProjectsMockDataClient } from '../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsManagementClient, CloudProjectsMockManagement, ICloudProjectsManagement } from '../common/cloudProjectsManagement.js';
@@ -52,6 +54,8 @@ export interface ICloudProjectsService {
 	readonly management: ICloudProjectsManagement;
 	/** The workers, inbox, library, automations, settings and account data, reading from the service or the local sample data. */
 	readonly data: ICloudProjectsDataProvider;
+	/** The automations of projects, reading from the service or the local sample data. */
+	readonly automations: ICloudProjectAutomationsProvider;
 
 	readonly sections: readonly ICloudProjectSection[];
 	readonly onDidChangeSections: Event<void>;
@@ -84,6 +88,8 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 	private _mock: ICloudProjectsManagement | undefined;
 	private _dataClient: ICloudProjectsDataProvider | undefined;
 	private _mockData: ICloudProjectsDataProvider | undefined;
+	private _automationsClient: ICloudProjectAutomationsProvider | undefined;
+	private _mockAutomations: ICloudProjectAutomationsProvider | undefined;
 
 	constructor(
 		@IConfigurationService private readonly configurationService: IConfigurationService,
@@ -136,6 +142,15 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 			return this._mockData ??= new CloudProjectsMockDataClient();
 		}
 		return this._dataClient ??= new CloudProjectsDataClient(new CloudProjectsApiClient(
+			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
+		));
+	}
+
+	get automations(): ICloudProjectAutomationsProvider {
+		if (this._useMock) {
+			return this._mockAutomations ??= new CloudProjectAutomationsMock();
+		}
+		return this._automationsClient ??= new CloudProjectAutomationsClient(new CloudProjectsApiClient(
 			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
 		));
 	}

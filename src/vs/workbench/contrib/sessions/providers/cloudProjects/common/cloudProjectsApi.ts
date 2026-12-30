@@ -15,7 +15,10 @@ export type CloudProjectsAccessTokenProvider = () => Promise<string>;
 export type CloudProjectsFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export interface ICloudProjectsWriteOptions {
-	readonly idField?: 'commandId' | 'requestId';
+	/** The body field holding the idempotency identifier, or `none` for a write the service accepts again as it is. */
+	readonly idField?: 'commandId' | 'requestId' | 'none';
+	/** Returns a body whose `status` is `rejected` instead of throwing, for writes that report it as a settled outcome. */
+	readonly returnRejectedBody?: boolean;
 	readonly method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 	readonly headers?: Readonly<Record<string, string>>;
 	/** Number of additional attempts after an unknown outcome. Each attempt reuses the same serialized body. */
@@ -168,7 +171,7 @@ export class CloudProjectsApiClient {
 	async write<T>(path: string, body: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteOptions = {}): Promise<T> {
 		const idField = options.idField ?? 'commandId';
 		const method = options.method ?? 'POST';
-		if (typeof body[idField] !== 'string' || !body[idField]) {
+		if (idField !== 'none' && (typeof body[idField] !== 'string' || !body[idField])) {
 			throw new TypeError(`Cloud Projects writes require a non-empty ${idField}.`);
 		}
 		const serializedBody = JSON.stringify(body);
@@ -222,7 +225,7 @@ export class CloudProjectsApiClient {
 					throw error;
 				}
 				if (typeof responseBody === 'object' && responseBody !== null && !Array.isArray(responseBody)
-					&& (responseBody as { status?: unknown }).status === 'rejected') {
+					&& (responseBody as { status?: unknown }).status === 'rejected' && !options.returnRejectedBody) {
 					const envelope = getErrorEnvelope(responseBody);
 					throw new CloudProjectsApiError(
 						envelope?.message ?? localize('cloudProjects.writeRejected', "The Cloud Projects request was rejected."),

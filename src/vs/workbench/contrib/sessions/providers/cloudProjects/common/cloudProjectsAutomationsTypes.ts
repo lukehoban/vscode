@@ -1,0 +1,298 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { asRecord, asRepositoryId, asString } from './cloudProjects.js';
+import { sanitizeCloudProjectsText } from './cloudProjectsDataModels.js';
+
+/** Enumerations from the service are open: every `state`, `outcome` and similar field may hold a value not listed here. */
+export type CloudProjectAutomationTrigger =
+	| { readonly kind: 'schedule'; readonly cron: string }
+	| { readonly kind: 'event'; readonly event: string };
+
+export interface ICloudProjectAutomationLastRun {
+	readonly state: string;
+	readonly outcome?: string;
+	readonly source?: string;
+	readonly createdAt?: string;
+	readonly updatedAt?: string;
+}
+
+export interface ICloudProjectAutomation {
+	readonly repositoryId: string;
+	readonly automationId: string;
+	readonly name: string;
+	readonly enabled: boolean;
+	/** Sent back with a change so the service can refuse it when the automation changed in the meantime. */
+	readonly generation: number;
+	readonly revisionId: string;
+	readonly triggers: readonly CloudProjectAutomationTrigger[];
+	readonly activeRuns: { readonly running: number; readonly queued: number; readonly complete: number };
+	readonly lastRun?: ICloudProjectAutomationLastRun;
+	/** The tags a person put on the automation; tags the service uses for its own bookkeeping are left out. */
+	readonly tags: readonly string[];
+}
+
+export interface ICloudProjectAutomationList {
+	readonly automations: readonly ICloudProjectAutomation[];
+	/** Whether some repositories could not be read, so the list is incomplete. */
+	readonly partial: boolean;
+	/** `false` when the service as a whole is not running automations, which also rules out running one by hand. */
+	readonly executionEnabled: boolean;
+}
+
+export interface ICloudProjectAutomationDetails {
+	readonly automation: ICloudProjectAutomation;
+	/** Never log this: the prompt of an automation is private. Only the mock service supplies it. */
+	readonly prompt?: string;
+	readonly scheduleStartsAt?: string;
+	readonly scheduleHealth?: string;
+	readonly pausedBy?: string;
+	readonly executionEnabled: boolean;
+}
+
+export interface ICloudProjectAutomationRun {
+	readonly runId: string;
+	readonly automationId: string;
+	readonly revisionId: string;
+	readonly sessionId?: string;
+	readonly state: string;
+	/** Absent while the run is still active. */
+	readonly outcome?: string;
+	readonly origin: string;
+	readonly item?: { readonly kind: string; readonly number: string };
+	readonly createdAt?: string;
+	readonly updatedAt?: string;
+	readonly code?: string;
+	readonly blocked: boolean;
+}
+
+export interface ICloudProjectAutomationRunsPage {
+	readonly runs: readonly ICloudProjectAutomationRun[];
+	/** `false` when the history stopped early and more exists. */
+	readonly exhausted: boolean;
+}
+
+export interface ICloudProjectAutomationStopResult {
+	readonly status: string;
+	readonly phase: string;
+}
+
+export interface ICloudProjectAutomationGate {
+	readonly state: string;
+	readonly outcome?: string;
+	readonly metricName?: string;
+}
+
+export interface ICloudProjectAutomationProposal {
+	readonly proposalId: string;
+	readonly repositoryId: string;
+	/** Empty when the proposal creates a new automation. */
+	readonly automationId: string;
+	readonly name?: string;
+	readonly reason?: string;
+	readonly state: string;
+	/** Exactly as received, quotes included: it is sent back to dismiss the proposal. */
+	readonly etag: string;
+	readonly isNew: boolean;
+	readonly conflictCode?: string;
+	readonly gate?: ICloudProjectAutomationGate;
+}
+
+export interface ICloudProjectAutomationProposalList {
+	readonly proposals: readonly ICloudProjectAutomationProposal[];
+	readonly partial: boolean;
+}
+
+/** One side of a changed field. `text` is `undefined` when that side could not be read in full. */
+export interface ICloudProjectAutomationProposalChange {
+	readonly field: string;
+	readonly before: string | undefined;
+	readonly after: string | undefined;
+}
+
+export interface ICloudProjectAutomationProposalDetail {
+	readonly proposal: ICloudProjectAutomationProposal;
+	/** Whether the service could compare the proposal with the automation as it is now. */
+	readonly comparisonComplete: boolean;
+	readonly changes: readonly ICloudProjectAutomationProposalChange[];
+}
+
+/** The values entered to create or edit an automation. The service does not support this yet, so only the sample data does. */
+export interface ICloudProjectAutomationInput {
+	readonly name: string;
+	readonly prompt: string;
+	readonly triggers: readonly CloudProjectAutomationTrigger[];
+	readonly repositoryId: string;
+	readonly enabled: boolean;
+}
+
+const maxName = 500;
+const projectTagPrefix = 'project:';
+
+/** Tags starting with the service's own prefix are bookkeeping, not something to show. */
+export function isVisibleAutomationTag(tag: string): boolean {
+	return !tag.startsWith(projectTagPrefix);
+}
+
+function text(value: unknown, maxLength = 100_000): string | undefined {
+	const raw = asString(value);
+	return raw === undefined ? undefined : sanitizeCloudProjectsText(raw, maxLength);
+}
+
+function count(value: unknown): number {
+	return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function parseTrigger(value: unknown): CloudProjectAutomationTrigger | undefined {
+	const record = asRecord(value);
+	if (!record) {
+		return undefined;
+	}
+	const cron = text(record.cron, maxName) ?? text(record.expression, maxName) ?? text(asRecord(record.schedule)?.cron, maxName);
+	if (cron) {
+		return { kind: 'schedule', cron };
+	}
+	const event = text(record.event, maxName) ?? text(record.type, maxName) ?? text(record.kind, maxName);
+	return event ? { kind: 'event', event } : undefined;
+}
+
+export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutomation | undefined {
+	const record = asRecord(value);
+	const automationId = asString(record?.id);
+	const repositoryId = asRepositoryId(record?.repositoryId);
+	const name = text(record?.name, maxName);
+	if (!record || !automationId || !repositoryId || name === undefined) {
+		return undefined;
+	}
+	const lastRun = asRecord(record.lastRun);
+	const activeRuns = asRecord(record.activeRuns);
+	return {
+		repositoryId,
+		automationId,
+		name,
+		enabled: record.enabled === true,
+		generation: typeof record.generation === 'number' ? record.generation : 1,
+		revisionId: asString(record.activeRevisionId) ?? asString(record.revisionId) ?? '',
+		triggers: Array.isArray(record.triggers) ? record.triggers.flatMap(trigger => parseTrigger(trigger) ?? []) : [],
+		activeRuns: { running: count(activeRuns?.running), queued: count(activeRuns?.queued), complete: count(activeRuns?.complete) },
+		lastRun: lastRun && asString(lastRun.state) !== undefined ? {
+			state: asString(lastRun.state)!,
+			outcome: asString(lastRun.outcome),
+			source: asString(lastRun.source),
+			createdAt: asString(lastRun.createdAt),
+			updatedAt: asString(lastRun.updatedAt),
+		} : undefined,
+		tags: Array.isArray(record.tags) ? record.tags.flatMap(tag => typeof tag === 'string' && isVisibleAutomationTag(tag) ? [sanitizeCloudProjectsText(tag, maxName)] : []) : [],
+	};
+}
+
+export function parseCloudProjectAutomationDetails(value: unknown): ICloudProjectAutomationDetails | undefined {
+	const record = asRecord(value);
+	const automation = parseCloudProjectAutomation(record?.definition);
+	if (!record || !automation) {
+		return undefined;
+	}
+	return {
+		automation,
+		prompt: text(asRecord(record.revision)?.prompt),
+		scheduleStartsAt: asString(record.scheduleStartsAt),
+		scheduleHealth: text(record.scheduleHealth, maxName),
+		pausedBy: text(record.pausedBy, maxName),
+		executionEnabled: record.executionEnabled !== false,
+	};
+}
+
+export function parseCloudProjectAutomationRun(value: unknown): ICloudProjectAutomationRun | undefined {
+	const record = asRecord(value);
+	const runId = asString(record?.id);
+	const state = asString(record?.state);
+	if (!record || !runId || state === undefined) {
+		return undefined;
+	}
+	const item = asRecord(record.item);
+	const number = typeof item?.number === 'number' ? String(item.number) : asString(item?.number);
+	return {
+		runId,
+		automationId: asString(record.definitionId) ?? '',
+		revisionId: asString(record.revisionId) ?? '',
+		sessionId: asString(record.sessionId),
+		state,
+		outcome: asString(record.outcome),
+		origin: asString(asRecord(record.origin)?.kind) ?? 'unknown',
+		item: item && asString(item.kind) && number ? { kind: asString(item.kind)!, number } : undefined,
+		createdAt: asString(record.createdAt),
+		updatedAt: asString(record.updatedAt),
+		code: text(record.code, maxName),
+		blocked: record.blocked === true || state === 'blocked',
+	};
+}
+
+export function parseCloudProjectAutomationStopResult(value: unknown): ICloudProjectAutomationStopResult {
+	const record = asRecord(value);
+	return { status: asString(record?.status) ?? 'unknown', phase: asString(record?.phase) ?? 'uncertain' };
+}
+
+export function parseCloudProjectAutomationProposal(value: unknown): ICloudProjectAutomationProposal | undefined {
+	const record = asRecord(value);
+	const proposalId = asString(record?.id);
+	const repositoryId = asRepositoryId(record?.repositoryId);
+	const etag = asString(record?.etag);
+	if (!record || !proposalId || !repositoryId || etag === undefined) {
+		return undefined;
+	}
+	const gate = asRecord(record.gate);
+	return {
+		proposalId,
+		repositoryId,
+		automationId: asString(record.automationId) ?? '',
+		name: text(asRecord(record.proposed)?.name, maxName),
+		reason: text(record.reason),
+		state: asString(record.state) ?? 'pending',
+		etag,
+		isNew: record.expectedGeneration === 0,
+		conflictCode: asString(record.conflictCode),
+		gate: gate && asString(gate.state) ? { state: asString(gate.state)!, outcome: asString(gate.outcome), metricName: text(asRecord(gate.metric)?.name, maxName) } : undefined,
+	};
+}
+
+/** Removes the service's own `project:` tags, and reports `undefined` when nothing else remains to show. */
+function stripBookkeepingTags(value: string | undefined): string | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	try {
+		const parsed: unknown = JSON.parse(value);
+		if (Array.isArray(parsed)) {
+			return JSON.stringify(parsed.filter(tag => typeof tag !== 'string' || isVisibleAutomationTag(tag)));
+		}
+	} catch {
+		// Not a list of tags: show it as it is.
+	}
+	return value;
+}
+
+/** The text of a value the service delivers whole; a value that is not complete or not readable yields `undefined`. */
+export function parseCloudProjectAutomationValue(value: unknown): { readonly text?: string; readonly complete: boolean; readonly bytes?: number; readonly nextCursor?: string } {
+	const record = asRecord(value);
+	if (!record) {
+		return { complete: false };
+	}
+	const complete = record.complete === true;
+	const bytes = typeof record.bytes === 'number' ? record.bytes : undefined;
+	const nextCursor = asString(record.nextCursor);
+	if (asString(record.text) !== undefined) {
+		return { text: asString(record.text), complete, bytes, nextCursor };
+	}
+	return record.value !== undefined ? { text: typeof record.value === 'string' ? record.value : JSON.stringify(record.value, undefined, 2), complete, bytes, nextCursor } : { complete, bytes, nextCursor };
+}
+
+export function normalizeProposalChange(field: string, before: string | undefined, after: string | undefined): ICloudProjectAutomationProposalChange | undefined {
+	if (field === 'tags') {
+		const visibleBefore = stripBookkeepingTags(before);
+		const visibleAfter = stripBookkeepingTags(after);
+		return visibleBefore === visibleAfter ? undefined : { field, before: visibleBefore, after: visibleAfter };
+	}
+	return { field, before, after };
+}
