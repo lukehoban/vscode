@@ -14,7 +14,7 @@ import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, g
 import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
 import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
-import { describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../common/cloudProjectsAccessibility.js';
+import { describeCloudProjectFilesLoaded, describeCloudProjectPreviewLabel, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../common/cloudProjectsAccessibility.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
 
 const testProject: ICloudProject = {
@@ -237,6 +237,20 @@ suite('Cloud Projects wording and chart', () => {
 			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(3)),
 			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(0)),
 			joinCloudProjectAriaLabel('Could not load', describeCloudProjectRowAction('Retry')),
-		], ['Aster, Stopped', 'Aster', 'Inbox, 1 item needs attention', 'Inbox, 3 items need attention', 'Inbox', 'Could not load, press Enter to retry']);
+			describeCloudProjectRowAction('Create Project'),
+			describeCloudProjectRowAction('Something Else'),
+			describeCloudProjectRowAction(undefined),
+		], ['Aster, Stopped', 'Aster', 'Inbox, 1 item needs attention', 'Inbox, 3 items need attention', 'Inbox', 'Could not load, press Enter to retry', 'press Enter to create a project', 'press Enter to run the action', undefined]);
+	});
+
+	test('the library names its preview and announces more files only when they were added', () => {
+		assert.deepStrictEqual([
+			describeCloudProjectPreviewLabel('notes.md'),
+			describeCloudProjectPreviewLabel(undefined),
+			describeCloudProjectFilesLoaded(undefined, 5),
+			describeCloudProjectFilesLoaded(5, 5),
+			describeCloudProjectFilesLoaded(5, 6),
+			describeCloudProjectFilesLoaded(5, 15),
+		], ['Preview of notes.md', 'Preview', undefined, undefined, '1 more file loaded', '10 more files loaded']);
 	});
 });
