@@ -6,7 +6,7 @@
 import * as dom from '../../../../../base/browser/dom.js';
 import { alert, status } from '../../../../../base/browser/ui/aria/aria.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
-import { IntervalTimer } from '../../../../../base/common/async.js';
+import { CloudProjectsPolling } from './cloudProjectsPolling.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -65,12 +65,7 @@ export class CloudProjectLibraryView extends Disposable {
 		this._root.setAttribute('aria-label', localize('cloudProjects.library.regionLabel', "Library of {0}", singleLine(_project.name)));
 		this._register(this._model.onDidChange(() => this._render()));
 		this._register({ dispose: () => this._releaseImage() });
-		const timer = this._register(new IntervalTimer());
-		timer.cancelAndSet(() => {
-			if (!dom.getWindow(this._root).document.hidden) {
-				void this._model.poll();
-			}
-		}, pollIntervalMs);
+		this._register(new CloudProjectsPolling(this._root, pollIntervalMs, () => void this._model.poll()));
 		this._render();
 		void this._model.refresh();
 	}

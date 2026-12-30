@@ -42,14 +42,14 @@ suite('Cloud Projects Close and adding repositories', () => {
 						return { archived: true, releasedCount: 0 };
 					};
 				}
-				if (property === 'listCoordinatorWorkers') {
-					return async () => { reads++; return []; };
+				if (property === 'listProjectWorkers') {
+					return async () => { reads++; return { workers: [], complete: true }; };
 				}
 				const value = Reflect.get(target, property, receiver);
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 		}) as ICloudProjectsDataProvider;
-		return { model: store.add(new CloudProjectsWorkersModel(provider, 'coordinator')), commandIds, reads: () => reads };
+		return { model: store.add(new CloudProjectsWorkersModel(provider, 'coordinator', 'project')), commandIds, reads: () => reads };
 	}
 
 	test('Close succeeding with nothing released is done, and the sessions are read again', async () => {

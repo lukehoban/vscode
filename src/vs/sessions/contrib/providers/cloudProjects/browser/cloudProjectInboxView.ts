@@ -5,7 +5,7 @@
 
 import * as dom from '../../../../../base/browser/dom.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
-import { IntervalTimer } from '../../../../../base/common/async.js';
+import { CloudProjectsPolling } from './cloudProjectsPolling.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { getCloudProjectsPartialNotice } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { localize } from '../../../../../nls.js';
@@ -81,12 +81,7 @@ export class CloudProjectInboxView extends Disposable {
 		for (const model of [this._open, this._snoozed, this._history]) {
 			this._register(model.onDidChange(() => this._render()));
 		}
-		this._register(dom.addDisposableListener(dom.getWindow(container), dom.EventType.FOCUS, () => void this._refreshIfChanged()));
-		this._register(new IntervalTimer()).cancelAndSet(() => {
-			if (dom.getWindow(container).document.visibilityState === 'visible') {
-				void this._refreshIfChanged();
-			}
-		}, summaryRefreshMs);
+		this._register(new CloudProjectsPolling(this._root, summaryRefreshMs, () => void this._refreshIfChanged()));
 		this._render();
 		void this._refresh();
 	}

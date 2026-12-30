@@ -73,7 +73,8 @@ export interface ICloudProjectRepositories {
 export interface ICloudProjectsManagement {
 	listProjects(): Promise<ICloudProjectsIndex>;
 	listSharedProjects(): Promise<readonly ICloudProject[]>;
-	listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]>;
+	/** The workers of one project. `complete` is false when the list was cut short, so it can be shown as partial. */
+	listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }>;
 	getOpenInboxCount(projectId: string): Promise<number>;
 	/** Reads one page, counted from 1, of the repositories the person can add. */
 	searchRepositories(query: string, page?: number): Promise<readonly ICloudProjectRepository[]>;
@@ -150,8 +151,9 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 		return parseCloudProjectsSharedProjectList(await this.api.get<unknown>('multiplayer/projects')).filter(project => !project.orchestrator);
 	}
 
-	async listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]> {
-		return toWorkerSessions(await this.data.listCoordinatorWorkers(coordinatorSessionId));
+	async listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }> {
+		const { workers, complete } = await this.data.listProjectWorkers({ projectId, coordinatorSessionId });
+		return { workers: toWorkerSessions(workers), complete };
 	}
 
 	async getOpenInboxCount(projectId: string): Promise<number> {
@@ -318,8 +320,9 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 		return this.sharedProjects;
 	}
 
-	async listWorkerSessions(coordinatorSessionId: string): Promise<readonly ICloudProjectWorkerSession[]> {
-		return toWorkerSessions(await this.data.listCoordinatorWorkers(coordinatorSessionId));
+	async listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }> {
+		const { workers, complete } = await this.data.listProjectWorkers({ projectId, coordinatorSessionId });
+		return { workers: toWorkerSessions(workers), complete };
 	}
 
 	async getOpenInboxCount(projectId: string): Promise<number> {

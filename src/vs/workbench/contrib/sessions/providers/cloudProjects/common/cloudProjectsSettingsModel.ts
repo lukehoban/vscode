@@ -84,6 +84,8 @@ export interface ICloudProjectSettingsData {
 	readonly stopped: boolean;
 	/** True when the last stop request could not be confirmed as complete; stopping again resends it. */
 	readonly stopIncomplete: boolean;
+	/** True when the last stop could not check every session, so some may still be running. */
+	readonly stopUnchecked: boolean;
 }
 
 export type CloudProjectSettingsState =
@@ -95,6 +97,8 @@ export interface ICloudProjectSettingsModelOptions {
 	readonly projectId: string;
 	/** Whether the project can be changed at all: false for shared projects and read-only accounts. */
 	readonly writable: boolean;
+	/** The coordinator session; the workers route may not list it, so a stop cancels its turn separately. */
+	readonly coordinatorSessionId?: string;
 }
 
 /** The outcome of a settings write, reported so the view can keep the user's draft and say what happened. */
@@ -115,6 +119,7 @@ export class CloudProjectSettingsModel extends Disposable {
 	private _stopCommandId: string | undefined;
 	private _resumeCommandId: string | undefined;
 	private _stopIncomplete = false;
+	private _stopUnchecked = false;
 	private _busy = false;
 
 	constructor(
@@ -176,6 +181,7 @@ export class CloudProjectSettingsModel extends Disposable {
 				running: running.status === 'fulfilled' ? running.value : undefined,
 				stopped: stop.status === 'fulfilled' ? stop.value.stopped : summary.stopped,
 				stopIncomplete: this._stopIncomplete,
+				stopUnchecked: this._stopUnchecked,
 			},
 		});
 	}
@@ -325,11 +331,10 @@ export class CloudProjectSettingsModel extends Disposable {
 		}
 		const projectId = this._options.projectId;
 		return this._write(localize('cloudProjects.settings.stop.action', "Stopping the project"), async () => {
-			const running = await this._data.listSessionSummaries('active');
-			const runningSessionIds = running.filter(session => session.projectId === projectId && session.activeTurnId !== undefined).map(session => session.sessionId);
+			this._stopUnchecked = !await this._cancelRunningTurns(projectId);
 			const commandId = this._stopCommandId ??= createCloudProjectsCommandId();
 			try {
-				await this._data.stopProject(projectId, { commandId, runningSessionIds });
+				await this._data.stopProject(projectId, { commandId });
 				this._stopCommandId = undefined;
 				this._stopIncomplete = false;
 			} catch (error) {
@@ -341,6 +346,38 @@ export class CloudProjectSettingsModel extends Disposable {
 				throw error;
 			}
 		}, { conflictIsStale: true });
+	}
+
+	/**
+	 * Cancels the running turn of the coordinator and of every listed worker. A session's turn is read by
+	 * session id, so a worker that does not report its active turn is not taken for idle. Returns false when
+	 * the list was partial or a session could not be checked or cancelled; the project is stopped regardless.
+	 */
+	private async _cancelRunningTurns(projectId: string): Promise<boolean> {
+		let checked = true;
+		const sessionIds = new Set<string>();
+		if (this._options.coordinatorSessionId) {
+			sessionIds.add(this._options.coordinatorSessionId);
+		}
+		try {
+			const list = await this._data.listProjectWorkers({ projectId });
+			checked = list.complete;
+			for (const worker of list.workers) {
+				if (!worker.archived) {
+					sessionIds.add(worker.sessionId);
+				}
+			}
+		} catch {
+			checked = false;
+		}
+		for (const sessionId of sessionIds) {
+			try {
+				await this._data.cancelSession(sessionId);
+			} catch {
+				checked = false;
+			}
+		}
+		return checked;
 	}
 
 	resume(): Promise<CloudProjectSettingsWriteOutcome> {

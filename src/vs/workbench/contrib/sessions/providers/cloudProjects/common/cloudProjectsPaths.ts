@@ -24,7 +24,7 @@ export interface ICloudProjectsPageParams {
 
 export const cloudProjectsPaths = {
 	// Workers and sessions
-	workers: (projectId: string) => `projects/${segment(projectId)}/workers`,
+	workers: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/workers`, { ...page }),
 	sessions: (view: 'active' | 'archived', page: ICloudProjectsPageParams = {}) => withQuery('sessions', { view, ...page }),
 	session: (sessionId: string) => `sessions/${segment(sessionId)}`,
 	sessionCommands: (sessionId: string) => `sessions/${segment(sessionId)}/commands`,

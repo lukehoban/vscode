@@ -8,6 +8,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../ba
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsAccountWriteOptions, ICloudProjectsAutonomyChange, ICloudProjectsStopOptions, ICloudProjectsVersionedWriteOptions } from '../../common/cloudProjectsDataClient.js';
 import { getCloudProjectPairedFactoryAutonomy, getCloudProjectResponsibilities, isCustomCloudProjectAutonomy } from '../../common/cloudProjectsAutonomy.js';
+import { ICloudProjectSessionSummary } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES, CloudProjectsAccountSettingsModel, getCloudProjectsUtf8ByteLength, CloudProjectSettingsModel } from '../../common/cloudProjectsSettingsModel.js';
 import { ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
@@ -21,6 +22,9 @@ class RecordingDataClient extends CloudProjectsMockDataClient {
 	readonly versions: (string | undefined)[] = [];
 	readonly bodies: unknown[] = [];
 	readonly stopOptions: ICloudProjectsStopOptions[] = [];
+	readonly cancelled: string[] = [];
+	listing: { workers: ICloudProjectSessionSummary[]; complete: boolean } | undefined;
+	failCancelFor: string | undefined;
 	failures: Error[] = [];
 
 	private _fail(call: string, body: unknown, options: { readonly commandId?: string; readonly version?: string } | undefined): void {
@@ -32,6 +36,18 @@ class RecordingDataClient extends CloudProjectsMockDataClient {
 		if (failure) {
 			throw failure;
 		}
+	}
+
+	override async listProjectWorkers(scope: Parameters<CloudProjectsMockDataClient['listProjectWorkers']>[0]) {
+		return this.listing ?? super.listProjectWorkers(scope);
+	}
+
+	override async cancelSession(sessionId: string, options?: Parameters<CloudProjectsMockDataClient['cancelSession']>[1]) {
+		this.cancelled.push(sessionId);
+		if (sessionId === this.failCancelFor) {
+			throw new Error('unreadable');
+		}
+		return super.cancelSession(sessionId, options);
 	}
 
 	override async setProjectAutonomy(project: string, change: Parameters<CloudProjectsMockDataClient['setProjectAutonomy']>[1], options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
@@ -120,7 +136,7 @@ suite('Cloud Projects project settings', () => {
 			stopped: model.state.data.stopped,
 			repositories: model.state.data.settings.repositories?.map(r => r.autonomy),
 		}, {
-			workerLimit: { workerLimit: 3, maxWorkerLimit: 10, version: 'w1' },
+			workerLimit: { workerLimit: 3, defaultLimit: 3, effectiveLimit: 3, source: 'project', version: 'w1' },
 			memory: 'Prefer small, focused pull requests.',
 			stopped: false,
 			repositories: ['L2', 'L3'],
@@ -196,9 +212,8 @@ suite('Cloud Projects project settings', () => {
 			await model.saveMemory('x'.repeat(CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES + 1)),
 			await model.setWorkerLimit(0),
 			await model.setWorkerLimit(1.5),
-			await model.setWorkerLimit(11),
 		];
-		assert.deepStrictEqual({ outcomes, calls: data.calls }, { outcomes: ['invalid', 'invalid', 'invalid', 'invalid'], calls: [] });
+		assert.deepStrictEqual({ outcomes, calls: data.calls }, { outcomes: ['invalid', 'invalid', 'invalid'], calls: [] });
 	});
 
 	test('stopping cancels running turns and resends the same request until it completes', async () => {
@@ -212,7 +227,7 @@ suite('Cloud Projects project settings', () => {
 			incomplete,
 			second,
 			sameCommand: new Set(data.commandIds).size === 1,
-			running: data.stopOptions.map(options => options.runningSessionIds),
+			running: data.cancelled,
 			stopped: model.state.kind === 'ready' && [model.state.data.stopped, model.state.data.stopIncomplete],
 			errors: ui.errors.length,
 		}, {
@@ -220,13 +235,34 @@ suite('Cloud Projects project settings', () => {
 			incomplete: true,
 			second: 'succeeded',
 			sameCommand: true,
-			running: [['session-review'], ['session-review']],
+			running: ['session-review', 'session-tests', 'session-review', 'session-tests'],
 			stopped: [true, false],
 			errors: 1,
 		});
 
 		assert.strictEqual(await model.resume(), 'succeeded');
 		assert.strictEqual(model.state.kind === 'ready' && model.state.data.stopped, false);
+	});
+
+	test('stopping also cancels the coordinator and workers that do not report an active turn, and warns when sessions were not checked', async () => {
+		const data = new RecordingDataClient();
+		const model = store.add(new CloudProjectSettingsModel({ projectId, writable: true, coordinatorSessionId: 'coordinator' }, data, new TestUi()));
+		await model.load();
+		data.listing = { complete: true, workers: [{ sessionId: 'running-worker', status: 'running' }, { sessionId: 'archived-worker', archived: true }] };
+		await model.stop();
+		const clean = model.state.kind === 'ready' && model.state.data.stopUnchecked;
+		const cancelledClean = [...data.cancelled];
+
+		data.cancelled.length = 0;
+		data.listing = { complete: false, workers: [{ sessionId: 'w1' }] };
+		await model.stop();
+		const partial = model.state.kind === 'ready' && [model.state.data.stopUnchecked, model.state.data.stopped];
+
+		data.listing = { complete: true, workers: [{ sessionId: 'w1' }] };
+		data.failCancelFor = 'w1';
+		await model.stop();
+		const unreadable = model.state.kind === 'ready' && model.state.data.stopUnchecked;
+		assert.deepStrictEqual({ cancelledClean, clean, partial, unreadable }, { cancelledClean: ['coordinator', 'running-worker'], clean: false, partial: [true, true], unreadable: true });
 	});
 
 	test('sends the dedicated worker limit version with a limit change', async () => {

@@ -21,8 +21,12 @@ import {
 	parseCloudProjectInboxEntry,
 	parseCloudProjectSessionSummary,
 	parseCloudProjectSettings,
+	parseCloudProjectStopState,
+	parseCloudProjectsEnvironments,
+	parseCloudProjectWorkerLimit,
 	sanitizeGitHubUrl,
 } from '../../common/cloudProjectsDataModels.js';
+import { getCloudProjectSessionRepositoryName } from '../../common/cloudProjectsActivity.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
 import { toCloudProjectsWriteOutcome } from '../../common/cloudProjectsViewModelBase.js';
@@ -235,21 +239,96 @@ suite('Cloud Projects data layer', () => {
 		]);
 	});
 
-	test('worker sessions are listed through the coordinator filter across paged sessions', async () => {
-		const { client } = createClient(request => request.url.includes('cursor=n')
-			? json({ sessions: [{ id: 'w2', navigation: { parentSessionId: 'c' } }] })
-			: json({ sessions: [{ id: 'w1', navigation: { parentSessionId: 'c' } }, { id: 'o', navigation: { parentSessionId: 'other' } }], nextCursor: 'n' }));
-		assert.deepStrictEqual((await client.listCoordinatorWorkers('c')).map(session => session.sessionId), ['w1', 'w2']);
+	test('workers come from the project route, follow its cursor and read nested session fields', async () => {
+		const { client, requests } = createClient(request => request.url.includes('cursor=n')
+			? json({ workers: [{ id: 'w2', session: { title: 'Two', status: 'idle' } }] })
+			: json({ workers: [{ id: 'w1', repositoryId: 7, session: { title: 'One', status: 'working', createdAt: 'c1', updatedAt: 'u1', activeTurnId: 't', navigation: { parentSessionId: 'c' } } }], nextCursor: 'n' }));
+		assert.deepStrictEqual({
+			list: await client.listProjectWorkers({ projectId: 'p' }),
+			urls: requests.map(request => request.url),
+		}, {
+			list: {
+				complete: true,
+				workers: [
+					{ sessionId: 'w1', projectId: undefined, title: 'One', status: 'working', activeTurnId: 't', archived: undefined, parentSessionId: 'c', repositoryId: '7', createdAt: 'c1', updatedAt: 'u1' },
+					{ sessionId: 'w2', projectId: undefined, title: 'Two', status: 'idle', activeTurnId: undefined, archived: undefined, parentSessionId: undefined, repositoryId: undefined, createdAt: undefined, updatedAt: undefined },
+				],
+			},
+			urls: ['projects/p/workers', 'projects/p/workers?cursor=n'],
+		});
+	});
+
+	test('a list cut short by a failed later page or a repeated cursor is reported as incomplete, not as complete', async () => {
+		const failing = createClient(request => request.url.includes('cursor=') ? json({ error: { code: 'x', message: 'm' } }, 500) : json({ workers: [{ id: 'w1' }], nextCursor: 'n' }), [0, 0, 0, 0]);
+		const looping = createClient(() => json({ workers: [{ id: 'w1' }], nextCursor: 'n' }));
+		assert.deepStrictEqual({
+			failed: (await failing.client.listProjectWorkers({ projectId: 'p' })).complete,
+			looping: (await looping.client.listProjectWorkers({ projectId: 'p' })).complete,
+		}, { failed: false, looping: false });
+	});
+
+	test('a failed first page fails the read, and the archived list is a filtered account read made only on request', async () => {
+		const failing = createClient(() => json({ error: { code: 'x', message: 'm' } }, 404));
+		const archived = createClient(() => json({ sessions: [{ id: 'a', navigation: { parentSessionId: 'c' } }, { id: 'o', navigation: { parentSessionId: 'other' } }] }));
+		assert.deepStrictEqual({
+			failed: await failing.client.listProjectWorkers({ projectId: 'p' }).then(() => 'read', () => 'failed'),
+			archived: (await archived.client.listProjectWorkers({ projectId: 'p', coordinatorSessionId: 'c', view: 'archived' })).workers.map(worker => worker.sessionId),
+			url: archived.requests.map(request => request.url),
+		}, { failed: 'failed', archived: ['a'], url: ['sessions?view=archived'] });
+	});
+
+	test('reads made at the same time share one request', async () => {
+		const { client, requests } = createClient(() => json({ workers: [] }));
+		await Promise.all([client.listProjectWorkers({ projectId: 'p' }), client.listProjectWorkers({ projectId: 'p' }), client.getInboxSummary(), client.getInboxSummary()]);
+		await client.listProjectWorkers({ projectId: 'p' });
+		assert.deepStrictEqual(requests.map(request => request.url), ['projects/p/workers', 'inbox', 'projects/p/workers']);
+	});
+
+	test('a minute of tree refreshes reads one workers route per project, however many sessions the account has', async () => {
+		const projects = ['a', 'b', 'c'];
+		const { client, requests } = createClient(() => json({ workers: [] }));
+		// A fake clock: the tree refreshes every 30 s, and the children of every project are read each time.
+		let now = 0;
+		while (now < 60_000) {
+			await Promise.all(projects.map(projectId => client.listProjectWorkers({ projectId })));
+			now += 30_000;
+		}
+		assert.deepStrictEqual({ requestsPerMinute: requests.length, accountSessionReads: requests.filter(request => request.url.startsWith('sessions')).length }, { requestsPerMinute: 6, accountSessionReads: 0 });
+	});
+
+	test('fields as the live service returns them are read: no environment generation, a limit that is unset, a stop without a time', () => {
+		assert.deepStrictEqual({
+			environments: parseCloudProjectsEnvironments({ environments: [{ id: 'e', name: 'Laptop', kind: 'user-local', status: 'online' }] }),
+			unsetLimit: parseCloudProjectWorkerLimit({ default: 3, effective: 3, source: 'default', limit: null, etag: 'w1' }),
+			setLimit: parseCloudProjectWorkerLimit({ default: 3, effective: 5, source: 'project', limit: 5 }),
+			stop: parseCloudProjectStopState({ updatedAt: 'u', etag: 'e1', automationsPaused: true, enforces: true }),
+			notStopped: parseCloudProjectStopState({ updatedAt: 'u', automationsPaused: false, enforces: false }),
+		}, {
+			environments: { environments: [{ environmentId: 'e', name: 'Laptop', enabled: undefined, kind: 'user-local', status: 'online' }], generation: undefined, statusUnavailable: undefined },
+			unsetLimit: { workerLimit: undefined, maxWorkerLimit: undefined, defaultLimit: 3, effectiveLimit: 3, source: 'default', version: 'w1' },
+			setLimit: { workerLimit: 5, maxWorkerLimit: undefined, defaultLimit: 3, effectiveLimit: 5, source: 'project', version: undefined },
+			stop: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: true, enforces: true, version: 'e1' },
+			notStopped: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: false, enforces: false, version: undefined },
+		});
+	});
+
+	test('a session that reports only a repository identifier gets its name from the project repositories', () => {
+		const repositories = [{ repositoryId: '7', fullName: 'octo/aster' }];
+		assert.deepStrictEqual([
+			getCloudProjectSessionRepositoryName({ repositoryId: '7' }, repositories),
+			getCloudProjectSessionRepositoryName({ repositoryId: '8' }, repositories),
+			getCloudProjectSessionRepositoryName({ repositoryId: '7', repositoryFullName: 'octo/other' }, repositories),
+		], ['octo/aster', undefined, 'octo/other']);
 	});
 
 	test('the mock data client mirrors the service surface', async () => {
 		const mock = new CloudProjectsMockDataClient();
-		const [workers, inbox] = await Promise.all([mock.listCoordinatorWorkers('session-coordinator'), mock.listInboxEntries('project-aster', 'open')]);
+		const [workers, inbox] = await Promise.all([mock.listProjectWorkers({ projectId: 'project-aster', coordinatorSessionId: 'session-coordinator' }).then(list => list.workers), mock.listInboxEntries('project-aster', 'open')]);
 		await mock.archiveSession({ sessionId: 'session-review', activeTurnId: 'turn-1' });
 		assert.deepStrictEqual({
 			workers: workers.map(worker => worker.sessionId),
 			inbox: inbox.items.map(item => item.itemId),
-			activeAfterArchive: (await mock.listCoordinatorWorkers('session-coordinator')).map(worker => worker.sessionId),
+			activeAfterArchive: (await mock.listProjectWorkers({ projectId: 'project-aster' })).workers.map(worker => worker.sessionId),
 		}, { workers: ['session-review', 'session-tests'], inbox: ['inbox-question', 'inbox-review'], activeAfterArchive: ['session-tests'] });
 	});
 
@@ -332,13 +411,6 @@ suite('Cloud Projects data layer', () => {
 			noSession: canReplyToCloudProjectInboxEntry({ source: 'x' }),
 			ok: canReplyToCloudProjectInboxEntry({ source: 'x', sessionId: 's' }),
 		}, { reviewResponses: ['decline', 'cancel'], taskResponses: ['accept', 'decline', 'cancel'], sessionRequest: false, noSession: false, ok: true });
-	});
-
-	test('sessions keep paging past a page without matching workers', async () => {
-		const { client } = createClient(request => request.url.includes('cursor=n')
-			? json({ sessions: [{ id: 'w1', navigation: { parentSessionId: 'c' } }] })
-			: json({ sessions: [{ id: 'o', navigation: { parentSessionId: 'other' } }], nextCursor: 'n' }));
-		assert.deepStrictEqual((await client.listCoordinatorWorkers('c')).map(session => session.sessionId), ['w1']);
 	});
 
 	test('an accepted cancel is only queued: archiving waits for its receipt and skips the archive when it stays unknown', async () => {

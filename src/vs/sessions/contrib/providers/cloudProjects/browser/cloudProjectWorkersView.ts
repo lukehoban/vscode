@@ -56,7 +56,7 @@ export class CloudProjectWorkersView extends Disposable {
 			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.workers.noCoordinator', "This project has no coordinator yet, so it has no workers.")));
 			return;
 		}
-		this._model = this._register(new CloudProjectsWorkersModel(this._cloudProjectsService.data, coordinatorSessionId));
+		this._model = this._register(new CloudProjectsWorkersModel(this._cloudProjectsService.data, coordinatorSessionId, _project.projectId));
 		this._headerActions = dom.append(header, dom.$('.cp-header-actions'));
 		this._register(this._model.onDidChange(() => this._render()));
 		this._render();
@@ -73,7 +73,7 @@ export class CloudProjectWorkersView extends Disposable {
 			return;
 		}
 		const signature = JSON.stringify([
-			model.view, model.workers, model.loadError, model.loading, this._edit,
+			model.view, model.workers, model.complete, model.loadError, model.loading, this._edit,
 			[...this._busy], [...this._messages], [...this._collapsed], this._archiveMessage, this._archiving,
 		]);
 		if (signature === this._renderedSignature) {
@@ -109,6 +109,9 @@ export class CloudProjectWorkersView extends Disposable {
 		}
 		if (model.loadError) {
 			dom.append(this._content, dom.$('.cp-message.error', { role: 'alert' }, localize('cloudProjects.workers.loadError', "Couldn't load the workers: {0}", singleLine(model.loadError))));
+		}
+		if (!model.complete) {
+			dom.append(this._content, dom.$('.cp-message', { role: 'status' }, localize('cloudProjects.workers.partial', "Only part of the workers could be loaded, so this list and its counts may be incomplete. Refresh to try again.")));
 		}
 		if (model.view === 'active') {
 			for (const section of groupCloudProjectWorkers(model.workers, Date.now())) {

@@ -124,26 +124,39 @@ export interface ICloudProjectSessionSummary {
 	readonly activeTurnId?: string;
 	readonly archived?: boolean;
 	readonly parentSessionId?: string;
+	/** The repository the session works in; its name is looked up among the project's repositories. */
+	readonly repositoryId?: string;
 	readonly createdAt?: string;
 	readonly updatedAt?: string;
 }
 
+/** The sessions of one list, and whether the whole list was read. */
+export interface ICloudProjectsWorkerList {
+	readonly workers: readonly ICloudProjectSessionSummary[];
+	/** False when a page failed or the list was cut short, so counts built from it are lower bounds. */
+	readonly complete: boolean;
+}
+
+/** Reads a session whose fields are at the top level or nested under `session`; both are accepted. */
 export function parseCloudProjectSessionSummary(value: unknown): ICloudProjectSessionSummary | undefined {
 	const record = asRecord(value);
-	const sessionId = asString(record?.id) ?? asString(record?.sessionId);
+	const nested = asRecord(record?.session);
+	const field = (key: string): unknown => record?.[key] ?? nested?.[key];
+	const sessionId = asString(record?.id) ?? asString(record?.sessionId) ?? asString(nested?.id) ?? asString(nested?.sessionId);
 	if (!record || !sessionId) {
 		return undefined;
 	}
 	return {
 		sessionId,
-		projectId: asString(record.projectId),
-		title: title(record.title),
-		status: asString(record.status),
-		activeTurnId: asString(record.activeTurnId),
-		archived: bool(record.archived),
-		parentSessionId: asString(asRecord(record.navigation)?.parentSessionId) ?? asString(record.parentSessionId),
-		createdAt: asString(record.createdAt),
-		updatedAt: asString(record.updatedAt),
+		projectId: asString(field('projectId')),
+		title: title(field('title')),
+		status: asString(field('status')),
+		activeTurnId: asString(field('activeTurnId')),
+		archived: bool(field('archived')),
+		parentSessionId: asString(asRecord(field('navigation'))?.parentSessionId) ?? asString(field('parentSessionId')),
+		repositoryId: asRepositoryId(field('repositoryId')),
+		createdAt: asString(field('createdAt')),
+		updatedAt: asString(field('updatedAt')),
 	};
 }
 
@@ -695,8 +708,16 @@ export interface ICloudProjectSettings {
 }
 
 export interface ICloudProjectWorkerLimit {
+	/** The limit set for the project, or undefined when none is set. */
 	readonly workerLimit?: number;
+	/** The highest limit accepted, when the service says so. */
 	readonly maxWorkerLimit?: number;
+	/** The limit that applies when none is set. */
+	readonly defaultLimit?: number;
+	/** The limit in force, whether set or inherited. */
+	readonly effectiveLimit?: number;
+	/** Where the effective limit comes from; the set is open. */
+	readonly source?: string;
 	readonly version?: string;
 }
 
@@ -720,6 +741,12 @@ export interface ICloudProjectRunning {
 export interface ICloudProjectStopState {
 	readonly stopped: boolean;
 	readonly stoppedAt?: string;
+	readonly updatedAt?: string;
+	/** Whether the project's automations are paused by the stop. */
+	readonly automationsPaused?: boolean;
+	/** Reported by the service as is; it does not decide `stopped`. */
+	readonly enforces?: boolean;
+	readonly version?: string;
 }
 
 export interface ICloudProjectsAccountSettings {
@@ -830,7 +857,14 @@ export function parseCloudProjectSettings(value: unknown): ICloudProjectSettings
 
 export function parseCloudProjectWorkerLimit(value: unknown): ICloudProjectWorkerLimit {
 	const record = asRecord(value);
-	return { workerLimit: num(record?.limit) ?? parseLimit(record?.workerLimit), maxWorkerLimit: num(record?.maxLimit) ?? num(record?.maxWorkerLimit), version: parseVersion(record) };
+	return {
+		workerLimit: num(record?.limit) ?? parseLimit(record?.workerLimit),
+		maxWorkerLimit: num(record?.maxLimit) ?? num(record?.maxWorkerLimit),
+		defaultLimit: num(record?.default),
+		effectiveLimit: num(record?.effective),
+		source: asString(record?.source),
+		version: parseVersion(record),
+	};
 }
 
 export function parseCloudProjectMemory(value: unknown): ICloudProjectMemory {
@@ -848,7 +882,15 @@ export function parseCloudProjectRunning(value: unknown): ICloudProjectRunning {
 
 export function parseCloudProjectStopState(value: unknown): ICloudProjectStopState {
 	const record = asRecord(value);
-	return { stopped: bool(record?.stopped) ?? false, stoppedAt: asString(record?.stoppedAt) };
+	const enforces = bool(record?.enforces);
+	return {
+		stopped: bool(record?.stopped) ?? false,
+		stoppedAt: asString(record?.stoppedAt),
+		updatedAt: asString(record?.updatedAt),
+		automationsPaused: bool(record?.automationsPaused),
+		enforces,
+		version: parseVersion(record),
+	};
 }
 
 /** Reads the answer for the account. The settings are in `settings`; without them nothing is set up yet. */
