@@ -35,7 +35,6 @@ export interface ICloudProjectsCommandReceipt {
 
 export type CloudProjectsRecoveryAction = 'reconnect' | 'fresh' | 'replacement';
 
-/** The coordinator conversation operations the chat needs. Reads never wake a sandbox; only {@link sendCommand} may. */
 /** The reply to an ensure-ready request. Unknown states count as unavailable; `replaced` means the project's coordinator changed. */
 export interface ICloudProjectsEnsureReady {
 	readonly state: 'ready' | 'recovering' | 'unavailable';
@@ -43,6 +42,7 @@ export interface ICloudProjectsEnsureReady {
 	readonly replaced: boolean;
 }
 
+/** The coordinator conversation operations the chat needs. Reads never wake a sandbox; only {@link sendCommand} may. */
 export interface ICloudProjectsChatBackend {
 	getSnapshot(sessionId: string): Promise<ICloudProjectChatSnapshot | undefined>;
 	getHistoryPage(sessionId: string, cursor: string): Promise<ICloudProjectHistoryPage | undefined>;

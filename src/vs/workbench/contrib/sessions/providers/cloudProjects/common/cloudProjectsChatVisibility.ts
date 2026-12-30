@@ -8,80 +8,135 @@ import { ICloudProjectMessage } from './cloudProjects.js';
 /*
  * A message with the role "user" was not necessarily written by the person: the service also uses it for
  * automation runs, follow-ups, inbox traffic and messages between sessions. These rules decide which of
- * those the person should see. The marker formats come from the shipping mobile client and are not checked
- * against the server, so anything that doesn't match exactly is shown or hidden on the safe side described
- * for each rule. All message text is untrusted and is never executed or logged.
+ * those the person should see. The marker formats come from the service's existing clients; when a message doesn't
+ * fit a known shape exactly it is shown unchanged. All message text is untrusted and is never executed or logged.
  */
 
 const noResponseText = 'No response was returned.';
-const hiddenSources = /^(followup|inbox|worker|system-notification|agent-.+)$/u;
+const personSources = new Set(['person', 'user']);
 const quietOpeners = ['<local_work_ready>', '<coordinator_reply>', '<inbox_notice>'];
 const inboxDelivery = /^\d+ inbox items?, delivered in full/u;
 const crossSessionOpener = /^<(?:cross_session_message|cross_workspace_message)>/u;
 const fromSessionLine = /^from_session_id:/mu;
-const setupMarker = /^Project coordinator v\d+\.\s+You coordinate one person's Project/u;
-const setupSeparator = /\n---\n/u;
-const inboxReplyEnvelope = /^<inbox_reply>\s*<untrusted_data_(?<id>[0-9a-f]{12})(?:\s[^>]*)?>(?<json>[\s\S]*?)<\/untrusted_data_\k<id>>\s*<\/inbox_reply>$/u;
+const setupMarker = /^\s*Project coordinator v[0-9]+\.\s+You coordinate one person's Project\b/u;
+const setupNote = 'The person\'s first message follows this setup in the same turn. Answer it in this reply, following everything above; where the setup speaks of your reply to their first message, that is this reply. Their message:';
+const setupSeparator = `\n\n${setupNote}\n\n`;
+const onboardingOnly = /^\s*<github_app_project_onboarding>[\s\S]*<\/github_app_project_onboarding>\s*$/u;
+const noGreeting = /^(?:ready$|The turn (?:ended|was cancelled|stopped))/iu;
+const envelopeTags = ['inbox_response', 'inbox_question', 'inbox_reply'] as const;
+const itemLine = /^item: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/mu;
 
-/**
- * The person's own words inside an `<inbox_reply>` envelope, or `undefined` when the envelope doesn't parse
- * exactly (the message is then hidden). The reply field name is not verified, so a few are accepted.
- */
-export function parseCloudProjectsInboxReply(text: string): string | undefined {
-	const match = inboxReplyEnvelope.exec(text.trim());
-	if (!match?.groups) {
-		return undefined;
+type EnvelopeResult = { readonly kind: 'none' } | { readonly kind: 'unreadable' } | { readonly kind: 'hidden' } | { readonly kind: 'reply'; readonly text: string };
+
+/** Reads an inbox envelope: the tag, header lines, then a data block closed with the same 12-digit hex id. */
+function readEnvelope(text: string): EnvelopeResult {
+	const tag = envelopeTags.find(candidate => text.startsWith(`<${candidate}>\n`));
+	if (!tag) {
+		return { kind: 'none' };
 	}
-	let parsed: unknown;
+	const match = new RegExp(`^<${tag}>\\n(?<head>[\\s\\S]*?)<untrusted_data_(?<id>[0-9a-f]{12})(?: kind="untrusted")?>(?<data>[\\s\\S]*?)</untrusted_data_\\k<id>>\\s*(?:</${tag}>\\s*)?$`, 'u').exec(text);
+	if (!match?.groups || !itemLine.test(match.groups.head)) {
+		return { kind: 'none' };
+	}
+	if (tag !== 'inbox_reply') {
+		return { kind: 'hidden' };
+	}
+	const reply = parseReply(match.groups.data);
+	return reply === undefined ? { kind: 'unreadable' } : { kind: 'reply', text: reply };
+}
+
+function parseReply(data: string): string | undefined {
 	try {
-		parsed = JSON.parse(match.groups.json);
+		const parsed: unknown = JSON.parse(data);
+		const reply = typeof parsed === 'object' && parsed !== null ? (parsed as { reply?: unknown }).reply : undefined;
+		return typeof reply === 'string' && reply ? reply : undefined;
 	} catch {
 		return undefined;
 	}
-	if (typeof parsed === 'string') {
-		return parsed || undefined;
-	}
-	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-		return undefined;
-	}
-	const record = parsed as Record<string, unknown>;
-	for (const key of ['text', 'reply', 'message']) {
-		if (typeof record[key] === 'string' && record[key]) {
-			return record[key];
-		}
-	}
-	return undefined;
 }
 
-/** Why a user message is the person's or not, in the order the rules apply. */
-export type CloudProjectsUserMessageKind = 'person' | 'hidden' | 'hiddenOpener' | 'inboxReply' | 'setup';
+/**
+ * The person's own words inside an `<inbox_reply>` envelope (its JSON `reply` field, undecoded beyond JSON),
+ * or `undefined` when the envelope doesn't read exactly.
+ */
+export function parseCloudProjectsInboxReply(text: string): string | undefined {
+	const envelope = readEnvelope(text);
+	return envelope.kind === 'reply' ? envelope.text : undefined;
+}
 
-function classifyUserMessage(message: ICloudProjectMessage, canBeSetup: boolean): { kind: CloudProjectsUserMessageKind; text?: string } {
-	const text = message.text.trimStart();
-	// Rule 3 exception: an inbox reply is the person's even when the service sent it as an inbox message.
-	if (text.startsWith('<inbox_reply>')) {
-		const reply = parseCloudProjectsInboxReply(message.text);
-		return reply ? { kind: 'inboxReply', text: reply } : { kind: 'hidden' };
+type Classified = { readonly kind: 'show'; readonly message: ICloudProjectMessage } | { readonly kind: 'hide' } | { readonly kind: 'hideOpener' };
+
+function classifyUserMessage(message: ICloudProjectMessage): Classified {
+	// A shortened message can't be read as an envelope or wake until its full body is loaded.
+	const readable = !message.content && !message.automationRunId;
+	const text = message.text;
+	const source = message.source ?? '';
+	if (readable) {
+		const envelope = readEnvelope(text);
+		switch (envelope.kind) {
+			case 'reply':
+				return { kind: 'show', message: { ...message, text: envelope.text } };
+			case 'hidden':
+				return { kind: 'hide' };
+			case 'unreadable':
+				return personSources.has(source) ? { kind: 'show', message } : { kind: 'hide' };
+		}
 	}
-	if (message.quiet || message.automationRunId) {
-		return { kind: 'hidden' };
+	if (message.quiet) {
+		return { kind: 'hide' };
 	}
-	if (message.source && hiddenSources.test(message.source)) {
-		return { kind: 'hiddenOpener' };
+	if (source && !personSources.has(source)) {
+		return { kind: 'hideOpener' };
 	}
-	if (text.startsWith('<inbox_response>') || text.startsWith('<inbox_question>')) {
-		return { kind: 'hidden' };
+	if (readable && !source) {
+		const trimmed = text.trimStart();
+		if (quietOpeners.some(opener => trimmed.startsWith(opener)) || inboxDelivery.test(trimmed)
+			|| crossSessionOpener.test(trimmed) && fromSessionLine.test(trimmed)) {
+			return { kind: 'hideOpener' };
+		}
 	}
-	if (!message.source && (quietOpeners.some(opener => text.startsWith(opener)) || inboxDelivery.test(text)
-		|| crossSessionOpener.test(text) && fromSessionLine.test(text))) {
-		return { kind: 'hiddenOpener' };
+	return { kind: 'show', message };
+}
+
+/** The setup turn's joined first message: `undefined` when this is not a setup turn, `''` when no message was joined. */
+function splitSetup(message: ICloudProjectMessage): string | undefined {
+	if (message.content || !setupMarker.test(message.text)) {
+		return undefined;
 	}
-	if (canBeSetup && setupMarker.test(text)) {
-		const separator = setupSeparator.exec(text);
-		const joined = separator ? text.slice(separator.index + separator[0].length).trim() : '';
-		return joined ? { kind: 'setup', text: joined } : { kind: 'setup' };
+	const index = message.text.indexOf(setupSeparator);
+	const joined = index < 0 ? '' : message.text.slice(index + setupSeparator.length);
+	return !joined.trim() || onboardingOnly.test(joined) ? '' : joined;
+}
+
+/** The coordinator's greeting: the prose after the last tool call of the turn, without reasoning. */
+function greetingOf(turn: readonly ICloudProjectMessage[]): ICloudProjectMessage | undefined {
+	if (turn.some(message => message.parts.some(part => part.kind === 'error'))) {
+		return undefined;
 	}
-	return { kind: 'person' };
+	let lastWithText: ICloudProjectMessage | undefined;
+	const pieces: string[] = [];
+	for (const message of turn) {
+		if (message.parts.length) {
+			for (const part of message.parts) {
+				if (part.kind === 'tool') {
+					pieces.length = 0;
+				} else if (part.kind === 'text' && part.text) {
+					pieces.push(part.text);
+					lastWithText = message;
+				}
+			}
+		} else if (message.tools.length) {
+			pieces.length = 0;
+		} else if (message.text) {
+			pieces.push(message.text);
+			lastWithText = message;
+		}
+	}
+	const text = pieces.join('');
+	if (!lastWithText || !text.trim() || noGreeting.test(text.trim())) {
+		return undefined;
+	}
+	return { ...lastWithText, text, parts: [], tools: [], images: [] };
 }
 
 /**
@@ -92,30 +147,42 @@ export function presentCloudProjectsMessages(messages: readonly ICloudProjectMes
 	const result: ICloudProjectMessage[] = [];
 	let seenUser = false;
 	let openerHidden = false;
-	for (const message of messages) {
+	for (let i = 0; i < messages.length; i++) {
+		const message = messages[i];
 		if (message.role !== 'user') {
-			if (openerHidden && message.text.trim() === noResponseText) {
+			if (message.quiet || openerHidden && message.text.trim() === noResponseText) {
 				continue;
 			}
 			result.push(message);
 			continue;
 		}
-		const canBeSetup = options.isStartOfHistory && !seenUser;
+		const isFirstUser = !seenUser;
 		seenUser = true;
-		const classified = classifyUserMessage(message, canBeSetup);
-		openerHidden = classified.kind === 'hiddenOpener';
-		switch (classified.kind) {
-			case 'person':
-				result.push(message);
-				break;
-			case 'inboxReply':
-				result.push({ ...message, text: classified.text ?? message.text });
-				break;
-			case 'setup':
-				if (classified.text) {
-					result.push({ ...message, text: classified.text });
+		openerHidden = false;
+		if (isFirstUser && options.isStartOfHistory) {
+			const joined = splitSetup(message);
+			if (joined === '') {
+				let end = i + 1;
+				while (end < messages.length && messages[end].role !== 'user') {
+					end++;
 				}
-				break;
+				const greeting = greetingOf(messages.slice(i + 1, end));
+				if (greeting) {
+					result.push(greeting);
+				}
+				i = end - 1;
+				continue;
+			}
+			if (joined) {
+				// The joined text is the person's own message, whatever source the combined turn carries.
+				result.push({ ...message, text: joined });
+				continue;
+			}
+		}
+		const classified = classifyUserMessage(message);
+		openerHidden = classified.kind === 'hideOpener';
+		if (classified.kind === 'show') {
+			result.push(classified.message);
 		}
 	}
 	return result;

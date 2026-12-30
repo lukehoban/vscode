@@ -74,12 +74,12 @@ export class CloudProjectsModel extends Disposable {
 	}
 
 	/** What the loaded projects say about the project owning a coordinator session. */
-	getCoordinatorInfo(coordinatorSessionId: string): { readonly hold?: { readonly resetAt?: string }; readonly projectStopped?: boolean } | undefined {
+	getCoordinatorInfo(coordinatorSessionId: string): { readonly hold?: { readonly resetAt?: string }; readonly projectStopped?: boolean; readonly projectName?: string } | undefined {
 		if (this._state.kind !== 'ready') {
 			return undefined;
 		}
 		const project = [...this._state.projects, ...this._state.shared].find(candidate => candidate.coordinator?.sessionId === coordinatorSessionId);
-		return project ? { hold: project.coordinator?.hold, projectStopped: project.status === 'stopped' } : undefined;
+		return project ? { hold: project.coordinator?.hold, projectStopped: project.status === 'stopped', projectName: project.name } : undefined;
 	}
 
 	/** Reloads the index. A slower earlier refresh never replaces the result of a later one. */
