@@ -28,6 +28,8 @@ import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import './cloudProjectAutomations.contribution.js';
 import './cloudProjectOverviewLibrary.contribution.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
+import { CloudProjectsAccessibilityHelp } from './cloudProjectsAccessibilityHelp.js';
+import { AccessibleViewRegistry } from '../../../../../platform/accessibility/browser/accessibleViewRegistry.js';
 
 // The projects share the sidebar container of the Sessions list. While Cloud Projects is off, the view has no
 // entry in it, and the sessions list shows exactly as before.
@@ -104,4 +106,5 @@ class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchCon
 	}
 }
 
+AccessibleViewRegistry.register(new CloudProjectsAccessibilityHelp());
 registerWorkbenchContribution2(CloudProjectsCoordinatorOpener.ID, CloudProjectsCoordinatorOpener, WorkbenchPhase.AfterRestored);

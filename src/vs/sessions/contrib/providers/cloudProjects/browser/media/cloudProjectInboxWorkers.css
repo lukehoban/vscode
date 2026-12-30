@@ -311,3 +311,18 @@
 .cloud-project-workers .cp-message.error {
 	color: var(--vscode-errorForeground);
 }
+
+/* Kind badges keep an edge when high contrast themes or forced colors drop the background. */
+.monaco-workbench.hc-black .cloud-project-inbox .cp-kind,
+.monaco-workbench.hc-light .cloud-project-inbox .cp-kind,
+.monaco-workbench.hc-black .cloud-project-workers .cp-kind,
+.monaco-workbench.hc-light .cloud-project-workers .cp-kind {
+	border: 1px solid var(--vscode-contrastBorder);
+}
+
+@media (forced-colors: active) {
+	.cloud-project-inbox .cp-kind,
+	.cloud-project-workers .cp-kind {
+		border: 1px solid CanvasText;
+	}
+}
