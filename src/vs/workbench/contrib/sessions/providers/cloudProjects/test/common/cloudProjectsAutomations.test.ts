@@ -9,8 +9,9 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, shouldRestoreFocusAfterMenu, getCloudProjectRunOutputLabel, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, isCloudProjectAutomationCreatedBy, isCloudProjectAutomationMember, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, shouldRestoreFocusAfterMenu, getCloudProjectRunOutputLabel, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
 import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, parseCloudProjectAutomationRunOutputs, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
+import { describeCloudProjectRunProblem, isCloudProjectRunFailure } from '../../common/cloudProjectsRunOutcomes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -146,7 +147,7 @@ suite('Cloud Projects automations', () => {
 		const automation = parseCloudProjectAutomation(rawAutomation)!;
 		await client.setEnabled(automation, false, 'cmd');
 		await client.runNow(automation, 'req');
-		const result = await client.stopRun(automation, { runId: 'run', automationId: 'a1', revisionId: 'rev', sessionId: 's', state: 'running', origin: 'cron', blocked: false }, 'stop-cmd');
+		const result = await client.stopRun(automation, { runId: 'run', automationId: 'a1', revisionId: 'rev', sessionId: 's', state: 'running', origin: 'cron' }, 'stop-cmd');
 		await client.dismissProposal({ proposalId: 'p', repositoryId: '7', automationId: '', state: 'pending', etag: '"e"', isNew: true }, 'no');
 		assert.deepStrictEqual(requests.map(r => [r.method, r.url, r.body]), [
 			['POST', 'repositories/7/automations/a1/enabled', { commandId: 'cmd', expectedGeneration: 3, enabled: false }],
@@ -223,10 +224,110 @@ suite('Cloud Projects automations', () => {
 
 	test('a proposal value whose byte count does not match is reported as incomplete', async () => {
 		const { client } = createClient(request => request.url.includes('cursor=')
-			? json({ changes: { prompt: { before: { text: 'bc', complete: true }, after: { text: 'ok', complete: true } } } })
+			? json({ changes: { prompt: { before: { text: 'bc' }, after: { text: 'ok', complete: true } } } })
 			: json({ id: 'p', comparisonComplete: true, changedFields: ['prompt'], changes: { prompt: { before: { text: 'a', complete: false, bytes: 99, nextCursor: 'n' }, after: { text: 'ok', complete: true } } } }));
 		const detail = await client.getProposal({ proposalId: 'p', repositoryId: '7', automationId: 'a1', state: 'pending', etag: '"e"', isNew: false });
 		assert.deepStrictEqual({ truncated: detail.truncated, before: detail.changes[0]?.before }, { truncated: true, before: undefined });
+	});
+
+	suite('proposal values', () => {
+		const proposal = { proposalId: 'p', repositoryId: '7', automationId: 'a1', state: 'pending', etag: '"e"', isNew: false };
+		const sha = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), b => b.toString(16).padStart(2, '0')).join('');
+		const head = (before: unknown) => ({ id: 'p', comparisonComplete: true, changedFields: ['prompt'], changes: { prompt: { before, after: { text: 'new' } } } });
+
+		test('fragments are joined, checked against bytes and digest, and ended by a missing cursor', async () => {
+			const whole = 'héllo wörld';
+			const digest = await sha(whole);
+			const { client } = createClient(request => request.url.includes('cursor=')
+				? json({ changes: { prompt: { before: { text: ' wörld', complete: false } } } })
+				: json(head({ text: 'héllo', complete: true, bytes: new TextEncoder().encode(whole).length, digest, nextCursor: 'n' })));
+			const detail = await client.getProposal(proposal);
+			assert.deepStrictEqual({ before: detail.changes[0]?.before, truncated: detail.truncated }, { before: whole, truncated: false });
+		});
+
+		test('a wrong digest or an uppercase digest makes the value unreadable', async () => {
+			const digest = await sha('abc');
+			const read = async (value: object) => (await createClient(() => json(head(value))).client.getProposal(proposal)).changes[0]?.before;
+			assert.deepStrictEqual({
+				good: await read({ text: 'abc', digest }),
+				wrong: await read({ text: 'abd', digest }),
+				upper: await read({ text: 'abc', digest: digest.toUpperCase() }),
+			}, { good: 'abc', wrong: undefined, upper: undefined });
+		});
+
+		test('JSON is parsed only when declared, and a changed base starts the read again', async () => {
+			let reads = 0;
+			const { client } = createClient(request => {
+				if (request.url.includes('cursor=')) {
+					return json({ error: { code: 'proposal_base_changed', message: 'changed' } }, 409);
+				}
+				reads++;
+				return json(reads === 1 ? head({ text: '["a"]', encoding: 'json', nextCursor: 'n' }) : { id: 'p', comparisonComplete: true, changedFields: ['tags'], changes: { tags: { before: { text: '["a","project:x"]', encoding: 'json' }, after: { text: '["a","project:x"]', encoding: 'text' } } } });
+			});
+			const detail = await client.getProposal(proposal);
+			assert.deepStrictEqual({ reads, changes: detail.changes.map(c => [c.field, c.json]) }, { reads: 2, changes: [['tags', false]] });
+		});
+	});
+
+	suite('run outcomes and membership', () => {
+		test('only the outcome decides failure, and codes that are not failures say so', () => {
+			const run = (fields: object) => ({ state: 'completed', ...fields });
+			assert.deepStrictEqual({
+				failed: isCloudProjectRunFailure(run({ outcome: 'failed', code: 'turn_failed' })),
+				blockedState: isCloudProjectRunFailure(run({ state: 'blocked' })),
+				coalesced: isCloudProjectRunFailure(run({ outcome: 'skipped', code: 'execution_input_coalesced' })),
+				busy: isCloudProjectRunFailure(run({ outcome: 'cancelled', code: 'execution_busy_skipped' })),
+				superseded: isCloudProjectRunFailure(run({ outcome: 'cancelled', code: 'superseded' })),
+				continued: isCloudProjectRunFailure(run({ outcome: 'cancelled', code: 'definition_changed', codeDetail: 'continued' })),
+				changed: isCloudProjectRunFailure(run({ outcome: 'cancelled', code: 'definition_changed' })),
+				retried: isCloudProjectRunFailure(run({ outcome: 'failed', code: 'turn_failed', retriedBy: 'r2' })),
+			}, { failed: true, blockedState: false, coalesced: false, busy: false, superseded: false, continued: false, changed: true, retried: false });
+		});
+
+		test('the explanation follows the order and never shows snake_case words', () => {
+			const base = { state: 'completed', outcome: 'failed' };
+			const texts = {
+				start: describeCloudProjectRunProblem({ ...base, startFailureMessage: 'Start said', blockedGuidance: 'Guide', codeDetail: 'owner_stopped', code: 'turn_failed' }),
+				guidance: describeCloudProjectRunProblem({ ...base, blockedGuidance: 'Guide', codeDetail: 'owner_stopped', code: 'turn_failed' }),
+				detail: describeCloudProjectRunProblem({ ...base, codeDetail: 'owner_stopped', code: 'turn_failed' }),
+				code: describeCloudProjectRunProblem({ ...base, codeDetail: 'mystery_detail', code: 'model_selection_rejected' }),
+				unknown: describeCloudProjectRunProblem({ ...base, codeDetail: 'mystery_detail', code: 'mystery_code' }),
+				completed: describeCloudProjectRunProblem({ state: 'completed', outcome: 'completed' }),
+			};
+			assert.deepStrictEqual({
+				start: texts.start, guidance: texts.guidance, detail: texts.detail, code: texts.code, completed: texts.completed,
+				unknownLeaks: /mystery/.test(texts.unknown ?? ''),
+				unknownShown: !!texts.unknown,
+			}, { start: 'Start said', guidance: 'Guide', detail: 'You stopped it.', code: 'The session refused the model this automation asks for.', completed: undefined, unknownLeaks: false, unknownShown: true });
+		});
+
+		test('the run parser reads the failure fields and ignores blocked as a flag', () => {
+			const run = parseCloudProjectAutomationRun({ id: 'r', state: 'blocked', blocked: { cause: 'x_y', guidance: 'Do this', actions: ['retry'] }, startFailure: { message: 'No start' }, code: 'turn_failed', codeDetail: 'startup_stalled', retriedBy: 'r2' })!;
+			assert.deepStrictEqual({ guidance: run.blockedGuidance, start: run.startFailureMessage, detail: run.codeDetail, retriedBy: run.retriedBy, failure: isCloudProjectRunFailure(run) }, { guidance: 'Do this', start: 'No start', detail: 'startup_stalled', retriedBy: 'r2', failure: false });
+		});
+
+		test('an automation of this project stays whatever the preview says, one of another project goes, and one without a project follows the preview', () => {
+			const make = (projectId: string | undefined) => parseCloudProjectAutomation({ ...rawAutomation, projectId })!;
+			const preview = new Set(['7/a1']);
+			const empty = new Set<string>();
+			assert.deepStrictEqual({
+				ownNotListed: isCloudProjectAutomationMember(make('p1'), 'p1', empty),
+				other: isCloudProjectAutomationMember(make('p2'), 'p1', preview),
+				noneListed: isCloudProjectAutomationMember(make(undefined), 'p1', preview),
+				noneNotListed: isCloudProjectAutomationMember(make(undefined), 'p1', empty),
+				noPreview: isCloudProjectAutomationMember(make(undefined), 'p1', undefined),
+			}, { ownNotListed: true, other: false, noneListed: true, noneNotListed: false, noPreview: true });
+		});
+
+		test('the creator is shown only as "You" when the id is the signed-in user', () => {
+			const automation = parseCloudProjectAutomation({ ...rawAutomation, creatorId: 12345 })!;
+			assert.deepStrictEqual({
+				id: automation.creatorId,
+				you: isCloudProjectAutomationCreatedBy(automation, '12345'),
+				other: isCloudProjectAutomationCreatedBy(automation, '999'),
+				signedOut: isCloudProjectAutomationCreatedBy(automation, undefined),
+			}, { id: '12345', you: true, other: false, signedOut: false });
+		});
 	});
 
 	test('revisions keep long cursors whole, tell created from tags-only and unknown, and usage can be a lower bound', () => {
@@ -370,8 +471,8 @@ suite('Cloud Projects automations', () => {
 		});
 
 		test('only active runs can be stopped', async () => {
-			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'running', origin: 'cron', blocked: false }), true);
-			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'completed', outcome: 'completed', origin: 'cron', blocked: false }), false);
+			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'running', origin: 'cron' }), true);
+			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'completed', outcome: 'completed', origin: 'cron' }), false);
 			const real = createModel(createClient(() => json({})).client);
 			assert.strictEqual(real.model.canAuthor, true);
 			real.model.dispose();

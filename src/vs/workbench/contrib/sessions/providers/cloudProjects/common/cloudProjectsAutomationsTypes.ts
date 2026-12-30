@@ -36,6 +36,10 @@ export interface ICloudProjectAutomation {
 	/** The tags a person put on the automation; tags the service uses for its own bookkeeping are left out. */
 	readonly tags: readonly string[];
 	readonly modelId?: string;
+	/** The project that owns the automation, when the service says. */
+	readonly projectId?: string;
+	/** The numeric GitHub user id of whoever created it, as text. */
+	readonly creatorId?: string;
 }
 
 export interface ICloudProjectAutomationList {
@@ -71,7 +75,12 @@ export interface ICloudProjectAutomationRun {
 	readonly createdAt?: string;
 	readonly updatedAt?: string;
 	readonly code?: string;
-	readonly blocked: boolean;
+	/** A snake_case word for the service's own use; it is never shown. */
+	readonly codeDetail?: string;
+	readonly startFailureMessage?: string;
+	readonly blockedGuidance?: string;
+	/** Set when a later run took over from this one. */
+	readonly retriedBy?: string;
 }
 
 /** Something a run produced. Only the fields this client can show are read; the text and title are untrusted. */
@@ -124,6 +133,8 @@ export interface ICloudProjectAutomationProposalChange {
 	readonly field: string;
 	readonly before: string | undefined;
 	readonly after: string | undefined;
+	/** Whether both sides are declared JSON, the only case in which they may be parsed. */
+	readonly json?: boolean;
 }
 
 export interface ICloudProjectAutomationProposalDetail {
@@ -208,6 +219,8 @@ export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutoma
 			updatedAt: asString(lastRun.updatedAt),
 		} : undefined,
 		modelId: text(record.modelId, maxName) || undefined,
+		projectId: text(record.projectId, maxName) || undefined,
+		creatorId: typeof record.creatorId === 'number' ? String(record.creatorId) : text(record.creatorId, maxName) || undefined,
 		tags: Array.isArray(record.tags) ? record.tags.flatMap(tag => typeof tag === 'string' && isVisibleAutomationTag(tag) ? [sanitizeCloudProjectsText(tag, maxName)] : []) : [],
 	};
 }
@@ -251,7 +264,10 @@ export function parseCloudProjectAutomationRun(value: unknown): ICloudProjectAut
 		createdAt: asString(record.createdAt),
 		updatedAt: asString(record.updatedAt),
 		code: text(record.code, maxName),
-		blocked: record.blocked === true || state === 'blocked',
+		codeDetail: text(record.codeDetail, maxName),
+		startFailureMessage: text(asRecord(record.startFailure)?.message, 1000) || undefined,
+		blockedGuidance: text(asRecord(record.blocked)?.guidance, 1000) || undefined,
+		retriedBy: record.retriedBy ? text(record.retriedBy, maxName) ?? text(asRecord(record.retriedBy)?.id, maxName) ?? 'retried' : undefined,
 	};
 }
 
@@ -323,28 +339,59 @@ function stripBookkeepingTags(value: string | undefined): string | undefined {
 	return value;
 }
 
-/** The text of a value the service delivers whole; a value that is not complete or not readable yields `undefined`. */
-export function parseCloudProjectAutomationValue(value: unknown): { readonly text?: string; readonly complete: boolean; readonly bytes?: number; readonly nextCursor?: string } {
-	const record = asRecord(value);
-	if (!record) {
-		return { complete: false };
-	}
-	const complete = record.complete === true;
-	const bytes = typeof record.bytes === 'number' ? record.bytes : undefined;
-	const nextCursor = asCursor(record.nextCursor);
-	if (asString(record.text) !== undefined) {
-		return { text: asString(record.text), complete, bytes, nextCursor };
-	}
-	return record.value !== undefined ? { text: typeof record.value === 'string' ? record.value : JSON.stringify(record.value, undefined, 2), complete, bytes, nextCursor } : { complete, bytes, nextCursor };
+/** One fragment of a value. The end of a value is a missing `nextCursor`; `digest` and `bytes` describe the whole value. */
+export interface ICloudProjectAutomationValueFragment {
+	readonly text?: string;
+	readonly encoding?: string;
+	readonly digest?: string;
+	readonly bytes?: number;
+	readonly nextCursor?: string;
 }
 
-export function normalizeProposalChange(field: string, before: string | undefined, after: string | undefined): ICloudProjectAutomationProposalChange | undefined {
-	if (field === 'tags') {
+/** Reads a fragment of a value. Text is taken as it came; a value that is not text is never re-serialised. */
+export function parseCloudProjectAutomationValue(value: unknown): ICloudProjectAutomationValueFragment {
+	const record = asRecord(value);
+	if (!record) {
+		return {};
+	}
+	return {
+		text: asString(record.text) ?? asString(record.value),
+		encoding: asString(record.encoding),
+		digest: asString(record.digest),
+		bytes: typeof record.bytes === 'number' ? record.bytes : undefined,
+		nextCursor: asCursor(record.nextCursor),
+	};
+}
+
+const sha256Pattern = /^[0-9a-f]{64}$/u;
+
+/** Lowercase hex SHA-256 over the UTF-8 bytes of `value`. */
+export async function sha256Hex(value: string): Promise<string> {
+	const hash = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+	return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Whether the joined value matches what the service said about the whole value: its UTF-8 length and its SHA-256.
+ * A statement the service did not make is not checked; one it made that does not match makes the value unreadable.
+ */
+export async function verifyCloudProjectAutomationValue(joined: string, expected: { readonly bytes?: number; readonly digest?: string }): Promise<boolean> {
+	if (expected.bytes !== undefined && new TextEncoder().encode(joined).length !== expected.bytes) {
+		return false;
+	}
+	if (expected.digest !== undefined) {
+		return sha256Pattern.test(expected.digest) && await sha256Hex(joined) === expected.digest;
+	}
+	return true;
+}
+
+export function normalizeProposalChange(field: string, before: string | undefined, after: string | undefined, json = false): ICloudProjectAutomationProposalChange | undefined {
+	if (field === 'tags' && json) {
 		const visibleBefore = stripBookkeepingTags(before);
 		const visibleAfter = stripBookkeepingTags(after);
-		return visibleBefore === visibleAfter ? undefined : { field, before: visibleBefore, after: visibleAfter };
+		return visibleBefore === visibleAfter ? undefined : { field, before: visibleBefore, after: visibleAfter, json };
 	}
-	return { field, before, after };
+	return { field, before, after, json };
 }
 
 /** An item by item comparison of a list value. Items are shown as text, as received. */

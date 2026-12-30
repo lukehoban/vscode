@@ -279,6 +279,22 @@ export function describeCloudProjectTrigger(trigger: CloudProjectAutomationTrigg
 }
 
 /** Whether a run is still going and so can be stopped. Run states are an open set, so only the known active one counts. */
+/**
+ * Whether an automation belongs to the project. The automation's own project wins over the selector preview;
+ * one without a project is a member only when the preview lists it.
+ */
+export function isCloudProjectAutomationMember(automation: ICloudProjectAutomation, projectId: string, previewMembers: ReadonlySet<string> | undefined): boolean {
+	if (automation.projectId !== undefined) {
+		return automation.projectId === projectId;
+	}
+	return !previewMembers || previewMembers.has(getAutomationKey(automation));
+}
+
+/** Whether the signed-in user created the automation. The creator is a numeric GitHub user id; anyone else is not named. */
+export function isCloudProjectAutomationCreatedBy(automation: { readonly creatorId?: string }, currentUserId: string | undefined): boolean {
+	return !!currentUserId && !!automation.creatorId && automation.creatorId === currentUserId;
+}
+
 export function canStopCloudProjectAutomationRun(run: ICloudProjectAutomationRun): boolean {
 	return run.outcome === undefined && (run.state === 'running' || run.state === 'started');
 }
@@ -550,7 +566,7 @@ export class CloudProjectAutomationsModel extends Disposable {
 		}
 		this._setState({
 			kind: 'ready',
-			automations: members ? automations.value.automations.filter(automation => members.has(getAutomationKey(automation))) : automations.value.automations,
+			automations: automations.value.automations.filter(automation => isCloudProjectAutomationMember(automation, this.projectId, members)),
 			// Without the project's own list, the list cannot be told apart from other automations.
 			partial: automations.value.partial || !members || (selection.status === 'fulfilled' && !!selection.value?.partial),
 			executionEnabled: automations.value.executionEnabled,

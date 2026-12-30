@@ -61,7 +61,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 				lastRun: { state: 'completed', outcome: 'completed', source: 'cron', createdAt: this._lastScheduled, updatedAt: lastEnded },
 			},
 			prompt: 'Review outdated dependencies.',
-			runs: [{ runId: 'run-1', automationId: 'automation-weekly', revisionId: 'revision-1', sessionId: 'session-1', state: 'completed', outcome: 'completed', origin: 'cron', createdAt: this._lastScheduled, updatedAt: lastEnded, blocked: false }],
+			runs: [{ runId: 'run-1', automationId: 'automation-weekly', revisionId: 'revision-1', sessionId: 'session-1', state: 'completed', outcome: 'completed', origin: 'cron', createdAt: this._lastScheduled, updatedAt: lastEnded }],
 		}];
 		this._proposals = [{
 			proposalId: 'proposal-triage', repositoryId: '981234', automationId: '', name: 'Daily issue triage', reason: 'Issues are piling up without labels.',
@@ -227,7 +227,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 		}
 		const run: ICloudProjectAutomationRun = {
 			runId: `run-${requestId}`, automationId: automation.automationId, revisionId: entry.automation.revisionId, sessionId: `session-${requestId}`,
-			state: 'running', origin: 'manual', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), blocked: false,
+			state: 'running', origin: 'manual', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
 		};
 		entry.runs = [run, ...entry.runs];
 		entry.automation = { ...entry.automation, activeRuns: { ...entry.automation.activeRuns, running: entry.automation.activeRuns.running + 1 }, lastRun: { state: 'running', source: 'manual', createdAt: run.createdAt, updatedAt: run.updatedAt } };

@@ -10,6 +10,7 @@ import { IAction, Separator, toAction } from '../../../../../base/common/actions
 import { disposableTimeout } from '../../../../../base/common/async.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
+import { IDefaultAccountService } from '../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { IContextMenuService } from '../../../../../platform/contextview/browser/contextView.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -19,7 +20,7 @@ import { IOpenerService } from '../../../../../platform/opener/common/opener.js'
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import {
-	canStopCloudProjectAutomationRun,
+	canStopCloudProjectAutomationRun, isCloudProjectAutomationCreatedBy,
 	CloudProjectAutomationHistoryState,
 	CloudProjectAutomationProposalDetailState,
 	AUTOMATION_INSIGHTS_DAYS,
@@ -29,6 +30,7 @@ import {
 	getCloudProjectRunOutputLabel,
 	shouldRestoreFocusAfterMenu,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+import { describeCloudProjectRunProblem, isCloudProjectRunFailure } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRunOutcomes.js';
 import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
@@ -135,6 +137,7 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _runStatusFilter = new Map<string, string>();
 	private readonly _runOriginFilter = new Map<string, string>();
 	private readonly _expandedRuns = new Set<string>();
+	private _currentUserId: string | undefined;
 	private _editing: { readonly automation: ICloudProjectAutomation | undefined } | undefined;
 
 	constructor(
@@ -146,6 +149,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 		@IOpenerService private readonly _openerService: IOpenerService,
 		@IContextMenuService private readonly _contextMenuService: IContextMenuService,
+		@IDefaultAccountService private readonly _defaultAccountService: IDefaultAccountService,
 	) {
 		super();
 
@@ -183,6 +187,12 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._register(this._cloudProjectsService.model.onDidChange(() => this._render()));
 		this._render();
 		void this._model.refresh({ showLoading: true });
+		void this._defaultAccountService.getDefaultAccount().then(account => {
+			if (!this._store.isDisposed && account?.accountId !== this._currentUserId) {
+				this._currentUserId = account?.accountId;
+				this._render();
+			}
+		}, () => undefined);
 	}
 
 	focus(): void {
@@ -430,7 +440,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		for (const change of detail.changes) {
 			const row = dom.append(body, dom.$('tr'));
 			dom.append(row, dom.$('th', { scope: 'row' }, describeChangeField(change.field)));
-			const diff = diffCloudProjectListValues(change.before, change.after);
+			const diff = change.json ? diffCloudProjectListValues(change.before, change.after) : undefined;
 			if (diff) {
 				const cell = dom.append(row, dom.$('td', { colspan: '2' }));
 				const items = dom.append(cell, dom.$('ul.automation-list-diff', { role: 'list' }));
@@ -493,6 +503,9 @@ export class CloudProjectAutomationsView extends Disposable {
 				? automation.triggers.map(describeCloudProjectTrigger).join('; ')
 				: localize('cloudProjects.automations.noTriggers', "No triggers");
 			dom.append(details, dom.$('span', undefined, triggers));
+			if (isCloudProjectAutomationCreatedBy(automation, this._currentUserId)) {
+				dom.append(details, dom.$('span', undefined, localize('cloudProjects.automations.createdByYou', "Created by You")));
+			}
 			const lastRun = automation.lastRun;
 			const lastRunTime = formatTime(lastRun?.updatedAt ?? lastRun?.createdAt);
 			if (automation.activeRuns.running > 0 || !automation.activeRuns.complete) {
@@ -707,7 +720,7 @@ export class CloudProjectAutomationsView extends Disposable {
 			return;
 		}
 		const key = getAutomationKey(automation);
-		const statuses = [...new Set(runs.runs.map(run => run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)))];
+		const statuses = [...new Set(runs.runs.map(run => (run.outcome ?? run.state)))];
 		const filter = this._runStatusFilter.get(key);
 		if (statuses.length > 1 || filter) {
 			const bar = dom.append(history, dom.$('.automation-actions', { role: 'group', 'aria-label': localize('cloudProjects.automations.history.filter', "Filter runs by status") }));
@@ -741,17 +754,21 @@ export class CloudProjectAutomationsView extends Disposable {
 				}, { secondary: value !== originFilter, pressed: value === originFilter });
 			}
 		}
-		const shown = runs.runs.filter(run => (!filter || (run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)) === filter) && (!originFilter || run.origin === originFilter));
+		const shown = runs.runs.filter(run => (!filter || ((run.outcome ?? run.state)) === filter) && (!originFilter || run.origin === originFilter));
 		if (!shown.length) {
 			dom.append(history, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.history.noMatch', "No loaded runs match this filter.")));
 		}
 		const list = dom.append(history, dom.$('ul', { role: 'list' }));
 		for (const run of shown) {
 			const row = dom.append(list, dom.$('li.run-row', { role: 'listitem' }));
-			dom.append(row, dom.$('span.run-status', undefined, run.blocked && !run.outcome ? describeRunStatus('blocked', undefined) : describeRunStatus(run.state, run.outcome)));
+			dom.append(row, dom.$('span.run-status', undefined, describeRunStatus(run.state, run.outcome)));
 			const started = formatTime(run.createdAt);
 			if (started) {
 				dom.append(row, dom.$('span', undefined, started));
+			}
+			const problem = describeCloudProjectRunProblem(run);
+			if (problem) {
+				dom.append(row, dom.$(isCloudProjectRunFailure(run) ? 'span.run-problem.error' : 'span.run-problem', undefined, problem));
 			}
 			if (run.item) {
 				dom.append(row, dom.$('span', undefined, `${run.item.kind} #${run.item.number}`));
