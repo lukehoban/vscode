@@ -3,9 +3,11 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
 	ICloudProjectsCancelOptions,
+	ICloudProjectsAutonomyChange,
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
 	ICloudProjectsStopOptions,
@@ -21,6 +23,7 @@ import {
 	ICloudProjectsAccountSettings,
 	ICloudProjectsEnvironment,
 	ICloudProjectsInboxSummary,
+	ICloudProjectsEnvironments,
 	ICloudProjectsModel,
 	ICloudProjectsPage,
 	ICloudProjectStopState,
@@ -63,11 +66,14 @@ function createMockInbox(): ICloudProjectInboxEntry[] {
 export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	private readonly _sessions = createMockSessions();
 	private readonly _inbox = createMockInbox();
-	private _workerLimit = 3;
+	private _workerLimit: number | undefined = 3;
 	private _memory = 'Prefer small, focused pull requests.';
 	private _stopped = false;
-	private _account: ICloudProjectsAccountSettings = { defaultModelId: 'model-default', defaultEnvironmentId: 'environment-default' };
-	private readonly _autonomy = new Map<string, string>([['981234', 'review'], ['981235', 'review']]);
+	private _account: ICloudProjectsAccountSettings = { dailyWorkerCap: 20, needsYouCap: 10, etag: 'account-1' };
+	private _projectAutonomy: { autonomy?: string; factoryAutonomy?: string } = { autonomy: 'L2', factoryAutonomy: 'propose' };
+	private _enabledEnvironments = ['environment-default'];
+	private _environmentsGeneration = 1;
+	private readonly _autonomy = new Map<string, string>([['981234', 'L2'], ['981235', 'L3']]);
 	private _nextId = 1;
 
 	//#region Workers and sessions
@@ -156,6 +162,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	async getProjectSettings(): Promise<ICloudProjectSettings> {
 		return {
 			stopped: this._stopped,
+			...this._projectAutonomy,
 			workerLimit: this._workerLimit,
 			memory: this._memory,
 			repositories: [...this._autonomy].map(([repositoryId, autonomy]) => ({ repositoryId, autonomy })),
@@ -166,20 +173,29 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		return { workerLimit: this._workerLimit, maxWorkerLimit: 10 };
 	}
 
-	async setWorkerLimit(_projectId: string, workerLimit: number): Promise<void> {
-		this._workerLimit = workerLimit;
+	async setWorkerLimit(_projectId: string, workerLimit: number | null): Promise<void> {
+		this._workerLimit = workerLimit ?? undefined;
 	}
 
 	async getMemory(): Promise<ICloudProjectMemory> {
-		return { memory: this._memory };
+		return { memory: this._memory, maxBytes: 8192 };
 	}
 
 	async setMemory(_projectId: string, memory: string): Promise<void> {
 		this._memory = memory;
 	}
 
-	async setRepositoryAutonomy(_projectId: string, repositoryId: string, autonomy: string): Promise<void> {
-		this._autonomy.set(repositoryId, autonomy);
+	async setProjectAutonomy(_projectId: string, change: ICloudProjectsAutonomyChange): Promise<void> {
+		this._projectAutonomy = {
+			autonomy: change.autonomy === undefined ? this._projectAutonomy.autonomy : change.autonomy ?? undefined,
+			factoryAutonomy: change.factoryAutonomy === undefined ? this._projectAutonomy.factoryAutonomy : change.factoryAutonomy ?? undefined,
+		};
+	}
+
+	async setRepositoryAutonomy(_projectId: string, repositoryId: string, change: ICloudProjectsAutonomyChange): Promise<void> {
+		if (change.autonomy) {
+			this._autonomy.set(repositoryId, change.autonomy);
+		}
 	}
 
 	async getStopState(): Promise<ICloudProjectStopState> {
@@ -201,8 +217,8 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		return this._account;
 	}
 
-	async setAccountSettings(settings: Omit<ICloudProjectsAccountSettings, 'version'>): Promise<void> {
-		this._account = { ...this._account, ...settings };
+	async setAccountSettings(settings: Required<Omit<ICloudProjectsAccountSettings, 'etag'>>): Promise<void> {
+		this._account = { ...settings, etag: `account-${Number(this._account.etag?.split('-')[1] ?? 0) + 1}` };
 	}
 
 	//#endregion
@@ -213,8 +229,20 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		return { granted: true, scopes: ['repo'] };
 	}
 
-	async listEnvironments(): Promise<readonly ICloudProjectsEnvironment[]> {
-		return [{ environmentId: 'environment-default', name: 'Default environment' }];
+	async listEnvironments(): Promise<ICloudProjectsEnvironments> {
+		const names: Readonly<Record<string, string>> = { 'environment-default': 'Default environment', 'environment-gpu': 'GPU environment' };
+		return {
+			generation: this._environmentsGeneration,
+			environments: Object.keys(names).map(environmentId => ({ environmentId, name: names[environmentId], enabled: this._enabledEnvironments.includes(environmentId) })),
+		};
+	}
+
+	async setEnabledEnvironments(ids: readonly string[], expectedGeneration: number): Promise<void> {
+		if (expectedGeneration !== this._environmentsGeneration) {
+			throw new CloudProjectsApiError('The environments changed.', 'conflict', 409, false);
+		}
+		this._enabledEnvironments = [...ids];
+		this._environmentsGeneration++;
 	}
 
 	async listCopilotModels(): Promise<readonly ICloudProjectsModel[]> {

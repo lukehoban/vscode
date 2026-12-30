@@ -24,7 +24,7 @@ import {
 	ICloudProjectSessionSummary,
 	ICloudProjectSettings,
 	ICloudProjectsAccountSettings,
-	ICloudProjectsEnvironment,
+	ICloudProjectsEnvironments,
 	ICloudProjectsModel,
 	ICloudProjectsPage,
 	ICloudProjectStopState,
@@ -63,6 +63,20 @@ export interface ICloudProjectsCancelOptions extends ICloudProjectsWriteRequestO
 /** Writes guarded by a version read earlier; a 412 response means the data must be re-read. */
 export interface ICloudProjectsVersionedWriteOptions extends ICloudProjectsWriteRequestOptions {
 	readonly version?: string;
+}
+
+/** A change of autonomy; `null` clears the level so the project's own applies, and a field left out is not changed. */
+export interface ICloudProjectsAutonomyChange {
+	readonly autonomy?: string | null;
+	readonly factoryAutonomy?: string | null;
+}
+
+/** The most environments that can be enabled at once. */
+export const CLOUD_PROJECTS_MAX_ENABLED_ENVIRONMENTS = 20;
+
+export interface ICloudProjectsAccountWriteOptions extends ICloudProjectsWriteRequestOptions {
+	/** The etag as read; an empty string is sent when there is none. */
+	readonly expectedETag?: string;
 }
 
 export interface ICloudProjectsInboxSettleResult {
@@ -123,19 +137,24 @@ export interface ICloudProjectsDataProvider {
 	// Settings
 	getProjectSettings(projectId: string): Promise<ICloudProjectSettings>;
 	getWorkerLimit(projectId: string): Promise<ICloudProjectWorkerLimit>;
-	setWorkerLimit(projectId: string, workerLimit: number, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
+	/** A limit of `null` removes the limit. */
+	setWorkerLimit(projectId: string, workerLimit: number | null, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
 	getMemory(projectId: string): Promise<ICloudProjectMemory>;
 	setMemory(projectId: string, memory: string, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
-	setRepositoryAutonomy(projectId: string, repositoryId: string, autonomy: string, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
+	setProjectAutonomy(projectId: string, change: ICloudProjectsAutonomyChange & { readonly autonomy: string | null }, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
+	setRepositoryAutonomy(projectId: string, repositoryId: string, change: ICloudProjectsAutonomyChange, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
 	getStopState(projectId: string): Promise<ICloudProjectStopState>;
 	stopProject(projectId: string, options?: ICloudProjectsStopOptions): Promise<void>;
 	resumeProject(projectId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	getAccountSettings(): Promise<ICloudProjectsAccountSettings>;
-	setAccountSettings(settings: Omit<ICloudProjectsAccountSettings, 'version'>, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
+	/** Sends the settings with the etag that was read as `expectedETag`; a stale etag is a conflict (409). */
+	setAccountSettings(settings: Required<Omit<ICloudProjectsAccountSettings, 'etag'>>, options?: ICloudProjectsAccountWriteOptions): Promise<void>;
 
 	// Account
 	getUserGrant(): Promise<ICloudProjectsUserGrant>;
-	listEnvironments(): Promise<readonly ICloudProjectsEnvironment[]>;
+	listEnvironments(): Promise<ICloudProjectsEnvironments>;
+	/** Enables exactly these environments. A changed generation is a conflict (409). There is no command identifier. */
+	setEnabledEnvironments(ids: readonly string[], expectedGeneration: number): Promise<void>;
 	listCopilotModels(): Promise<readonly ICloudProjectsModel[]>;
 }
 
@@ -323,8 +342,8 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		return parseCloudProjectWorkerLimit(await this._api.get<unknown>(cloudProjectsPaths.workerLimit(projectId)));
 	}
 
-	async setWorkerLimit(projectId: string, workerLimit: number, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
-		await this._put(cloudProjectsPaths.workerLimit(projectId), { workerLimit }, options);
+	async setWorkerLimit(projectId: string, workerLimit: number | null, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
+		await this._put(cloudProjectsPaths.workerLimit(projectId), { limit: workerLimit }, options);
 	}
 
 	async getMemory(projectId: string): Promise<ICloudProjectMemory> {
@@ -332,11 +351,15 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async setMemory(projectId: string, memory: string, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
-		await this._put(cloudProjectsPaths.memory(projectId), { memory }, options);
+		await this._put(cloudProjectsPaths.memory(projectId), { text: memory }, options);
 	}
 
-	async setRepositoryAutonomy(projectId: string, repositoryId: string, autonomy: string, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
-		await this._put(cloudProjectsPaths.repositoryAutonomy(projectId, repositoryId), { autonomy }, options);
+	async setProjectAutonomy(projectId: string, change: ICloudProjectsAutonomyChange & { readonly autonomy: string | null }, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
+		await this._put(cloudProjectsPaths.projectSettings(projectId), { ...change }, options);
+	}
+
+	async setRepositoryAutonomy(projectId: string, repositoryId: string, change: ICloudProjectsAutonomyChange, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
+		await this._put(cloudProjectsPaths.repositoryAutonomy(projectId, repositoryId), { ...change }, options);
 	}
 
 	async getStopState(projectId: string): Promise<ICloudProjectStopState> {
@@ -383,8 +406,13 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		return parseCloudProjectsAccountSettings(await this._api.get<unknown>(cloudProjectsPaths.accountSettings()));
 	}
 
-	async setAccountSettings(settings: Omit<ICloudProjectsAccountSettings, 'version'>, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
-		await this._put(cloudProjectsPaths.accountSettings(), { ...settings }, options);
+	async setAccountSettings(settings: Required<Omit<ICloudProjectsAccountSettings, 'etag'>>, options?: ICloudProjectsAccountWriteOptions): Promise<void> {
+		await this._api.write(cloudProjectsPaths.accountSettings(), {
+			commandId: this._commandId(options),
+			expectedETag: options?.expectedETag ?? '',
+			dailyWorkerCap: settings.dailyWorkerCap,
+			needsYouCap: settings.needsYouCap,
+		}, { method: 'PUT' });
 	}
 
 	private async _put(path: string, body: Readonly<Record<string, unknown>>, options: ICloudProjectsVersionedWriteOptions | undefined): Promise<void> {
@@ -399,8 +427,12 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		return parseCloudProjectsUserGrant(await this._api.get<unknown>(cloudProjectsPaths.userGrant()));
 	}
 
-	async listEnvironments(): Promise<readonly ICloudProjectsEnvironment[]> {
+	async listEnvironments(): Promise<ICloudProjectsEnvironments> {
 		return parseCloudProjectsEnvironments(await this._api.get<unknown>(cloudProjectsPaths.environments()));
+	}
+
+	async setEnabledEnvironments(ids: readonly string[], expectedGeneration: number): Promise<void> {
+		await this._api.write(cloudProjectsPaths.enabledEnvironments(), { expectedGeneration, ids: ids.slice(0, CLOUD_PROJECTS_MAX_ENABLED_ENVIRONMENTS) }, { method: 'PUT', idField: 'none' });
 	}
 
 	async listCopilotModels(): Promise<readonly ICloudProjectsModel[]> {

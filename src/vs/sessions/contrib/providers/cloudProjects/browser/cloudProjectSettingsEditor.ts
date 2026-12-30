@@ -6,6 +6,7 @@
 import './media/cloudProjectSettings.css';
 import * as dom from '../../../../../base/browser/dom.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
+import { Checkbox } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { InputBox } from '../../../../../base/browser/ui/inputbox/inputBox.js';
 import { SelectBox } from '../../../../../base/browser/ui/selectBox/selectBox.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
@@ -19,28 +20,20 @@ import { IEditorOptions } from '../../../../../platform/editor/common/editor.js'
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
-import { defaultButtonStyles, defaultInputBoxStyles, defaultSelectBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
+import { defaultButtonStyles, defaultInputBoxStyles, defaultCheckboxStyles, defaultSelectBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { EditorPane } from '../../../../../workbench/browser/parts/editor/editorPane.js';
 import { IEditorOpenContext } from '../../../../../workbench/common/editor.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { ICloudProjectSettingsData, CloudProjectSettingsModel, CloudProjectSettingsWriteOutcome, CloudProjectsAccountSettingsModel, cloudProjectAutonomyChoices, CLOUD_PROJECT_MEMORY_MAX_LENGTH, CloudProjectsSettingsFailure } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsSettingsModel.js';
-import { CloudProjectAutonomy } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { ICloudProjectSettingsData, CloudProjectSettingsModel, CloudProjectSettingsWriteOutcome, CloudProjectsAccountSettingsModel, CloudProjectsSettingsFailure, getCloudProjectsUtf8ByteLength, ICloudProjectsAccountChange } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsSettingsModel.js';
+import { getCloudProjectAutonomyLabel, getCloudProjectAutonomyOptions, getCloudProjectFactoryAutonomyLabel, getCloudProjectFactoryAutonomyOptions, ICloudProjectAutonomyOption } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
+import { ICloudProjectsEnvironments } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
 import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
-
-function autonomyLabel(autonomy: string): string {
-	switch (autonomy) {
-		case CloudProjectAutonomy.Review: return localize('cloudProjects.settings.autonomy.review', "Review");
-		case CloudProjectAutonomy.Balanced: return localize('cloudProjects.settings.autonomy.balanced', "Balanced");
-		case CloudProjectAutonomy.Autonomous: return localize('cloudProjects.settings.autonomy.autonomous', "Autonomous");
-		default: return autonomy;
-	}
-}
 
 /** The line shown after a change, or `undefined` when the notification already says everything. */
 function describeOutcome(outcome: CloudProjectSettingsWriteOutcome): string | undefined {
@@ -68,6 +61,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	private _status: string | undefined;
 	private _memoryDraft: string | undefined;
 	private _workerLimitDraft: string | undefined;
+	private _dailyWorkerCapDraft: string | undefined;
+	private _needsYouCapDraft: string | undefined;
+	private _enabledEnvironmentsDraft: ReadonlySet<string> | undefined;
 
 	constructor(
 		group: IEditorGroup,
@@ -97,6 +93,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		this._status = undefined;
 		this._memoryDraft = undefined;
 		this._workerLimitDraft = undefined;
+		this._dailyWorkerCapDraft = this._needsYouCapDraft = this._enabledEnvironmentsDraft = undefined;
 		this._projectModel = this._accountModel = undefined;
 
 		const data = this.cloudProjectsService.data;
@@ -192,13 +189,16 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		this._renderAutonomy(page, model, data, editable);
 		this._renderMemory(page, model, data, editable);
 
-		if (model.writable && project) {
-			const appearance = this._section(page, localize('cloudProjects.settings.appearance', "Appearance"), localize('cloudProjects.settings.appearance.description', "The icon and color shown for the project."));
-			this._button(appearance, localize('cloudProjects.settings.appearance.change', "Change Icon and Color…"), async () => {
-				await this.actionsService.changeAppearance(project);
-				this._render();
-			}, { secondary: true, enabled: editable });
+		if (project) {
+			if (model.writable) {
+				const appearance = this._section(page, localize('cloudProjects.settings.appearance', "Appearance"), localize('cloudProjects.settings.appearance.description', "The icon and color shown for the project."));
+				this._button(appearance, localize('cloudProjects.settings.appearance.change', "Change Icon and Color…"), async () => {
+					await this.actionsService.changeAppearance(project);
+					this._render();
+				}, { secondary: true, enabled: editable });
+			}
 
+			// A shared project can still be deleted by the person who can see it, so this stays available when the rest is read-only.
 			const danger = this._section(page, localize('cloudProjects.settings.danger', "Danger Zone"), localize('cloudProjects.settings.danger.description', "Deleting the project also deletes its coordinator and sessions. This can't be undone."), 'danger');
 			this._button(danger, localize('cloudProjects.settings.delete', "Delete Project…"), async () => {
 				await this.actionsService.deleteProject(project);
@@ -206,7 +206,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				if (this.input && index.kind === 'ready' && !index.projects.some(candidate => candidate.projectId === project.projectId)) {
 					await this.editorService.closeEditor({ editor: this.input, groupId: this.group.id });
 				}
-			}, { secondary: true, enabled: editable });
+			}, { secondary: true, enabled: !busy });
 		}
 	}
 
@@ -231,11 +231,12 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			: localize('cloudProjects.settings.workerLimit.description', "How many workers can run at once."));
 		const row = dom.append(section, dom.$('.row'));
 		const current = data.workerLimit.workerLimit;
-		const input = this._content.add(new InputBox(row, this.contextViewService, { ariaLabel: localize('cloudProjects.settings.workerLimit.label', "Worker limit"), type: 'number', inputBoxStyles: defaultInputBoxStyles }));
+		const input = this._content.add(new InputBox(row, this.contextViewService, { ariaLabel: localize('cloudProjects.settings.workerLimit.label', "Worker limit"), placeholder: localize('cloudProjects.settings.workerLimit.none', "No limit"), type: 'number', inputBoxStyles: defaultInputBoxStyles }));
 		input.value = this._workerLimitDraft ?? (current !== undefined ? String(current) : '');
 		const error = dom.$('.error');
 		const save = this._button(row, localize('cloudProjects.settings.save', "Save"), () => {
-			const value = Number(input.value);
+			// An empty field removes the limit.
+			const value = input.value.trim() === '' ? null : Number(input.value);
 			return this._run(model.setWorkerLimit(value)).then(outcome => {
 				if (outcome === 'succeeded') {
 					this._workerLimitDraft = undefined;
@@ -244,10 +245,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		}, { enabled: false });
 		const update = () => {
 			const text = input.value.trim();
-			this._workerLimitDraft = text === String(current) ? undefined : text;
+			const unchanged = text === (current !== undefined ? String(current) : '');
+			this._workerLimitDraft = unchanged ? undefined : text;
 			const message = text === '' ? undefined : model.validateWorkerLimit(Number(text));
 			error.textContent = message ?? '';
-			save.enabled = editable && text !== '' && !message && Number(text) !== current;
+			save.enabled = editable && !message && !unchanged;
 		};
 		this._content.add(input.onDidChange(update));
 		section.appendChild(error);
@@ -258,27 +260,48 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	}
 
 	private _renderAutonomy(page: HTMLElement, model: CloudProjectSettingsModel, data: ICloudProjectSettingsData, editable: boolean): void {
-		const section = this._section(page, localize('cloudProjects.settings.autonomy', "Autonomy"), localize('cloudProjects.settings.autonomy.description', "How much the coordinator may do in each repository without asking."));
-		if (!data.settings.repositories.length) {
+		const section = this._section(page, localize('cloudProjects.settings.autonomy', "Autonomy"), localize('cloudProjects.settings.autonomy.description', "How much the coordinator may do without asking."));
+		const { settings } = data;
+		const notSet = localize('cloudProjects.settings.autonomy.notSet', "Not Set");
+		this._renderLevelRow(section, localize('cloudProjects.settings.autonomy.project', "Project"), settings.autonomy, getCloudProjectAutonomyOptions(), getCloudProjectAutonomyLabel, notSet, editable,
+			value => model.setProjectAutonomy({ autonomy: value, factoryAutonomy: settings.factoryAutonomy }));
+		this._renderLevelRow(section, localize('cloudProjects.settings.autonomy.factory', "Changes to Its Own Setup"), settings.factoryAutonomy, getCloudProjectFactoryAutonomyOptions(), getCloudProjectFactoryAutonomyLabel, notSet, editable,
+			value => model.setProjectAutonomy({ autonomy: settings.autonomy ?? null, factoryAutonomy: value }));
+
+		// The per-repository levels are only offered when the service reports the repositories.
+		if (!settings.repositories) {
+			return;
+		}
+		if (!settings.repositories.length) {
 			dom.append(section, dom.$('.muted')).textContent = localize('cloudProjects.settings.autonomy.none', "No repositories.");
 			return;
 		}
-		for (const repository of data.settings.repositories) {
-			const row = dom.append(section, dom.$('.row'));
-			const name = dom.append(row, dom.$('.name'));
-			name.textContent = repository.fullName ?? repository.repositoryId;
-			const choices = cloudProjectAutonomyChoices.includes(repository.autonomy) ? cloudProjectAutonomyChoices : [...cloudProjectAutonomyChoices, repository.autonomy];
-			const select = this._content.add(new SelectBox(choices.map(choice => ({ text: autonomyLabel(choice) })), choices.indexOf(repository.autonomy), this.contextViewService, defaultSelectBoxStyles, {
-				ariaLabel: localize('cloudProjects.settings.autonomy.label', "Autonomy for {0}", repository.fullName ?? repository.repositoryId),
-			}));
-			select.render(dom.append(row, dom.$('.select')));
-			select.setEnabled(editable);
-			this._content.add(select.onDidSelect(event => {
-				if (choices[event.index] !== repository.autonomy) {
-					void this._run(model.setRepositoryAutonomy(repository.repositoryId, choices[event.index]));
-				}
-			}));
+		for (const repository of settings.repositories) {
+			this._renderLevelRow(section, repository.fullName ?? repository.repositoryId, repository.autonomy, getCloudProjectAutonomyOptions(), getCloudProjectAutonomyLabel,
+				localize('cloudProjects.settings.autonomy.sameAsProject', "Same as Project"), editable,
+				value => value === null ? Promise.resolve('invalid' as const) : model.setRepositoryAutonomy(repository.repositoryId, { autonomy: value }), true);
 		}
+	}
+
+	/** One row with a select over the given levels. A value the service added later is kept as it is. */
+	private _renderLevelRow(parent: HTMLElement, name: string, current: string | undefined, options: readonly ICloudProjectAutonomyOption[], labelOf: (value: string) => string, unsetLabel: string, editable: boolean, change: (value: string | null) => Promise<CloudProjectSettingsWriteOutcome>, unsetIsPlaceholder = false): void {
+		const row = dom.append(parent, dom.$('.row'));
+		dom.append(row, dom.$('.name')).textContent = name;
+		const values: (string | null)[] = [null, ...options.map(option => option.value)];
+		if (current !== undefined && !values.includes(current)) {
+			values.push(current);
+		}
+		const select = this._content.add(new SelectBox(values.map(value => ({ text: value === null ? unsetLabel : labelOf(value), description: options.find(option => option.value === value)?.description })), values.indexOf(current ?? null), this.contextViewService, defaultSelectBoxStyles, {
+			ariaLabel: localize('cloudProjects.settings.autonomy.label', "Autonomy for {0}", name),
+		}));
+		select.render(dom.append(row, dom.$('.select')));
+		select.setEnabled(editable);
+		this._content.add(select.onDidSelect(event => {
+			const value = values[event.index];
+			if (value !== (current ?? null) && !(unsetIsPlaceholder && value === null)) {
+				void this._run(change(value));
+			}
+		}));
 	}
 
 	private _renderMemory(page: HTMLElement, model: CloudProjectSettingsModel, data: ICloudProjectSettingsData, editable: boolean): void {
@@ -296,7 +319,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const error = dom.append(section, dom.$('.error'));
 		const save = this._button(footer, localize('cloudProjects.settings.memory.save', "Save Memory"), () => {
 			const draft = box.value;
-			return this._run(model.saveMemory(draft)).then(outcome => {
+			return this._run(model.saveMemory(draft, () => this._confirmClearMemory())).then(outcome => {
 				// Whatever was typed stays unless the service now has it, so an unknown outcome never loses the text.
 				if (outcome === 'succeeded') {
 					this._memoryDraft = undefined;
@@ -312,7 +335,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			const draft = box.value;
 			this._memoryDraft = draft === baseline ? undefined : draft;
 			const message = model.validateMemory(draft);
-			counter.textContent = localize('cloudProjects.settings.memory.count', "{0} of {1} characters", draft.length, CLOUD_PROJECT_MEMORY_MAX_LENGTH);
+			counter.textContent = localize('cloudProjects.settings.memory.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft), model.getMemoryMaxBytes());
 			error.textContent = message ?? '';
 			const dirty = draft !== baseline;
 			save.enabled = editable && dirty && !message;
@@ -340,11 +363,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		}
 		const editable = model.writable && !model.busy;
 
-		const defaults = this._section(page, localize('cloudProjects.account.defaults', "Defaults"), localize('cloudProjects.account.defaults.description', "Used for new work unless a project says otherwise."));
-		this._renderDefault(defaults, localize('cloudProjects.account.model', "Model"), state.settings.defaultModelId, state.models?.map(entry => ({ id: entry.modelId, name: entry.name })), editable,
-			id => this._run(model.update({ defaultModelId: id })));
-		this._renderDefault(defaults, localize('cloudProjects.account.environment', "Environment"), state.settings.defaultEnvironmentId, state.environments?.map(entry => ({ id: entry.environmentId, name: entry.name })), editable,
-			id => this._run(model.update({ defaultEnvironmentId: id })));
+		this._renderCaps(page, model, state.settings, editable);
 
 		const access = this._section(page, localize('cloudProjects.account.access', "Access"), '');
 		if (!state.grant) {
@@ -358,35 +377,83 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			}
 		}
 
-		const environments = this._section(page, localize('cloudProjects.account.environments', "Environments"), localize('cloudProjects.account.environments.description', "The environments available to your account."));
-		if (!state.environments) {
-			dom.append(environments, dom.$('.muted')).textContent = localize('cloudProjects.account.environments.unavailable', "The environments couldn't be loaded.");
-		} else if (!state.environments.length) {
-			dom.append(environments, dom.$('.muted')).textContent = localize('cloudProjects.account.environments.none', "No environments.");
-		} else {
-			const list = dom.append(environments, dom.$('ul'));
-			for (const environment of state.environments) {
-				dom.append(list, dom.$('li')).textContent = environment.name;
-			}
-		}
+		this._renderEnvironments(page, model, state.environments, editable);
 	}
 
-	private _renderDefault(parent: HTMLElement, label: string, current: string | undefined, entries: readonly { readonly id: string; readonly name: string }[] | undefined, editable: boolean, change: (id: string) => Promise<unknown>): void {
-		const row = dom.append(parent, dom.$('.row'));
-		dom.append(row, dom.$('.name')).textContent = label;
-		if (!entries) {
-			dom.append(row, dom.$('.muted')).textContent = current ?? localize('cloudProjects.account.default.unavailable', "Unavailable");
+	private _renderCaps(page: HTMLElement, model: CloudProjectsAccountSettingsModel, settings: { readonly dailyWorkerCap?: number; readonly needsYouCap?: number }, editable: boolean): void {
+		const section = this._section(page, localize('cloudProjects.account.limits', "Limits"), localize('cloudProjects.account.limits.description', "Caps that apply across all of your projects."));
+		const row = (label: string, current: number | undefined, draft: string | undefined, onDraft: (value: string | undefined) => void) => {
+			const line = dom.append(section, dom.$('.row'));
+			dom.append(line, dom.$('.name')).textContent = label;
+			const input = this._content.add(new InputBox(line, this.contextViewService, { ariaLabel: label, type: 'number', inputBoxStyles: defaultInputBoxStyles }));
+			input.value = draft ?? (current !== undefined ? String(current) : '');
+			if (!editable) {
+				input.disable();
+			}
+			return input;
+		};
+		const daily = row(localize('cloudProjects.account.dailyWorkerCap', "Workers per day"), settings.dailyWorkerCap, this._dailyWorkerCapDraft, value => this._dailyWorkerCapDraft = value);
+		const needsYou = row(localize('cloudProjects.account.needsYouCap', "Items waiting for you"), settings.needsYouCap, this._needsYouCapDraft, value => this._needsYouCapDraft = value);
+		const footer = dom.append(section, dom.$('.row'));
+		const error = dom.append(section, dom.$('.error'));
+		const read = (): ICloudProjectsAccountChange => ({ dailyWorkerCap: Number(daily.value.trim() === '' ? NaN : daily.value), needsYouCap: Number(needsYou.value.trim() === '' ? NaN : needsYou.value) });
+		const save = this._button(footer, localize('cloudProjects.account.save', "Save"), () => this._run(model.update(read())).then(outcome => {
+			if (outcome === 'succeeded') {
+				this._dailyWorkerCapDraft = this._needsYouCapDraft = undefined;
+			}
+		}), { enabled: false });
+		const update = () => {
+			this._dailyWorkerCapDraft = daily.value === String(settings.dailyWorkerCap) ? undefined : daily.value;
+			this._needsYouCapDraft = needsYou.value === String(settings.needsYouCap) ? undefined : needsYou.value;
+			const message = model.validate(read());
+			const dirty = this._dailyWorkerCapDraft !== undefined || this._needsYouCapDraft !== undefined;
+			error.textContent = dirty && message ? message : '';
+			save.enabled = editable && dirty && !message;
+		};
+		this._content.add(daily.onDidChange(update));
+		this._content.add(needsYou.onDidChange(update));
+		update();
+	}
+
+	private _renderEnvironments(page: HTMLElement, model: CloudProjectsAccountSettingsModel, environments: ICloudProjectsEnvironments | undefined, editable: boolean): void {
+		const section = this._section(page, localize('cloudProjects.account.environments', "Environments"), localize('cloudProjects.account.environments.description', "The environments your projects may use."));
+		if (!environments) {
+			dom.append(section, dom.$('.muted')).textContent = localize('cloudProjects.account.environments.unavailable', "The environments couldn't be loaded.");
 			return;
 		}
-		const options = current !== undefined && !entries.some(entry => entry.id === current) ? [...entries, { id: current, name: current }] : entries;
-		const select = this._content.add(new SelectBox(options.map(option => ({ text: option.name })), options.findIndex(option => option.id === current), this.contextViewService, defaultSelectBoxStyles, { ariaLabel: label }));
-		select.render(dom.append(row, dom.$('.select')));
-		select.setEnabled(editable && options.length > 0);
-		this._content.add(select.onDidSelect(event => {
-			if (options[event.index].id !== current) {
-				void change(options[event.index].id);
+		if (!environments.environments.length) {
+			dom.append(section, dom.$('.muted')).textContent = localize('cloudProjects.account.environments.none', "No environments.");
+			return;
+		}
+		const enabled = new Set(this._enabledEnvironmentsDraft ?? environments.environments.filter(environment => environment.enabled).map(environment => environment.environmentId));
+		const list = dom.append(section, dom.$('ul'));
+		for (const environment of environments.environments) {
+			const item = dom.append(list, dom.$('li'));
+			const box = this._content.add(new Checkbox(environment.name, enabled.has(environment.environmentId), defaultCheckboxStyles));
+			item.appendChild(box.domNode);
+			dom.append(item, dom.$('span')).textContent = environment.name;
+			if (!editable) {
+				box.disable();
 			}
-		}));
+			this._content.add(box.onChange(() => {
+				if (box.checked) {
+					enabled.add(environment.environmentId);
+				} else {
+					enabled.delete(environment.environmentId);
+				}
+				this._enabledEnvironmentsDraft = enabled;
+				const message = model.validateEnabledEnvironments([...enabled]);
+				error.textContent = message ?? '';
+				save.enabled = editable && !message;
+			}));
+		}
+		const footer = dom.append(section, dom.$('.row'));
+		const error = dom.append(section, dom.$('.error'));
+		const save = this._button(footer, localize('cloudProjects.account.environments.save', "Save Environments"), () => this._run(model.setEnabledEnvironments([...enabled])).then(outcome => {
+			if (outcome === 'succeeded') {
+				this._enabledEnvironmentsDraft = undefined;
+			}
+		}), { enabled: false });
 	}
 
 	//#endregion
@@ -412,6 +479,16 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				break;
 		}
 		this._button(box, localize('cloudProjects.settings.retry', "Retry"), retry, { secondary: true });
+	}
+
+	private async _confirmClearMemory(): Promise<boolean> {
+		const { confirmed } = await this.dialogService.confirm({
+			type: 'warning',
+			message: localize('cloudProjects.settings.memory.clear.message', "Clear the project memory?"),
+			detail: localize('cloudProjects.settings.memory.clear.detail', "The coordinator will no longer have these notes."),
+			primaryButton: localize({ key: 'cloudProjects.settings.memory.clear.confirm', comment: ['&& denotes a mnemonic'] }, "&&Clear"),
+		});
+		return confirmed;
 	}
 
 	private async _run(operation: Promise<CloudProjectSettingsWriteOutcome>): Promise<CloudProjectSettingsWriteOutcome> {

@@ -68,14 +68,14 @@ suite('Cloud Projects project management', () => {
 		};
 		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
 
-		await client.createProject({ commandId: 'c1', name: 'New', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.Balanced });
+		await client.createProject({ commandId: 'c1', name: 'New', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.L3 });
 		await client.renameProject('p/1', 'Renamed', 'c2');
 		await client.setAppearance('p1', { icon: 'Bug', color: '#ffffff' }, 'c3');
 		await client.removeRepository('p1', '2', '"v2"', 'c4');
 		await client.deleteProject('p1', 'c5');
 
 		assert.deepStrictEqual(sent, [
-			{ method: 'POST', path: '/projects', body: { commandId: 'c1', name: 'New', selection: { mode: 'selected', repositoryIds: ['1'] }, autonomy: 'balanced' }, ifMatch: null },
+			{ method: 'POST', path: '/projects', body: { commandId: 'c1', name: 'New', selection: { mode: 'selected', repositoryIds: ['1'] }, autonomy: 'L3' }, ifMatch: null },
 			{ method: 'PATCH', path: '/projects/p%2F1', body: { commandId: 'c2', name: 'Renamed' }, ifMatch: null },
 			{ method: 'PUT', path: '/projects/p1/appearance', body: { commandId: 'c3', icon: 'Bug', color: '#ffffff' }, ifMatch: null },
 			{ method: 'DELETE', path: '/projects/p1/repositories/2', body: { commandId: 'c4' }, ifMatch: '"v2"' },

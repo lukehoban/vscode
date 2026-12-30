@@ -13,11 +13,13 @@ import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { CloudProjectsMockProvider, filterVisibleCloudProjects, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectsIndex } from './cloudProjects.js';
 
-/** How much a coordinator may do without asking. The service decides which values it accepts. */
+/** How much a coordinator may do without asking, from the least (L1) to the most (L5) autonomous. */
 export const enum CloudProjectAutonomy {
-	Review = 'review',
-	Balanced = 'balanced',
-	Autonomous = 'autonomous',
+	L1 = 'L1',
+	L2 = 'L2',
+	L3 = 'L3',
+	L4 = 'L4',
+	L5 = 'L5',
 }
 
 export interface ICloudProjectCreateRequest {

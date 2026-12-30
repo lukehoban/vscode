@@ -509,18 +509,31 @@ export function parseCloudProjectsInboxSummary(value: unknown): ICloudProjectsIn
 
 //#region Settings and account
 
+/** The autonomy levels the service accepts for a project or a repository, from the least to the most autonomous. */
+export const cloudProjectAutonomyLevels = ['L1', 'L2', 'L3', 'L4', 'L5'] as const;
+
+/** How far the coordinator may change its own setup. The set is open: other values are kept as they are. */
+export const cloudProjectFactoryAutonomyLevels = ['propose', 'tune', 'self_manage'] as const;
+
 export interface ICloudProjectRepositoryAutonomy {
 	readonly repositoryId: string;
 	readonly fullName?: string;
-	readonly autonomy: string;
+	/** An autonomy level, or undefined when the repository follows the project. */
+	readonly autonomy?: string;
+	readonly factoryAutonomy?: string;
+	/** Sent back as `If-Match` exactly as read when this repository's autonomy is changed. */
+	readonly etag?: string;
 }
 
 export interface ICloudProjectSettings {
 	readonly stopped: boolean;
+	readonly autonomy?: string;
+	readonly factoryAutonomy?: string;
 	readonly workerLimit?: number;
 	readonly memory?: string;
-	readonly repositories: readonly ICloudProjectRepositoryAutonomy[];
-	/** Opaque version used for optimistic concurrency, if the service supplies one. */
+	/** Undefined when the service does not report repositories, in which case their autonomy is not offered. */
+	readonly repositories: readonly ICloudProjectRepositoryAutonomy[] | undefined;
+	/** Sent back as `If-Match` exactly as read when the project's settings are changed. */
 	readonly version?: string;
 }
 
@@ -532,6 +545,8 @@ export interface ICloudProjectWorkerLimit {
 
 export interface ICloudProjectMemory {
 	readonly memory: string;
+	/** The most UTF-8 bytes the memory may hold. */
+	readonly maxBytes?: number;
 	readonly version?: string;
 }
 
@@ -541,9 +556,12 @@ export interface ICloudProjectStopState {
 }
 
 export interface ICloudProjectsAccountSettings {
-	readonly defaultModelId?: string;
-	readonly defaultEnvironmentId?: string;
-	readonly version?: string;
+	/** The most workers started per day; 0 means none. */
+	readonly dailyWorkerCap?: number;
+	/** The most items waiting for the person at once. */
+	readonly needsYouCap?: number;
+	/** Sent back in the body of the update as `expectedETag`. */
+	readonly etag?: string;
 }
 
 export interface ICloudProjectsUserGrant {
@@ -554,6 +572,13 @@ export interface ICloudProjectsUserGrant {
 export interface ICloudProjectsEnvironment {
 	readonly environmentId: string;
 	readonly name: string;
+	readonly enabled?: boolean;
+}
+
+export interface ICloudProjectsEnvironments {
+	readonly environments: readonly ICloudProjectsEnvironment[];
+	/** Sent back as `expectedGeneration` when the enabled environments are changed. */
+	readonly generation?: number;
 }
 
 export interface ICloudProjectsModel {
@@ -562,21 +587,35 @@ export interface ICloudProjectsModel {
 }
 
 function parseVersion(record: Record<string, unknown> | undefined): string | undefined {
-	return asString(record?.version) ?? asString(record?.etag);
+	return asString(record?.etag) ?? asString(record?.version);
+}
+
+/** A limit that may be a plain number, null (no limit) or an object that holds it. */
+function parseLimit(value: unknown): number | undefined {
+	return num(value) ?? num(asRecord(value)?.limit);
 }
 
 export function parseCloudProjectSettings(value: unknown): ICloudProjectSettings {
 	const record = asRecord(value);
-	const repositories = parseCloudProjectsList(record?.repositories, ['repositories'], entry => {
-		const repository = asRecord(entry);
-		const repositoryId = asRepositoryId(repository?.repositoryId);
-		const autonomy = asString(repository?.autonomy);
-		return repositoryId && autonomy ? { repositoryId, fullName: asString(repository?.fullName), autonomy } : undefined;
-	});
+	const repositories = Array.isArray(record?.repositories)
+		? parseCloudProjectsList(record.repositories, [], entry => {
+			const repository = asRecord(entry);
+			const repositoryId = asRepositoryId(repository?.repositoryId) ?? asRepositoryId(repository?.id);
+			return repositoryId ? {
+				repositoryId,
+				fullName: asString(repository?.fullName),
+				autonomy: asString(repository?.autonomy),
+				factoryAutonomy: asString(repository?.factoryAutonomy),
+				etag: parseVersion(repository),
+			} : undefined;
+		})
+		: undefined;
 	return {
 		stopped: bool(record?.stopped) ?? false,
-		workerLimit: num(record?.workerLimit),
-		memory: text(record?.memory),
+		autonomy: asString(record?.autonomy),
+		factoryAutonomy: asString(record?.factoryAutonomy),
+		workerLimit: parseLimit(record?.workerLimit),
+		memory: text(asRecord(record?.memory)?.text) ?? text(record?.memory),
 		repositories,
 		version: parseVersion(record),
 	};
@@ -584,12 +623,12 @@ export function parseCloudProjectSettings(value: unknown): ICloudProjectSettings
 
 export function parseCloudProjectWorkerLimit(value: unknown): ICloudProjectWorkerLimit {
 	const record = asRecord(value);
-	return { workerLimit: num(record?.workerLimit), maxWorkerLimit: num(record?.maxWorkerLimit) ?? num(record?.max), version: parseVersion(record) };
+	return { workerLimit: num(record?.limit) ?? parseLimit(record?.workerLimit), maxWorkerLimit: num(record?.maxLimit) ?? num(record?.maxWorkerLimit), version: parseVersion(record) };
 }
 
 export function parseCloudProjectMemory(value: unknown): ICloudProjectMemory {
 	const record = asRecord(value);
-	return { memory: text(record?.memory) ?? text(record?.content) ?? '', version: parseVersion(record) };
+	return { memory: text(record?.text) ?? text(record?.memory) ?? '', maxBytes: num(record?.maxBytes), version: parseVersion(record) };
 }
 
 export function parseCloudProjectStopState(value: unknown): ICloudProjectStopState {
@@ -600,9 +639,9 @@ export function parseCloudProjectStopState(value: unknown): ICloudProjectStopSta
 export function parseCloudProjectsAccountSettings(value: unknown): ICloudProjectsAccountSettings {
 	const record = asRecord(value);
 	return {
-		defaultModelId: asString(record?.defaultModelId) ?? asString(record?.defaultModel),
-		defaultEnvironmentId: asString(record?.defaultEnvironmentId) ?? asString(record?.defaultEnvironment),
-		version: parseVersion(record),
+		dailyWorkerCap: num(record?.dailyWorkerCap),
+		needsYouCap: num(record?.needsYouCap),
+		etag: parseVersion(record),
 	};
 }
 
@@ -611,12 +650,14 @@ export function parseCloudProjectsUserGrant(value: unknown): ICloudProjectsUserG
 	return { granted: bool(record?.granted) ?? false, scopes: stringList(record?.scopes) };
 }
 
-export function parseCloudProjectsEnvironments(value: unknown): readonly ICloudProjectsEnvironment[] {
-	return parseCloudProjectsList(value, ['environments', 'items'], entry => {
-		const record = asRecord(entry);
-		const environmentId = asString(record?.environmentId) ?? asString(record?.id);
-		return environmentId ? { environmentId, name: title(record?.name) ?? environmentId } : undefined;
+export function parseCloudProjectsEnvironments(value: unknown): ICloudProjectsEnvironments {
+	const record = asRecord(value);
+	const environments = parseCloudProjectsList(value, ['environments', 'items'], entry => {
+		const item = asRecord(entry);
+		const environmentId = asString(item?.environmentId) ?? asString(item?.id);
+		return environmentId ? { environmentId, name: title(item?.name) ?? environmentId, enabled: bool(item?.enabled) } : undefined;
 	});
+	return { environments, generation: num(record?.generation) };
 }
 
 export function parseCloudProjectsModels(value: unknown): readonly ICloudProjectsModel[] {
