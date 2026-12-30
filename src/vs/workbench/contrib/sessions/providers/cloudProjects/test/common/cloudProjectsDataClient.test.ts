@@ -12,7 +12,11 @@ import {
 	filterCoordinatorWorkers,
 	isCloudProjectsInboxDeliveryFailed,
 	isCloudProjectsPreconditionFailed,
+	canReplyToCloudProjectInboxEntry,
+	createCloudProjectInboxSelectedAnswer,
+	getCloudProjectInboxResponses,
 	nextCloudProjectsCommandId,
+	parseCloudProjectsInboxSummary,
 	parseCloudProjectInboxEntry,
 	parseCloudProjectSessionSummary,
 	parseCloudProjectSettings,
@@ -96,21 +100,21 @@ suite('Cloud Projects data layer', () => {
 			}
 			return json({ id: 'i', state: ++reads < 3 ? 'open' : 'resolved' });
 		}, delays);
-		const result = await client.respondToInboxEntry('i', 'yes');
+		const result = await client.respondToInboxEntry('i', 'r', 'accept');
 		assert.deepStrictEqual({ delays, settled: result.settled, released: result.released }, { delays: [2000, 4000, 8000], settled: true, released: false });
 	});
 
 	test('an answer that is never applied reports unsettled, and a released item is reported as released', async () => {
 		const delays: number[] = [];
 		const open = createClient(request => request.method === 'POST' ? json({}, 202) : json({ id: 'i', state: 'open' }), delays);
-		const unsettled = await open.client.respondToInboxEntry('i', 'yes');
-		const released = await createClient(request => request.method === 'POST' ? json({}, 202) : json({ id: 'i', state: 'released' })).client.respondToInboxEntry('i', 'yes');
+		const unsettled = await open.client.respondToInboxEntry('i', 'r', 'accept');
+		const released = await createClient(request => request.method === 'POST' ? json({}, 202) : json({ id: 'i', state: 'released' })).client.respondToInboxEntry('i', 'r', 'accept');
 		assert.deepStrictEqual({ delays, unsettled: unsettled.settled, released: released.released }, { delays: [2000, 4000, 8000, 16000], unsettled: false, released: true });
 	});
 
 	test('inbox_delivery_failed is a definite refusal that is neither retried nor polled', async () => {
 		const { client, requests } = createClient(() => json({ error: { code: 'inbox_delivery_failed', message: 'No.' } }, 503));
-		await assert.rejects(client.respondToInboxEntry('i', 'yes', { commandId: 'one' }), (error: unknown) => {
+		await assert.rejects(client.respondToInboxEntry('i', 'r', 'accept', { commandId: 'one' }), (error: unknown) => {
 			assert.ok(isCloudProjectsInboxDeliveryFailed(error));
 			assert.strictEqual(nextCloudProjectsCommandId('one', error, () => 'two'), 'two');
 			return true;
@@ -143,6 +147,9 @@ suite('Cloud Projects data layer', () => {
 	test('stopping cancels running sessions and resends the identical request after project_stop_incomplete', async () => {
 		let stopAttempts = 0;
 		const { client, requests } = createClient(request => {
+			if (request.url.startsWith('sessions?')) {
+				return json({ sessions: [{ id: 's1', activeTurnId: 't1' }] });
+			}
 			if (request.url.endsWith('/stop') && ++stopAttempts <= 2) {
 				return json({ error: { code: 'project_stop_incomplete', message: 'Still stopping.' } }, 503);
 			}
@@ -183,6 +190,27 @@ suite('Cloud Projects data layer', () => {
 		assert.deepStrictEqual({ writes: requests.filter(request => request.method !== 'GET').map(request => request.body), idle: idle.status }, { writes: [{ commandId: 'c1', kind: 'cancel', payload: { turnId: 't9' } }], idle: 'no_active_turn' });
 	});
 
+	test('a refused cancel blocks archiving', async () => {
+		const { client, requests } = createClient(request => request.method === 'GET' ? json({ session: { activeTurnId: request.url.includes('busy') ? 'turn-9' : null } }) : json({ status: 'refused' }));
+		const busy = await client.cancelSession('busy', { commandId: 'c' });
+		const archived = await client.archiveSession({ sessionId: 'busy', activeTurnId: 'turn-9' }).then(() => 'archived', () => 'blocked');
+		assert.deepStrictEqual({ busy: busy.status, archived, posts: requests.filter(r => r.method === 'POST').map(r => [r.url, r.body]) }, {
+			busy: 'refused', archived: 'blocked',
+			posts: [['sessions/busy/commands', { commandId: 'c', kind: 'cancel', payload: { turnId: 'turn-9' } }], ['sessions/busy/commands', { commandId: 'command-1', kind: 'cancel', payload: { turnId: 'turn-9' } }]],
+		});
+	});
+
+	test('snoozing sends only the time and answers are omitted when empty', async () => {
+		const { client, requests } = createClient(() => json({ id: 'i', state: 'snoozed' }));
+		await client.snoozeInboxEntry('i', '2999-01-01T00:00:00Z').catch(() => undefined);
+		await client.snoozeInboxEntry('i', null);
+		await client.respondToInboxEntry('i', 'r', 'decline', { commandId: 'c', answers: {} });
+		assert.deepStrictEqual(requests.filter(r => r.method !== 'GET').map(r => [r.url, r.body]), [
+			['inbox/i/snooze', { until: null }],
+			['inbox/i/response', { commandId: 'c', requestId: 'r', response: 'decline' }],
+		]);
+	});
+
 	test('worker sessions are listed through the coordinator filter across paged sessions', async () => {
 		const { client } = createClient(request => request.url.includes('cursor=n')
 			? json({ sessions: [{ id: 'w2', navigation: { parentSessionId: 'c' } }] })
@@ -199,5 +227,69 @@ suite('Cloud Projects data layer', () => {
 			inbox: inbox.items.map(item => item.itemId),
 			activeAfterArchive: (await mock.listCoordinatorWorkers('session-coordinator')).map(worker => worker.sessionId),
 		}, { workers: ['session-review', 'session-tests'], inbox: ['inbox-question', 'inbox-review'], activeAfterArchive: ['session-tests'] });
+	});
+
+	test('a response carries the request id, the encoded answers and a command id', async () => {
+		const { client, requests } = createClient(() => json({ id: 'i', state: 'resolved' }));
+		await client.respondToInboxEntry('i', 'req-1', 'accept', { answers: createCloudProjectInboxSelectedAnswer('q', 'a'), dontAskAgain: true });
+		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body]), [
+			['POST', 'inbox/i/response', { commandId: 'command-1', requestId: 'req-1', response: 'accept', answers: { q: { state: 'submitted', value: { kind: 'selected', value: 'a' } } }, dontAskAgain: true }],
+		]);
+	});
+
+	test('non-open inbox states send no paging parameters and null lists are empty', async () => {
+		const { client, requests } = createClient(() => json({ items: null }));
+		const open = await client.listInboxEntries('p', 'open', { limit: 500, cursor: 'c' });
+		const resolved = await client.listInboxEntries('p', 'resolved', { limit: 5, cursor: 'c' });
+		assert.deepStrictEqual({ urls: requests.map(request => request.url), open: open.items, resolved: resolved.items }, {
+			urls: ['inbox/projects/p?state=open&limit=100&cursor=c', 'inbox/projects/p?state=resolved'], open: [], resolved: [],
+		});
+	});
+
+	test('the inbox summary feeds counts and a null project list is empty', () => {
+		assert.deepStrictEqual({
+			summary: parseCloudProjectsInboxSummary({ projects: [{ projectId: 'p', open: 2, snoozed: 1, version: 'v1', wakeAt: '2025-01-01T00:00:00Z' }, { open: 1 }] }).projects,
+			empty: parseCloudProjectsInboxSummary({ projects: null }).projects,
+		}, {
+			summary: [{ projectId: 'p', open: 2, snoozed: 1, version: 'v1', wakeAt: '2025-01-01T00:00:00Z', updatedAt: undefined }], empty: [],
+		});
+	});
+
+	test('replies are normalized and snoozes validated before any request', async () => {
+		const { client, requests } = createClient(() => json({ id: 'i', state: 'snoozed' }));
+		await client.replyToInboxEntry('i', '  hello\r\nworld ');
+		await assert.rejects(client.replyToInboxEntry('i', '   '));
+		await assert.rejects(client.replyToInboxEntry('i', 'x'.repeat(2001)));
+		await assert.rejects(client.snoozeInboxEntry('i', new Date(Date.now() + 60 * 24 * 3600 * 1000).toISOString()));
+		assert.deepStrictEqual(requests.map(request => request.body), [{ commandId: 'command-1', text: 'hello\nworld' }]);
+	});
+
+	test('an item that cannot be answered or replied to is detected', () => {
+		assert.deepStrictEqual({
+			reviewResponses: getCloudProjectInboxResponses({ kind: 'review' }),
+			taskResponses: getCloudProjectInboxResponses({ kind: 'task' }),
+			sessionRequest: canReplyToCloudProjectInboxEntry({ source: 'session_request', sessionId: 's' }),
+			noSession: canReplyToCloudProjectInboxEntry({ source: 'x' }),
+			ok: canReplyToCloudProjectInboxEntry({ source: 'x', sessionId: 's' }),
+		}, { reviewResponses: ['decline', 'cancel'], taskResponses: ['accept', 'decline', 'cancel'], sessionRequest: false, noSession: false, ok: true });
+	});
+
+	test('sessions keep paging past a page without matching workers', async () => {
+		const { client } = createClient(request => request.url.includes('cursor=n')
+			? json({ sessions: [{ id: 'w1', navigation: { parentSessionId: 'c' } }] })
+			: json({ sessions: [{ id: 'o', navigation: { parentSessionId: 'other' } }], nextCursor: 'n' }));
+		assert.deepStrictEqual((await client.listCoordinatorWorkers('c')).map(session => session.sessionId), ['w1']);
+	});
+
+	test('archiving cancels a running turn first, then sends archived: true; rename validates the title', async () => {
+		const { client, requests } = createClient(request => json(request.url.endsWith('/commands') ? { status: 'applied' } : {}));
+		await client.archiveSession({ sessionId: 's', activeTurnId: 't' });
+		await assert.rejects(client.renameSession('s', ''));
+		await client.renameSession('s', '  New  ');
+		assert.deepStrictEqual(requests.map(request => [request.url, request.body]), [
+			['sessions/s/commands', { commandId: 'command-1', kind: 'cancel', payload: { turnId: 't' } }],
+			['sessions/s/archive', { commandId: 'command-2', archived: true }],
+			['sessions/s/rename', { commandId: 'command-3', title: 'New' }],
+		]);
 	});
 });

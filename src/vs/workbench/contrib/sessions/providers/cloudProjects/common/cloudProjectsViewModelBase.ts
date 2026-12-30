@@ -7,7 +7,7 @@ import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { isCloudProjectsInboxDeliveryFailed, isCloudProjectsPreconditionFailed } from './cloudProjectsDataModels.js';
+import { isCloudProjectsInboxDeliveryFailed, isCloudProjectsPreconditionFailed, isCloudProjectsSessionEtagConflict } from './cloudProjectsDataModels.js';
 
 /** The result of one user-initiated write, reported to the view so it can alert the user. */
 export type CloudProjectsWriteOutcome =
@@ -23,6 +23,10 @@ export type CloudProjectsWriteOutcome =
 	| { readonly kind: 'unknown' }
 	/** The data changed since it was read and was re-read; the user must review and retry. */
 	| { readonly kind: 'stale' }
+	/** The item was already resolved elsewhere and leaves the list. */
+	| { readonly kind: 'alreadyResolved' }
+	/** An answer for the item is already being sent. */
+	| { readonly kind: 'answering' }
 	| { readonly kind: 'failed'; readonly message: string };
 
 /**
@@ -54,7 +58,7 @@ export class CloudProjectsPendingWrites {
 
 /** Maps a write failure to the outcome a view presents. */
 export function toCloudProjectsWriteOutcome(error: unknown): CloudProjectsWriteOutcome {
-	if (isCloudProjectsPreconditionFailed(error)) {
+	if (isCloudProjectsPreconditionFailed(error) || isCloudProjectsSessionEtagConflict(error)) {
 		return { kind: 'stale' };
 	}
 	if (error instanceof CloudProjectsApiError) {

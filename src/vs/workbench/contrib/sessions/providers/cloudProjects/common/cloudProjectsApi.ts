@@ -87,7 +87,7 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 		);
 	}
 	if (envelope?.code === 'inbox_delivery_failed') {
-		return new CloudProjectsApiError(envelope.message, envelope.code, response.status, false);
+		return new CloudProjectsApiError(envelope.message, envelope.code, response.status, false, undefined, body);
 	}
 	return new CloudProjectsApiError(
 		envelope?.message ?? localize('cloudProjects.httpFailure', "Cloud Projects request failed with status {0}.", response.status),
@@ -95,6 +95,7 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 		response.status,
 		outcomeUnknown,
 		parseRetryAfterMs(response.headers.get('Retry-After')),
+		body,
 	);
 }
 

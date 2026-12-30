@@ -6,7 +6,8 @@
 import { URI } from '../../../../../../base/common/uri.js';
 import { getCloudProjectsCoordinatorResource } from './cloudProjectsChat.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
-import { ICloudProjectSessionSummary, isCloudProjectSessionRunning } from './cloudProjectsDataModels.js';
+import { localize } from '../../../../../../nls.js';
+import { ICloudProjectSessionSummary, isCloudProjectSessionRunning, normalizeCloudProjectSessionTitle } from './cloudProjectsDataModels.js';
 import { CloudProjectsViewModelBase, CloudProjectsWriteOutcome, toCloudProjectsWriteOutcome } from './cloudProjectsViewModelBase.js';
 
 export type CloudProjectsWorkersView = 'active' | 'archived';
@@ -63,7 +64,11 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 	}
 
 	rename(sessionId: string, title: string): Promise<CloudProjectsWriteOutcome> {
-		return this._write(`rename:${sessionId}:${title}`, commandId => this._provider.renameSession(sessionId, title, { commandId }));
+		const normalized = normalizeCloudProjectSessionTitle(title);
+		if (normalized === undefined) {
+			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.worker.invalidTitle', "A title has 1-200 characters.") });
+		}
+		return this._write(`rename:${sessionId}:${normalized}`, commandId => this._provider.renameSession(sessionId, normalized, { commandId }));
 	}
 
 	/** Archiving does not stop a running turn, so the provider cancels it first. */
@@ -71,8 +76,8 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		return this._write(`archive:${worker.sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
 	}
 
-	close(sessionId: string): Promise<CloudProjectsWriteOutcome> {
-		return this._write(`close:${sessionId}`, commandId => this._provider.closeSession(sessionId, { commandId }));
+	unarchive(sessionId: string): Promise<CloudProjectsWriteOutcome> {
+		return this._write(`unarchive:${sessionId}`, commandId => this._provider.unarchiveSession(sessionId, { commandId }));
 	}
 
 	private async _write(key: string, write: (commandId: string) => Promise<unknown>): Promise<CloudProjectsWriteOutcome> {

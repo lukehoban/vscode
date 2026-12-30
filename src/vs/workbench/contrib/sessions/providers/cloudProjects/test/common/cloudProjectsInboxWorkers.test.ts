@@ -7,6 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsDataProvider } from '../../common/cloudProjectsDataClient.js';
+import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, getCloudProjectInboxPermission, ICloudProjectInboxQuestion, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsInboxModel, getCloudProjectsInboxActionUrl } from '../../common/cloudProjectsInboxModel.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsPendingWrites } from '../../common/cloudProjectsViewModelBase.js';
@@ -22,7 +23,7 @@ function failing(provider: CloudProjectsMockDataClient, method: 'respondToInboxE
 				return typeof value === 'function' ? value.bind(target) : value;
 			}
 			return async (...args: unknown[]) => {
-				const options = args[2] as { commandId?: string } | undefined;
+				const options = args[3] as { commandId?: string } | undefined;
 				ids.push(options?.commandId);
 				if (remaining-- > 0) {
 					throw error;
@@ -50,7 +51,7 @@ suite('Cloud Projects inbox and workers', () => {
 	test('answering settles the item and refreshes the badge', async () => {
 		const model = store.add(new CloudProjectsInboxModel(new CloudProjectsMockDataClient(), 'project-aster'));
 		await model.refresh();
-		const outcome = await model.respond('inbox-question', 'editor');
+		const outcome = await model.respond(model.items[0], 'accept', { answers: createCloudProjectInboxSelectedAnswer('scheme', 'editor') });
 		assert.deepStrictEqual({ outcome, items: model.items.map(item => item.itemId), badge: model.openCount }, {
 			outcome: { kind: 'done' }, items: ['inbox-review'], badge: 1,
 		});
@@ -60,13 +61,15 @@ suite('Cloud Projects inbox and workers', () => {
 		const ids: (string | undefined)[] = [];
 		const unknown = failing(new CloudProjectsMockDataClient(), 'respondToInboxEntry', new CloudProjectsApiError('x', 'unknown_outcome', undefined, true), 1, ids);
 		const model = store.add(new CloudProjectsInboxModel(unknown, 'project-aster'));
-		const first = await model.respond('inbox-question', 'editor');
-		const second = await model.respond('inbox-question', 'editor');
+		await model.refresh();
+		const first = await model.respond(model.items[0], 'accept');
+		const second = await model.respond(model.items[0], 'accept');
 
 		const refusedIds: (string | undefined)[] = [];
 		const refused = store.add(new CloudProjectsInboxModel(failing(new CloudProjectsMockDataClient(), 'respondToInboxEntry', new CloudProjectsApiError('No.', 'inbox_delivery_failed', 503, false), 1, refusedIds), 'project-aster'));
-		const refusal = await refused.respond('inbox-question', 'editor');
-		await refused.respond('inbox-question', 'editor');
+		await refused.refresh();
+		const refusal = await refused.respond(refused.items[0], 'accept');
+		await refused.respond(refused.items[0], 'accept');
 
 		assert.deepStrictEqual({ first, second, sameId: ids[0] === ids[1], refusal, newId: refusedIds[0] !== refusedIds[1] }, {
 			first: { kind: 'unknown' }, second: { kind: 'done' }, sameId: true, refusal: { kind: 'refused', message: 'No.' }, newId: true,
@@ -111,5 +114,74 @@ suite('Cloud Projects inbox and workers', () => {
 	test('opening a worker targets its chat without sending anything', () => {
 		const model = store.add(new CloudProjectsWorkersModel(new CloudProjectsMockDataClient(), 'session-coordinator'));
 		assert.strictEqual(model.getChatResource({ sessionId: 'session-review' }).path.endsWith('session-review'), true);
+	});
+
+	test('several questions of mixed kinds are all answered; required ones must be present and optional ones are skipped', () => {
+		const choices = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
+		const base = { title: undefined, text: 'q', multiple: false, choices: [] };
+		const questions: ICloudProjectInboxQuestion[] = [
+			{ ...base, id: 'one', kind: 'single-select', required: true, choices },
+			{ ...base, id: 'many', kind: 'multi-select', required: true, choices, multiple: true },
+			{ ...base, id: 'note', kind: 'text', required: false },
+			{ ...base, id: 'count', kind: 'integer', required: true },
+			{ ...base, id: 'flag', kind: 'boolean', required: true },
+			{ ...base, id: 'odd', kind: 'unknown', required: false },
+		];
+		const complete = buildCloudProjectInboxAnswers(questions, { one: 'a', many: ['a', 'b', 'zzz'], count: 3, flag: false });
+		const incomplete = buildCloudProjectInboxAnswers(questions, { one: 'nope', many: [], count: 1.5 });
+		assert.deepStrictEqual({ complete, incomplete: incomplete.missing, none: buildCloudProjectInboxAnswers([], {}) }, {
+			complete: {
+				missing: [], answers: {
+					one: { state: 'submitted', value: { kind: 'selected', value: 'a' } },
+					many: { state: 'submitted', value: { kind: 'selected-many', value: ['a', 'b'] } },
+					note: { state: 'skipped' },
+					count: { state: 'submitted', value: { kind: 'number', value: 3 } },
+					flag: { state: 'submitted', value: { kind: 'boolean', value: false } },
+					odd: { state: 'skipped' },
+				},
+			},
+			incomplete: ['one', 'many', 'count', 'flag'], none: { missing: [] },
+		});
+	});
+
+	test('answering with a required question missing sends nothing', async () => {
+		const model = store.add(new CloudProjectsInboxModel(new CloudProjectsMockDataClient(), 'project-aster'));
+		await model.refresh();
+		const outcome = await model.answer(model.items[0], {});
+		assert.strictEqual(outcome.kind, 'failed');
+		assert.strictEqual((await model.answer(model.items[0], { scheme: 'editor' })).kind, 'done');
+	});
+
+	test('a permission can be allowed only when its whole request text is available', () => {
+		const make = (message: string | undefined) => parseCloudProjectInboxEntry({ id: 'p', kind: 'question', state: 'open', origin: { kind: 'session', sessionId: 's', requestKind: 'permission' }, elicitation: { kind: 'inputRequest', request: { id: 'r', ...(message === undefined ? {} : { message }), questions: [] } } })!;
+		assert.deepStrictEqual([make('Run npm test'), make(undefined), make('   '), make('x'.repeat(30_000))].map(item => getCloudProjectInboxPermission(item).canAllow), [true, false, false, false]);
+		assert.strictEqual(getCloudProjectInboxPermission(parseCloudProjectInboxEntry({ id: 'q', kind: 'question', state: 'open' })!).isPermission, false);
+	});
+
+	test('a refusal that carries the current item replaces the stale one and maps to a specific outcome', async () => {
+		const provider = new CloudProjectsMockDataClient();
+		const refuse = (code: string, body: unknown) => new Proxy(provider, {
+			get: (target, property, receiver) => property === 'respondToInboxEntry'
+				? async () => { throw new CloudProjectsApiError('x', code, 409, false, undefined, body); }
+				: Reflect.get(target, property, receiver).bind?.(target) ?? Reflect.get(target, property, receiver),
+		});
+		const model = store.add(new CloudProjectsInboxModel(refuse('inbox_request_stale', { error: { code: 'inbox_request_stale' }, item: { id: 'inbox-question', kind: 'question', state: 'open', title: 'Newer title', elicitation: { request: { id: 'request-2', questions: [] } } } }), 'project-aster'));
+		await model.refresh();
+		const stale = await model.respond(model.items[0], 'decline');
+		const title = model.items[0].title;
+		const resolved = await store.add(new CloudProjectsInboxModel(refuse('inbox_item_resolved', undefined), 'project-aster')).respond((await provider.listInboxEntries('project-aster', 'open')).items[0], 'decline');
+		assert.deepStrictEqual({ stale, title, resolved }, { stale: { kind: 'stale' }, title: 'Newer title', resolved: { kind: 'alreadyResolved' } });
+	});
+
+	test('the open list is not reported empty when more pages remain', async () => {
+		const provider = new CloudProjectsMockDataClient();
+		const paged = new Proxy(provider, {
+			get: (target, property, receiver) => property === 'listInboxEntries'
+				? async () => ({ items: [], nextCursor: 'more' })
+				: Reflect.get(target, property, receiver).bind?.(target) ?? Reflect.get(target, property, receiver),
+		});
+		const model = store.add(new CloudProjectsInboxModel(paged, 'project-aster'));
+		await model.refresh();
+		assert.deepStrictEqual({ items: model.items.length, hasMore: model.hasMore }, { items: 0, hasMore: true });
 	});
 });
