@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { buildCloudProjectConclusionsFilter, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
 import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -84,6 +84,16 @@ suite('Cloud Projects automations', () => {
 		const odd = { kind: 'event' as const, event: 'issues.opened', filters: { itemLabels: [['a,b']] } };
 		const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'd', projectId: 'p', input: { name: 'Weekly', prompt: 'x', repositoryId: '7', enabled: true, triggers: [odd] } });
 		assert.deepStrictEqual({ text: describeCloudProjectTrigger(odd), sent: JSON.stringify(body).includes('"itemLabels":[["a,b"]]') }, { text: 'issues.opened (other item label rules)', sent: true });
+	});
+
+	test('schedules are described in UTC and the sample dates follow the clock', async () => {
+		const mock = new CloudProjectAutomationsMock(() => Date.UTC(2031, 4, 14, 12));
+		const [automation] = (await mock.listAutomations(['981234'])).automations;
+		assert.deepStrictEqual({
+			text: describeCloudProjectCron('0 9 * * 1').endsWith('(UTC)'),
+			invalid: describeCloudProjectCron('nonsense'),
+			lastRun: automation.lastRun?.createdAt,
+		}, { text: true, invalid: 'nonsense', lastRun: '2031-05-12T09:00:00.000Z' });
 	});
 
 	test('lists are compared item by item', () => {
