@@ -171,7 +171,14 @@ export interface ICloudProjectOutput {
 	readonly action?: string;
 	readonly text: string;
 	readonly createdAt?: string;
+	/** The session that reported the output. */
 	readonly sessionId?: string;
+	/** The repository the output belongs to, resolved from the project's repositories when the service only sent its id. */
+	readonly repositoryId?: string;
+	readonly repository?: string;
+	/** The file or automation the output is about, when the service says so. */
+	readonly artifact?: { readonly name: string; readonly tag?: string };
+	readonly automation?: { readonly name?: string; readonly id?: string };
 	/** Only GitHub links survive parsing. */
 	readonly links: readonly ICloudProjectLink[];
 }
@@ -253,6 +260,43 @@ function describeOutput(kind: string, action: string | undefined, url: string | 
 	return action ? localize('cloudProjects.output.labelWithAction', "{0} {1}", label, getKnownActionVerb(action) ?? action) : label;
 }
 
+/** The number in a GitHub issue or pull request address. */
+function getNumberFromUrl(url: string | undefined): number | undefined {
+	const match = url ? /\/(?:pull|issues)\/(?<number>\d+)(?:[/?#]|$)/u.exec(url) : undefined;
+	return match?.groups ? Number(match.groups.number) : undefined;
+}
+
+function parseOutputArtifact(value: unknown): ICloudProjectOutput['artifact'] {
+	const record = asRecord(value);
+	const name = typeof value === 'string' ? title(value) : title(record?.name);
+	return name ? { name, tag: title(record?.tag) } : undefined;
+}
+
+function parseOutputAutomation(value: unknown): ICloudProjectOutput['automation'] {
+	const record = asRecord(value);
+	const name = typeof value === 'string' ? title(value) : title(record?.name ?? record?.title);
+	const id = title(record?.automationId ?? record?.id);
+	return name || id ? { name, id } : undefined;
+}
+
+/** What an output is about when it has no title, such as "Report notes.md" or "Automation Weekly review". */
+function describeOutputSubject(artifact: ICloudProjectOutput['artifact'], automation: ICloudProjectOutput['automation']): string | undefined {
+	if (artifact) {
+		return localize('cloudProjects.output.artifact', "File {0}", artifact.name);
+	}
+	return automation?.name ? localize('cloudProjects.output.automation', "Automation {0}", automation.name) : undefined;
+}
+
+/** The place of an output on GitHub, such as "octo/aster-editor#42". */
+export function describeCloudProjectOutputSource(output: Pick<ICloudProjectOutput, 'repository' | 'links'>): string | undefined {
+	const link = output.links[0];
+	const repository = link?.repository ?? output.repository;
+	if (!repository) {
+		return undefined;
+	}
+	return link?.number !== undefined ? localize('cloudProjects.output.source', "{0}#{1}", repository, link.number) : repository;
+}
+
 export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | undefined {
 	const record = asRecord(value);
 	if (!record) {
@@ -267,14 +311,21 @@ export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | u
 	const kind = title(record.kind) ?? 'unknown';
 	const url = sanitizeGitHubUrl(record.url);
 	const action = title(record.action);
-	const links: ICloudProjectLink[] = url ? [{ kind, url, title: title(record.title), number: num(record.number), repository: title(record.repository) }] : [];
+	const repository = title(record.repository);
+	const artifact = parseOutputArtifact(record.artifact);
+	const automation = parseOutputAutomation(record.automation);
+	const links: ICloudProjectLink[] = url ? [{ kind, url, title: title(record.title), number: num(record.number) ?? getNumberFromUrl(url), repository }] : [];
 	return {
 		id,
 		kind,
 		action,
-		text: sanitizeCloudProjectsText(asString(record.title) ?? asString(record.summary) ?? asString(record.text) ?? describeOutput(kind, action, url), maxTextLength),
+		text: sanitizeCloudProjectsText(asString(record.title) ?? asString(record.summary) ?? asString(record.text) ?? describeOutputSubject(artifact, automation) ?? describeOutput(kind, action, url), maxTextLength),
 		createdAt,
-		sessionId: title(record.reportedBySessionId ?? record.sessionId ?? record.sourceSessionId),
+		sessionId: title(record.reportedBySessionId),
+		repositoryId: asRepositoryId(record.repositoryId),
+		repository,
+		artifact,
+		automation,
 		links,
 	};
 }
@@ -366,9 +417,9 @@ export interface ICloudProjectArtifact {
 	readonly size?: number;
 	/** The limit a missing file exceeded. */
 	readonly maxBytes?: number;
-	readonly path?: string;
 	readonly createdAt?: string;
 	readonly updatedAt?: string;
+	/** The session that reported or saved the file. */
 	readonly sessionId?: string;
 }
 
@@ -392,10 +443,9 @@ function parseArtifactRow(value: unknown, pageTag: string | undefined, state: IC
 		reason: title(record.reason),
 		size: num(record.size),
 		maxBytes: num(record.maxBytes),
-		path: title(record.path),
 		createdAt: title(record.createdAt) ?? title(record.reportedAt),
 		updatedAt: title(record.updatedAt),
-		sessionId: title(record.sourceSessionId ?? record.sessionId),
+		sessionId: title(record.reportedBySessionId ?? record.sourceSessionId),
 	};
 }
 

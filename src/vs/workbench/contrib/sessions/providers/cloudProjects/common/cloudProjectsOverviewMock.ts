@@ -17,30 +17,30 @@ import {
 	ICloudProjectOutputCounts,
 	ICloudProjectOutputsPage,
 	ICloudProjectState,
+	parseCloudProjectArtifactPage,
+	parseCloudProjectOutput,
 } from './cloudProjectsOverviewTypes.js';
 import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 
+/** The sample records use the field names the service sends, and go through the same parsers. */
 function createOutputs(ago: (minutes: number) => string): readonly ICloudProjectOutput[] {
 	return [
-		{ id: 'output-1', kind: 'worker', text: 'A review worker started.', sessionId: 'session-review', createdAt: ago(50), links: [] },
-		{
-			id: 'output-2', kind: 'pullRequest', text: 'The test worker opened a pull request.', sessionId: 'session-tests', createdAt: ago(40),
-			links: [{ kind: 'pullRequest', url: 'https://github.com/octo/aster-editor/pull/42', title: 'Improve keyboard navigation', number: 42, repository: 'octo/aster-editor' }],
-		},
-		{
-			id: 'output-3', kind: 'issue', text: 'A related issue was linked.', createdAt: ago(30),
-			links: [{ kind: 'issue', url: 'https://github.com/octo/aster-editor/issues/7', title: 'Focus is lost after closing the panel', number: 7, repository: 'octo/aster-editor' }],
-		},
-	];
+		{ outputId: 'output-1', kind: 'worker', action: 'started', reportedBySessionId: 'session-review', repositoryId: '981234', reportedAt: ago(50) },
+		{ outputId: 'output-2', kind: 'pullRequest', action: 'opened', title: 'Improve keyboard navigation', url: 'https://github.com/octo/aster-editor/pull/42', reportedBySessionId: 'session-tests', repositoryId: '981234', reportedAt: ago(40) },
+		{ outputId: 'output-3', kind: 'issue', action: 'created', title: 'Focus is lost after closing the panel', url: 'https://github.com/octo/aster-editor/issues/7', repositoryId: '981234', reportedAt: ago(30) },
+		{ outputId: 'output-4', kind: 'artifact', action: 'created', artifact: { tag: 'review', name: 'accessibility-report.md' }, reportedBySessionId: 'session-review', repositoryId: '981235', reportedAt: ago(25) },
+	].flatMap(record => parseCloudProjectOutput(record) ?? []);
 }
 
 function createArtifactFiles(ago: (minutes: number) => string): ReadonlyArray<ICloudProjectArtifact & { readonly body: string }> {
-	return [
-		{ tag: 'review', state: 'saved' as const, name: 'accessibility-report.md', createdAt: ago(30), sessionId: 'session-review', body: '# Accessibility report\n\nAll panels are reachable by keyboard.\n' },
-		{ tag: 'review', state: 'saved' as const, name: 'notes.html', createdAt: ago(25), body: '<h1>Notes</h1><script>alert(1)</script>' },
-		{ tag: 'review', state: 'saved' as const, name: 'diagram.svg', createdAt: ago(20), body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
-		{ tag: 'review', state: 'missing' as const, name: 'recording.bin', reason: 'too_large', maxBytes: 8 * 1024 * 1024, createdAt: ago(15), body: '' },
+	const files = [
+		{ name: 'accessibility-report.md', reportedBySessionId: 'session-review', reportedAt: ago(30), body: '# Accessibility report\n\nAll panels are reachable by keyboard.\n' },
+		{ name: 'notes.html', createdAt: ago(25), body: '<h1>Notes</h1><script>alert(1)</script>' },
+		{ name: 'diagram.svg', createdAt: ago(20), body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
 	];
+	const parsed = parseCloudProjectArtifactPage({ tag: 'review', artifacts: files.filter(file => file.createdAt).map(({ body, ...file }) => file), reported: files.filter(file => file.reportedAt).map(({ body, ...file }) => ({ ...file, tag: 'review' })), missing: [{ name: 'recording.bin', reason: 'too_large', maxBytes: 8 * 1024 * 1024, createdAt: ago(15) }] }).items;
+	const order = (artifact: ICloudProjectArtifact) => files.findIndex(file => file.name === artifact.name);
+	return parsed.map(artifact => ({ ...artifact, body: files.find(file => file.name === artifact.name)?.body ?? '' })).sort((a, b) => (order(a) < 0 ? files.length : order(a)) - (order(b) < 0 ? files.length : order(b)));
 }
 
 /** Deterministic sample data for developing and testing the Overview and Library without the service. */

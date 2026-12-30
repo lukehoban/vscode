@@ -9,11 +9,13 @@ import { ICloudProject } from '../../common/cloudProjects.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { CloudProjectOverviewClient, ICloudProjectOverviewProvider } from '../../common/cloudProjectsOverviewClient.js';
+import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock.js';
 import { CloudProjectsLibraryModel, CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
 import {
 	CLOUD_PROJECTS_MAX_ARTIFACT_BYTES,
 	classifyCloudProjectArtifact,
+	describeCloudProjectOutputSource,
 	CloudProjectArtifactPresentation,
 	createCloudProjectArtifactContent,
 	ICloudProjectOutput,
@@ -74,8 +76,8 @@ suite('Cloud Projects overview and library', () => {
 				nothing: { items: [], nextCursor: undefined },
 				mixed: {
 					items: [
-						{ id: 'a', kind: 'unknown', action: undefined, text: 'One', createdAt: undefined, sessionId: undefined, links: [] },
-						{ id: 'b', kind: 'pullRequest', action: undefined, text: 'Pull request #1', createdAt: undefined, sessionId: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: undefined, repository: undefined }] },
+						{ id: 'a', kind: 'unknown', action: undefined, text: 'One', createdAt: undefined, sessionId: undefined, repositoryId: undefined, repository: undefined, artifact: undefined, automation: undefined, links: [] },
+						{ id: 'b', kind: 'pullRequest', action: undefined, text: 'Pull request #1', createdAt: undefined, sessionId: undefined, repositoryId: undefined, repository: undefined, artifact: undefined, automation: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: 1, repository: undefined }] },
 					],
 					nextCursor: 'n',
 					partial: true,
@@ -86,7 +88,7 @@ suite('Cloud Projects overview and library', () => {
 		test('an artifacts page takes its tag from the top level, lists reported and missing files, and pages on cursor', () => {
 			const page = parseCloudProjectArtifactPage({
 				tag: 'run-1', cursor: 'next',
-				artifacts: [{ name: 'a.md', sourceSessionId: 's1', path: '/x/a.md', size: 3, etag: '"e1"', createdAt: 'c', updatedAt: 'u' }, { size: 1 }],
+				artifacts: [{ name: 'a.md', sourceSessionId: 's1', size: 3, etag: '"e1"', createdAt: 'c', updatedAt: 'u' }, { size: 1 }],
 				reported: [{ tag: 'other', name: 'r.txt', size: 2, etag: 'e2', updatedAt: 'u', reportedAt: 'r' }, { name: 'no-tag' }],
 				missing: [{ name: 'big.bin', path: '/x/big.bin', size: 9, maxBytes: 5, reason: 'too_large' }],
 			});
@@ -134,7 +136,7 @@ suite('Cloud Projects overview and library', () => {
 		test('output rows read the service field names, build a label without a title, and keep rows without an id', () => {
 			const page = parseCloudProjectOutputsPage({ items: [
 				{ id: 'o1', reportedAt: '2025-01-01T00:00:00Z', reportedBySessionId: 's1', kind: 'pullRequest', action: 'opened', url: 'https://github.com/o/r/pull/18' },
-				{ id: 'o2', createdAt: 'old', sessionId: 's2', kind: 'issue', title: 'Titled' },
+				{ id: 'o2', createdAt: 'old', reportedBySessionId: 's2', kind: 'issue', title: 'Titled' },
 				{ reportedAt: 't', kind: 'pullRequest', action: 'merged', url: 'https://github.com/o/r/pull/19' },
 			] });
 			assert.deepStrictEqual(page.items.map(item => [item.id, item.text, item.createdAt, item.sessionId]), [
@@ -142,6 +144,35 @@ suite('Cloud Projects overview and library', () => {
 				['o2', 'Titled', 'old', 's2'],
 				['https://github.com/o/r/pull/19@t', 'Pull request #19 merged', 't', undefined],
 			]);
+		});
+
+		test('live output fields: the repository comes from its id, the number from the address, and files and automations label untitled rows', async () => {
+			const records = [
+				{ outputId: 'o1', kind: 'pullRequest', action: 'opened', url: 'https://github.com/octo/aster-editor/pull/42', repositoryId: 7, verification: { state: 'ok' } },
+				{ outputId: 'o2', kind: 'artifact', artifact: { tag: 't', name: 'report.md' }, repositoryId: '8' },
+				{ outputId: 'o3', kind: 'automationRun', automation: { automationId: 'a1', name: 'Weekly review' }, repositoryId: '9' },
+				{ outputId: 'o4', kind: 'artifact', artifact: {}, automation: 'x' },
+			];
+			const model = store.add(new CloudProjectsOverviewModel(provider({ async listOutputs() { return parseCloudProjectOutputsPage({ items: records }); } }), project({ repositories: { mode: 'selected', repositories: [{ repositoryId: '7', fullName: 'octo/aster-editor' }, { repositoryId: '8', fullName: 'octo/docs' }] } })));
+			await model.refresh();
+			assert.deepStrictEqual(model.items.map(item => [item.text, item.repository, describeCloudProjectOutputSource(item), item.links[0]?.number]), [
+				['Pull request #42 opened', 'octo/aster-editor', 'octo/aster-editor#42', 42],
+				['File report.md', 'octo/docs', 'octo/docs', undefined],
+				['Automation Weekly review', undefined, undefined, undefined],
+				['Automation x', undefined, undefined, undefined],
+			]);
+		});
+
+		test('a reported artifact names its reporting session, and a missing date stays empty', () => {
+			const [reported, saved] = [...parseCloudProjectArtifactPage({ tag: 't', artifacts: [{ name: 'b.md' }], reported: [{ tag: 't', name: 'a.md', reportedBySessionId: 's9', reportedAt: '2025-01-01T00:00:00Z' }] }).items].sort((a, b) => a.name.localeCompare(b.name));
+			assert.deepStrictEqual([reported.sessionId, reported.createdAt, saved.sessionId, saved.createdAt], ['s9', '2025-01-01T00:00:00Z', undefined, undefined]);
+		});
+
+		test('the mock uses the live field names', async () => {
+			const mock = new CloudProjectOverviewMock(() => Date.parse('2030-01-01T00:00:00Z'));
+			const { items } = await mock.listOutputs('p');
+			const files = await mock.listArtifacts('p');
+			assert.deepStrictEqual({ repositories: items.map(item => item.repositoryId), reporters: files.items.map(file => file.sessionId) }, { repositories: ['981234', '981234', '981234', '981235'], reporters: ['session-review', undefined, undefined, undefined] });
 		});
 
 		test('the digest fingerprint ignores the window and observation time', () => {
@@ -196,7 +227,7 @@ suite('Cloud Projects overview and library', () => {
 		test('the mock previews text and treats SVG as a download', async () => {
 			const mock = new CloudProjectOverviewMock();
 			const { items } = await mock.listArtifacts('p');
-			const presentations = await Promise.all(items.filter(item => item.state === 'saved').map(async item => (await mock.downloadArtifact(item)).presentation));
+			const presentations = await Promise.all(items.filter(item => item.state !== 'missing').map(async item => (await mock.downloadArtifact(item)).presentation));
 			assert.deepStrictEqual(presentations, [CloudProjectArtifactPresentation.Markdown, CloudProjectArtifactPresentation.HtmlSource, CloudProjectArtifactPresentation.Download]);
 		});
 	});
@@ -305,6 +336,27 @@ suite('Cloud Projects overview and library', () => {
 			const model = store.add(new CloudProjectsOverviewModel(provider({ async markLooked(projectId) { looked.push(projectId); } }), project()));
 			await model.refresh();
 			assert.deepStrictEqual(looked, ['project-1']);
+		});
+
+		test('looking is sent once per open, even when the list is refreshed or retried, and a failure is silent', async () => {
+			let looked = 0;
+			const model = store.add(new CloudProjectsOverviewModel(provider({ async markLooked() { looked++; throw new Error('boom'); } }), project()));
+			await model.refresh();
+			await model.refresh();
+			await model.retryAutomations();
+			assert.deepStrictEqual({ looked, status: model.status }, { looked: 1, status: CloudProjectsListStatus.Ready });
+		});
+
+		test('retrying the automations reads only them', async () => {
+			let fail = true;
+			let outputReads = 0;
+			const automations = Object.assign(new CloudProjectAutomationsMock(), { listAutomations: (ids: readonly string[]) => fail ? Promise.reject(new Error('no')) : new CloudProjectAutomationsMock().listAutomations(ids) });
+			const model = store.add(new CloudProjectsOverviewModel(provider({ async listOutputs() { outputReads++; return { items: [], partial: false }; } }), project(), automations));
+			await model.refresh();
+			const failed = model.automationsFailed;
+			fail = false;
+			await model.retryAutomations();
+			assert.deepStrictEqual({ failed, now: model.automationsFailed, loaded: model.automations !== undefined, outputReads }, { failed: true, now: false, loaded: true, outputReads: 1 });
 		});
 
 		test('a failing summary does not fail the list', async () => {
