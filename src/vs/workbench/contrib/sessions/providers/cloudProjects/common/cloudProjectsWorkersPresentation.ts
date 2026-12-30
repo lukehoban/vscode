@@ -177,3 +177,9 @@ export function describeCloudProjectsArchiveFinishedResult(result: ICloudProject
 	}
 	return parts.join(' ');
 }
+
+/** The title of the tab that opens a conversation: the worker's own name when it is known, else the project's. */
+export function getCloudProjectSessionTabTitle(workerTitle: string | undefined, projectName: string): string {
+	const name = workerTitle?.replace(/\s+/gu, ' ').trim();
+	return name || projectName;
+}

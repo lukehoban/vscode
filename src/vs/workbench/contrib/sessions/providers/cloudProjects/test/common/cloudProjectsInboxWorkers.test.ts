@@ -181,6 +181,12 @@ suite('Cloud Projects inbox and workers', () => {
 			assert.deepStrictEqual({ archived, skipped: result.skipped }, { archived: ['solo'], skipped: ['parent'] });
 		});
 
+		test('a child archived with its parent is neither skipped nor counted again', async () => {
+			const { model, archived } = create([[session('parent', 'completed'), session('child', 'completed', { parentSessionId: 'parent' })], [session('other', 'completed')]]);
+			const result = await model.archiveFinished(['parent', 'child']);
+			assert.deepStrictEqual({ archived, count: result.archived, skipped: result.skipped }, { archived: ['parent'], count: 1, skipped: [] });
+		});
+
 		test('the message separates archived, skipped and failed with singular forms', () => {
 			assert.deepStrictEqual([
 				describeCloudProjectsArchiveFinishedResult({ readFailed: false, archived: 1, skipped: ['a'], failed: [] }),

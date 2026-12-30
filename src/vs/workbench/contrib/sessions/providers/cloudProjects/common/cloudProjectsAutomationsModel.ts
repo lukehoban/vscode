@@ -351,6 +351,22 @@ export function shouldRestoreFocusAfterMenu(actionRan: boolean, focusIsLost: boo
 	return !actionRan || focusIsLost;
 }
 
+/** The label of an output: its title, else its kind in plain words, else a generic word. Never blank. */
+export function getCloudProjectRunOutputLabel(output: ICloudProjectAutomationRunOutput): string {
+	const title = output.title.trim();
+	if (title) {
+		return title;
+	}
+	switch (output.kind) {
+		case 'pull_request': return localize('cloudProjects.automations.outputs.kind.pullRequest', "Pull Request");
+		case 'issue': return localize('cloudProjects.automations.outputs.kind.issue', "Issue");
+		case 'comment': return localize('cloudProjects.automations.outputs.kind.comment', "Comment");
+		case 'commit': return localize('cloudProjects.automations.outputs.kind.commit', "Commit");
+		case 'branch': return localize('cloudProjects.automations.outputs.kind.branch', "Branch");
+		default: return localize('cloudProjects.automations.outputs.kind.output', "Output");
+	}
+}
+
 export type CloudProjectAutomationRunOutputsState =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'error'; readonly message: string }
@@ -409,6 +425,7 @@ export class CloudProjectAutomationsModel extends Disposable {
 	private _generation = 0;
 	private readonly _history = new Map<string, CloudProjectAutomationHistoryState>();
 	private readonly _runOutputs = new Map<string, CloudProjectAutomationRunOutputsState>();
+	private readonly _runOutputsGeneration = new Map<string, number>();
 	private readonly _insights = new Map<string, CloudProjectAutomationInsightsState>();
 	private readonly _credentials = new Map<string, CloudProjectAutomationCredentialsState>();
 	private readonly _revisions = new Map<string, CloudProjectAutomationRevisionsState>();
@@ -483,6 +500,8 @@ export class CloudProjectAutomationsModel extends Disposable {
 		if (!this._provider.getRunOutputs) {
 			return;
 		}
+		const generation = (this._runOutputsGeneration.get(run.runId) ?? 0) + 1;
+		this._runOutputsGeneration.set(run.runId, generation);
 		this._runOutputs.set(run.runId, { kind: 'loading' });
 		this._onDidChange.fire();
 		let next: CloudProjectAutomationRunOutputsState;
@@ -491,7 +510,8 @@ export class CloudProjectAutomationsModel extends Disposable {
 		} catch (error) {
 			next = { kind: 'error', message: errorMessage(error) };
 		}
-		if (!this._store.isDisposed) {
+		// Only the latest load of a run may answer.
+		if (!this._store.isDisposed && this._runOutputsGeneration.get(run.runId) === generation) {
 			this._runOutputs.set(run.runId, next);
 			this._onDidChange.fire();
 		}

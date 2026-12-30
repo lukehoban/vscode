@@ -28,7 +28,7 @@ import { getRecentCloudProjects, ICloudProjectsPinState, sortPinnedCloudProjects
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
-import { describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { CloudProjectRowActionId, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { describeCloudProjectWorkerStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
@@ -46,7 +46,7 @@ interface IMessageElement {
 	readonly id: string;
 	readonly text: string;
 	readonly icon?: ThemeIcon;
-	readonly action?: { readonly label: string; readonly run: () => void };
+	readonly action?: { readonly id?: CloudProjectRowActionId; readonly label: string; readonly run: () => void };
 }
 
 interface IGroupElement {
@@ -161,7 +161,7 @@ interface IPresentation {
 function getPresentation(element: CloudProjectsTreeElement): IPresentation {
 	switch (element.type) {
 		case 'message':
-			return { icon: element.icon ?? Codicon.info, label: element.text, dimmed: true, ariaLabel: joinCloudProjectAriaLabel(element.text, describeCloudProjectRowAction(element.action?.label)) };
+			return { icon: element.icon ?? Codicon.info, label: element.text, dimmed: true, ariaLabel: joinCloudProjectAriaLabel(element.text, describeCloudProjectRowAction(element.action?.id)) };
 		case 'group':
 			return { icon: element.shared ? Codicon.organization : Codicon.folderLibrary, label: element.label };
 		case 'project': {
@@ -212,7 +212,7 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 				if (element.shared) {
 					const projects = state.shared.map<IProjectElement>(project => ({ type: 'project', id: `shared/${project.projectId}`, project, shared: true }));
 					return state.sharedUnavailable
-						? [...projects, { type: 'message', id: 'shared/unavailable', icon: Codicon.warning, text: localize('cloudProjects.sharedUnavailable', "Shared projects couldn't be loaded."), action: { label: localize('cloudProjects.retry', "Retry"), run: this.retry } }]
+						? [...projects, { type: 'message', id: 'shared/unavailable', icon: Codicon.warning, text: localize('cloudProjects.sharedUnavailable', "Shared projects couldn't be loaded."), action: { id: 'retry', label: localize('cloudProjects.retry', "Retry"), run: this.retry } }]
 						: projects;
 				}
 				if (element.id === 'recent') {
@@ -249,7 +249,7 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 	}
 
 	private _getRootChildren(): CloudProjectsTreeElement[] {
-		const retryAction = { label: localize('cloudProjects.retry', "Retry"), run: this.retry };
+		const retryAction = { id: 'retry' as const, label: localize('cloudProjects.retry', "Retry"), run: this.retry };
 		const state = this.service.model.state;
 		switch (state.kind) {
 			case 'loading':
@@ -272,7 +272,7 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 				} else {
 					elements.push({
 						type: 'message', id: 'empty', text: localize('cloudProjects.empty', "You don't have any projects yet."),
-						action: state.writable ? { label: localize('cloudProjects.create', "Create Project"), run: this.createProject } : undefined,
+						action: state.writable ? { id: 'createProject', label: localize('cloudProjects.create', "Create Project"), run: this.createProject } : undefined,
 					});
 				}
 				if (state.shared.length || state.sharedUnavailable) {
@@ -383,7 +383,7 @@ export class CloudProjectsViewPane extends ViewPane {
 				break;
 			}
 			case 'worker':
-				this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.worker.sessionId });
+				this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.worker.sessionId, title: element.worker.title });
 				break;
 			case 'inbox':
 				this.cloudProjectsService.sections.find(section => section.id === CLOUD_PROJECTS_INBOX_SECTION_ID)?.open(element.project);

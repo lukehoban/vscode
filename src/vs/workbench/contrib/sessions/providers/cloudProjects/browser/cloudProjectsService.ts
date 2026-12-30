@@ -43,6 +43,8 @@ export interface ICloudProjectSessionOpenRequest {
 	readonly sessionId: string;
 	/** Whether the session is the conversation of a project shared with the user, in which case `sessionId` is the project. */
 	readonly shared?: boolean;
+	/** The worker's own name, used as the tab title when it is known. */
+	readonly title?: string;
 }
 
 export const ICloudProjectsService = createDecorator<ICloudProjectsService>('cloudProjectsService');

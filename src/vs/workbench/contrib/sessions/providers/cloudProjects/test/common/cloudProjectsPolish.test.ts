@@ -14,6 +14,9 @@ import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, g
 import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
 import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
+import { CloudProjectsMockChatBackend } from '../../common/cloudProjectsChatMock.js';
+import { CloudProjectsCommandKind } from '../../common/cloudProjectsChat.js';
+import { getCloudProjectSessionTabTitle } from '../../common/cloudProjectsWorkersPresentation.js';
 import { describeCloudProjectFilesLoaded, describeCloudProjectPreviewLabel, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../common/cloudProjectsAccessibility.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
 
@@ -236,11 +239,10 @@ suite('Cloud Projects wording and chart', () => {
 			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(1)),
 			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(3)),
 			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(0)),
-			joinCloudProjectAriaLabel('Could not load', describeCloudProjectRowAction('Retry')),
-			describeCloudProjectRowAction('Create Project'),
-			describeCloudProjectRowAction('Something Else'),
+			joinCloudProjectAriaLabel('Could not load', describeCloudProjectRowAction('retry')),
+			describeCloudProjectRowAction('createProject'),
 			describeCloudProjectRowAction(undefined),
-		], ['Aster, Stopped', 'Aster', 'Inbox, 1 item needs attention', 'Inbox, 3 items need attention', 'Inbox', 'Could not load, press Enter to retry', 'press Enter to create a project', 'press Enter to run the action', undefined]);
+		], ['Aster, Stopped', 'Aster', 'Inbox, 1 item needs attention', 'Inbox, 3 items need attention', 'Inbox', 'Could not load, press Enter to retry', 'press Enter to create a project', undefined]);
 	});
 
 	test('the library names its preview and announces more files only when they were added', () => {
@@ -252,5 +254,25 @@ suite('Cloud Projects wording and chart', () => {
 			describeCloudProjectFilesLoaded(5, 6),
 			describeCloudProjectFilesLoaded(5, 15),
 		], ['Preview of notes.md', 'Preview', undefined, undefined, '1 more file loaded', '10 more files loaded']);
+	});
+
+	test('a worker tab is named after the worker when its name is known', () => {
+		assert.deepStrictEqual([
+			getCloudProjectSessionTabTitle('Review worker', 'Aster'),
+			getCloudProjectSessionTabTitle('  Review \n worker ', 'Aster'),
+			getCloudProjectSessionTabTitle(undefined, 'Aster'),
+			getCloudProjectSessionTabTitle('   ', 'Aster'),
+		], ['Review worker', 'Review worker', 'Aster', 'Aster']);
+	});
+
+	test('the sample coordinator answers a sent message after a delay, labelled as a sample', async () => {
+		let now = 1_000_000;
+		const backend = new CloudProjectsMockChatBackend(() => now);
+		const replies = async () => (await backend.getSnapshot('session-coordinator'))!.session.messages.filter(message => message.id.startsWith('sample-reply-')).map(message => [message.id, message.role, message.text]);
+		await backend.sendCommand('session-coordinator', { commandId: 'c1', kind: CloudProjectsCommandKind.Send, payload: { text: 'Hello' } });
+		await backend.sendCommand('session-coordinator', { commandId: 'c2', kind: CloudProjectsCommandKind.Cancel, payload: {} });
+		const before = await replies();
+		now += 2000;
+		assert.deepStrictEqual([before, await replies()], [[], [['sample-reply-c1', 'assistant', 'This is a sample reply. The coordinator isn\'t connected, so nothing was sent.']]]);
 	});
 });
