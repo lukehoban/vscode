@@ -1,0 +1,152 @@
+name: Cloud Projects CI
+
+on:
+  pull_request:
+    branches:
+      - cloud-projects
+  push:
+    branches:
+      - cloud-projects
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-projects-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: Client Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Typecheck client
+        run: pnpm run typecheck-client
+
+  layers:
+    name: Valid Layers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Check layers
+        run: pnpm run valid-layers-check
+
+  lint:
+    name: Changed-File Hygiene and Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Check hygiene and changed TypeScript files
+        env:
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          BASE_SHA="$EVENT_BASE_SHA"
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "Event base '$BASE_SHA' is unavailable; comparing with the merge base of origin/main."
+            git fetch --no-tags origin main
+            BASE_SHA="$(git merge-base HEAD origin/main)"
+          fi
+
+          pnpm run gulp hygiene --changed-since "$BASE_SHA"
+
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$GITHUB_SHA" -- '*.ts' '*.tsx')
+          if ((${#files[@]})); then
+            pnpm exec eslint "${files[@]}"
+            pnpm run oxlint "${files[@]}"
+          else
+            echo "No changed TypeScript files need ESLint or Oxlint."
+          fi
+
+  unit-tests:
+    name: Cloud Projects Electron Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev xvfb
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Download Electron
+        run: pnpm exec npm-run-all2 -l 'electron x64'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Transpile sources
+        run: pnpm run transpile-client
+      - name: Run Cloud Projects unit tests
+        run: |
+          set -o pipefail
+          log_file="$RUNNER_TEMP/cloud-projects-tests.log"
+          xvfb-run -a ./scripts/test.sh --reporter dot \
+            --runGlob 'vs/{workbench/contrib/sessions/providers,sessions/contrib/providers}/cloudProjects/test/**/*.test.js' \
+            2>&1 | tee "$log_file"
+          if ! grep -Eq '[1-9][0-9]* passing' "$log_file"; then
+            echo "Cloud Projects test selection completed without reporting any passing tests." >&2
+            exit 1
+          fi
