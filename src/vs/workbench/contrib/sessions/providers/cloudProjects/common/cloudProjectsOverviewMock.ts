@@ -22,24 +22,24 @@ import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 
 function createOutputs(ago: (minutes: number) => string): readonly ICloudProjectOutput[] {
 	return [
-	{ id: 'output-1', kind: 'worker', text: 'A review worker started.', sessionId: 'session-review', createdAt: ago(50), links: [] },
-	{
-		id: 'output-2', kind: 'pullRequest', text: 'The test worker opened a pull request.', sessionId: 'session-tests', createdAt: ago(40),
-		links: [{ kind: 'pullRequest', url: 'https://github.com/octo/aster-editor/pull/42', title: 'Improve keyboard navigation', number: 42, repository: 'octo/aster-editor' }],
-	},
-	{
-		id: 'output-3', kind: 'issue', text: 'A related issue was linked.', createdAt: ago(30),
-		links: [{ kind: 'issue', url: 'https://github.com/octo/aster-editor/issues/7', title: 'Focus is lost after closing the panel', number: 7, repository: 'octo/aster-editor' }],
-	},
+		{ id: 'output-1', kind: 'worker', text: 'A review worker started.', sessionId: 'session-review', createdAt: ago(50), links: [] },
+		{
+			id: 'output-2', kind: 'pullRequest', text: 'The test worker opened a pull request.', sessionId: 'session-tests', createdAt: ago(40),
+			links: [{ kind: 'pullRequest', url: 'https://github.com/octo/aster-editor/pull/42', title: 'Improve keyboard navigation', number: 42, repository: 'octo/aster-editor' }],
+		},
+		{
+			id: 'output-3', kind: 'issue', text: 'A related issue was linked.', createdAt: ago(30),
+			links: [{ kind: 'issue', url: 'https://github.com/octo/aster-editor/issues/7', title: 'Focus is lost after closing the panel', number: 7, repository: 'octo/aster-editor' }],
+		},
 	];
 }
 
 function createArtifactFiles(ago: (minutes: number) => string): ReadonlyArray<ICloudProjectArtifact & { readonly body: string }> {
 	return [
-	{ tag: 'review', state: 'saved' as const, name: 'accessibility-report.md', createdAt: ago(30), sessionId: 'session-review', body: '# Accessibility report\n\nAll panels are reachable by keyboard.\n' },
-	{ tag: 'review', state: 'saved' as const, name: 'notes.html', createdAt: ago(25), body: '<h1>Notes</h1><script>alert(1)</script>' },
-	{ tag: 'review', state: 'saved' as const, name: 'diagram.svg', createdAt: ago(20), body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
-	{ tag: 'review', state: 'missing' as const, name: 'recording.bin', reason: 'too_large', maxBytes: 8 * 1024 * 1024, createdAt: ago(15), body: '' },
+		{ tag: 'review', state: 'saved' as const, name: 'accessibility-report.md', createdAt: ago(30), sessionId: 'session-review', body: '# Accessibility report\n\nAll panels are reachable by keyboard.\n' },
+		{ tag: 'review', state: 'saved' as const, name: 'notes.html', createdAt: ago(25), body: '<h1>Notes</h1><script>alert(1)</script>' },
+		{ tag: 'review', state: 'saved' as const, name: 'diagram.svg', createdAt: ago(20), body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
+		{ tag: 'review', state: 'missing' as const, name: 'recording.bin', reason: 'too_large', maxBytes: 8 * 1024 * 1024, createdAt: ago(15), body: '' },
 	];
 }
 
