@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { getCloudProjectSessionTabTitle } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
@@ -97,7 +98,7 @@ class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchCon
 		this._register(cloudProjectsService.onDidRequestOpenSession(request => {
 			// Coordinator and worker conversations share the chat resource; opening one only reads it.
 			// The Agents Window has no Chat view, so the conversation opens in a chat editor.
-			void chatWidgetService.openSession(request.shared ? getCloudProjectsSharedResource(request.sessionId) : getCloudProjectsCoordinatorResource(request.sessionId), ACTIVE_GROUP, { pinned: true, title: { fallback: request.project.name } });
+			void chatWidgetService.openSession(request.shared ? getCloudProjectsSharedResource(request.sessionId) : getCloudProjectsCoordinatorResource(request.sessionId), ACTIVE_GROUP, { pinned: true, title: { fallback: getCloudProjectSessionTabTitle(request.title, request.project.name) } });
 		}));
 	}
 }

@@ -43,7 +43,6 @@ export class CloudProjectLibraryView extends Disposable {
 	private _selectedKey: string | undefined;
 	private _preview: { readonly key: string; readonly content?: ICloudProjectArtifactContent; readonly error?: string; readonly loading?: boolean; readonly imageUrl?: string } | undefined;
 	private _lastStatus: CloudProjectsListStatus | undefined;
-	private _lastItemCount: number | undefined;
 	private _lastShown: number | undefined;
 	private _previewRequest = 0;
 	private _showMarkdownSource = false;
@@ -177,7 +176,7 @@ export class CloudProjectLibraryView extends Disposable {
 		}
 		if (model.hasMore) {
 			dom.append(listPane, dom.$('.cloud-project-note', undefined, localize('cloudProjects.library.showing', "Showing {0} files. Load more to search the rest.", model.items.length)));
-			this._button(listPane, 'more', model.loadingMore ? localize('cloudProjects.view.loadingMore', "Loading…") : model.loadMoreFailed ? localize('cloudProjects.view.retryMore', "Couldn't Load More. Retry") : localize('cloudProjects.view.loadMore', "Load More"), () => void model.loadMore());
+			this._button(listPane, 'more', model.loadingMore ? localize('cloudProjects.view.loadingMore', "Loading…") : model.loadMoreFailed ? localize('cloudProjects.view.retryMore', "Couldn't Load More. Retry") : localize('cloudProjects.view.loadMore', "Load More"), () => void this._loadMore());
 		}
 		this._renderPreview(dom.append(body, dom.$('.cloud-project-library-preview')));
 		return matches.length;
@@ -363,6 +362,16 @@ export class CloudProjectLibraryView extends Disposable {
 
 	//#endregion
 
+	/** Only a Load More the person asked for is announced; files that arrive from a refresh are not. */
+	private async _loadMore(): Promise<void> {
+		const before = this._model.items.length;
+		await this._model.loadMore();
+		const message = describeCloudProjectFilesLoaded(before, this._model.items.length);
+		if (message) {
+			status(message);
+		}
+	}
+
 	private _selectedName(): string | undefined {
 		const artifact = this._model.items.find(item => this._key(item) === this._selectedKey);
 		return artifact ? singleLine(sanitizeCloudProjectsText(artifact.name)) : undefined;
@@ -377,11 +386,6 @@ export class CloudProjectLibraryView extends Disposable {
 			} else if (canRetryListStatus(model.status) || model.status === CloudProjectsListStatus.NoAccess || model.status === CloudProjectsListStatus.NotFound) {
 				alert(getListStatusMessage(model.status, 'library') ?? '');
 			}
-		}
-		const files = describeCloudProjectFilesLoaded(this._lastItemCount, model.items.length);
-		this._lastItemCount = model.items.length;
-		if (files && !this._query) {
-			status(files);
 		}
 		// Search results are announced when the count changes, not for every poll.
 		if (shown !== undefined && shown !== this._lastShown) {
