@@ -25,7 +25,7 @@ import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from 
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
-import { CLOUD_PROJECTS_SHARED_SESSION_TYPE, CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, CloudProjectsSharedClient, parseCloudProjectsSharedResource } from '../common/cloudProjectsShared.js';
+import { CLOUD_PROJECTS_SHARED_BUSY_POLL_MS, CLOUD_PROJECTS_SHARED_IDLE_POLL_MS, CLOUD_PROJECTS_SHARED_SESSION_TYPE, CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, CloudProjectsSharedClient, parseCloudProjectsSharedResource } from '../common/cloudProjectsShared.js';
 import { CloudProjectsCoordinatorChatSession } from './cloudProjectsChatSession.js';
 import { ICloudProjectsRequestService } from '../common/cloudProjectsRequestService.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
@@ -120,6 +120,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),
 					pickRecovery: async () => undefined,
 					logService: this._logService,
+					pollIntervalsMs: { active: CLOUD_PROJECTS_SHARED_BUSY_POLL_MS, idle: CLOUD_PROJECTS_SHARED_IDLE_POLL_MS },
 				});
 				this._sessions.set(sessionResource, session);
 				session.onWillDispose(() => {

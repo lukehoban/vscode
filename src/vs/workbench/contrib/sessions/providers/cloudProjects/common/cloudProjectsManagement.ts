@@ -7,7 +7,7 @@ import { localize } from '../../../../../../nls.js';
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
-import { ICloudProjectSessionSummary } from './cloudProjectsDataModels.js';
+import { ICloudProjectSessionSummary, parseCloudProjectSettings } from './cloudProjectsDataModels.js';
 import { ICloudProjectsDataProvider, versionHeaders } from './cloudProjectsDataClient.js';
 import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
 import { cloudProjectsPaths } from './cloudProjectsPaths.js';
@@ -66,18 +66,42 @@ export interface ICloudProjectRepositories {
 	readonly etag: string | undefined;
 }
 
+/** One page of repository search results. */
+export interface ICloudProjectRepositorySearchPage {
+	readonly repositories: readonly ICloudProjectRepository[];
+	/** The next page to ask for, if there is one. */
+	readonly nextPage?: number;
+	/** The search could not cover everything that matches. */
+	readonly incomplete: boolean;
+	/** Only the first part of the matches can be paged through. */
+	readonly windowLimited: boolean;
+}
+
+/** The projects shared with the person. `truncated` says the list was cut short, so some may be missing. */
+export interface ICloudProjectsSharedList {
+	readonly projects: readonly ICloudProject[];
+	readonly truncated: boolean;
+}
+
+export const CLOUD_PROJECT_REPOSITORY_SEARCH_MAX_BYTES = 256;
+export const CLOUD_PROJECT_REPOSITORY_SEARCH_MAX_PAGE = 50;
+/** How long creating a project may take; it can set up more than one thing before it answers. */
+export const CLOUD_PROJECT_CREATE_TIMEOUT_MS = 45_000;
+
 /**
  * The read and write operations the project tree needs. Reads only list data and never resume a sandbox.
  * Every write takes the command identifier its caller keeps across retries of one user command.
  */
 export interface ICloudProjectsManagement {
 	listProjects(): Promise<ICloudProjectsIndex>;
-	listSharedProjects(): Promise<readonly ICloudProject[]>;
+	listSharedProjects(): Promise<ICloudProjectsSharedList>;
 	/** The workers of one project. `complete` is false when the list was cut short, so it can be shown as partial. */
 	listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }>;
 	getOpenInboxCount(projectId: string): Promise<number>;
 	/** Reads one page, counted from 1, of the repositories the person can add. */
 	searchRepositories(query: string, page?: number): Promise<readonly ICloudProjectRepository[]>;
+	/** Reads one page of a repository search together with what is needed to page on and to say the result is partial. */
+	searchRepositoryPage(query: string, page?: number): Promise<ICloudProjectRepositorySearchPage>;
 	getProject(projectId: string): Promise<ICloudProject | undefined>;
 	/** `authenticated`, `none` or `reauthorization_required`. */
 	getGrantState(): Promise<string>;
@@ -125,6 +149,48 @@ function parseRepositoryList(value: unknown): readonly ICloudProjectRepository[]
 	return list?.map(parseCloudProjectRepository).filter((repository): repository is ICloudProjectRepository => !!repository);
 }
 
+/** The problem with a search text, or `undefined` when it can be sent. */
+export function getCloudProjectRepositorySearchProblem(query: string): string | undefined {
+	return new TextEncoder().encode(query).length > CLOUD_PROJECT_REPOSITORY_SEARCH_MAX_BYTES
+		? localize('cloudProjects.repositories.search.tooLong', "The search text can be at most {0} bytes long.", CLOUD_PROJECT_REPOSITORY_SEARCH_MAX_BYTES)
+		: undefined;
+}
+
+function parseSearchRepository(value: unknown): ICloudProjectRepository | undefined {
+	const record = asRecord(value);
+	const id = record?.id ?? record?.repositoryId;
+	const repositoryId = typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : asString(id);
+	const fullName = asString(record?.fullName);
+	return repositoryId && fullName ? { repositoryId, fullName } : undefined;
+}
+
+/**
+ * Reads `{items, preferredItems?, exactMatch?, nextPage?, incomplete, windowLimited}`. An exact match and the
+ * preferred items come first. The next page is only what the service names, never guessed from the item count.
+ */
+export function parseCloudProjectRepositorySearchPage(value: unknown): ICloudProjectRepositorySearchPage | undefined {
+	const record = asRecord(value);
+	if (!record || !Array.isArray(record.items)) {
+		return undefined;
+	}
+	const ordered = [
+		...(record.exactMatch ? [record.exactMatch] : []),
+		...(Array.isArray(record.preferredItems) ? record.preferredItems : []),
+		...record.items,
+	];
+	const seen = new Set<string>();
+	const repositories: ICloudProjectRepository[] = [];
+	for (const entry of ordered) {
+		const repository = parseSearchRepository(entry);
+		if (repository && !seen.has(repository.repositoryId)) {
+			seen.add(repository.repositoryId);
+			repositories.push(repository);
+		}
+	}
+	const nextPage = typeof record.nextPage === 'number' && Number.isSafeInteger(record.nextPage) && record.nextPage >= 1 && record.nextPage <= CLOUD_PROJECT_REPOSITORY_SEARCH_MAX_PAGE ? record.nextPage : undefined;
+	return { repositories, nextPage, incomplete: record.incomplete === true, windowLimited: record.windowLimited === true };
+}
+
 function toWorkerSessions(sessions: readonly ICloudProjectSessionSummary[]): readonly ICloudProjectWorkerSession[] {
 	return sessions.map(session => ({ sessionId: session.sessionId, title: session.title ?? session.sessionId, status: session.status }));
 }
@@ -147,8 +213,9 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 		return index;
 	}
 
-	async listSharedProjects(): Promise<readonly ICloudProject[]> {
-		return parseCloudProjectsSharedProjectList(await this.api.get<unknown>('multiplayer/projects')).filter(project => !project.orchestrator);
+	async listSharedProjects(): Promise<ICloudProjectsSharedList> {
+		const body = await this.api.get<unknown>('multiplayer/projects');
+		return { projects: parseCloudProjectsSharedProjectList(body).filter(project => !project.orchestrator), truncated: asRecord(body)?.truncated === true };
 	}
 
 	async listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }> {
@@ -161,20 +228,29 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async searchRepositories(query: string, page = 1): Promise<readonly ICloudProjectRepository[]> {
+		return (await this.searchRepositoryPage(query, page)).repositories;
+	}
+
+	async searchRepositoryPage(query: string, page = 1): Promise<ICloudProjectRepositorySearchPage> {
+		const tooLong = getCloudProjectRepositorySearchProblem(query);
+		if (tooLong) {
+			throw new CloudProjectsApiError(tooLong, 'invalid_repository_search', 400, false);
+		}
+		const pageNumber = Math.min(CLOUD_PROJECT_REPOSITORY_SEARCH_MAX_PAGE, Math.max(1, Math.floor(page)));
 		let body: unknown;
 		try {
-			body = await this.api.get<unknown>(`repositories/search?q=${pathSegment(query)}&page=${Math.max(1, Math.floor(page))}`);
+			body = await this.api.get<unknown>(`repositories/search?q=${pathSegment(query)}&page=${pageNumber}`);
 		} catch (error) {
 			if (error instanceof CloudProjectsApiError && error.code === 'person_token_required') {
-				return this._listOwnRepositories(query, page);
+				return { repositories: await this._listOwnRepositories(query, pageNumber), incomplete: false, windowLimited: false };
 			}
 			throw error;
 		}
-		const repositories = parseRepositoryList(body);
-		if (!repositories) {
+		const result = parseCloudProjectRepositorySearchPage(body);
+		if (!result) {
 			throw invalidResponse();
 		}
-		return repositories;
+		return result;
 	}
 
 	/** The search route needs a token VS Code doesn't have, so the person's own repositories are listed and filtered here. */
@@ -209,7 +285,7 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async createProject(request: ICloudProjectCreateRequest): Promise<ICloudProject | undefined> {
-		const body = await this.api.write<unknown>('projects', { ...request });
+		const body = await this.api.write<unknown>('projects', { ...request }, { timeoutMs: CLOUD_PROJECT_CREATE_TIMEOUT_MS });
 		const record = asRecord(body);
 		return parseCloudProject(record?.project ?? body);
 	}
@@ -230,9 +306,9 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async ensureProjectAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void> {
-		const current = asString(asRecord(await this.api.get<unknown>(cloudProjectsPaths.projectSettings(projectId)))?.autonomy);
-		if (current !== autonomy) {
-			await this.api.write(cloudProjectsPaths.projectSettings(projectId), { commandId, autonomy }, { method: 'PUT' });
+		const settings = parseCloudProjectSettings(await this.api.get<unknown>(cloudProjectsPaths.projectSettings(projectId)));
+		if ((settings.effectiveAutonomy ?? settings.autonomy) !== autonomy) {
+			await this.api.write(cloudProjectsPaths.projectSettings(projectId), { commandId, autonomy }, { method: 'PUT', headers: versionHeaders({ version: settings.version }) });
 		}
 	}
 
@@ -316,8 +392,8 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 		return { projects: [...await this._getProjects()], writable: true };
 	}
 
-	async listSharedProjects(): Promise<readonly ICloudProject[]> {
-		return this.sharedProjects;
+	async listSharedProjects(): Promise<ICloudProjectsSharedList> {
+		return { projects: this.sharedProjects, truncated: false };
 	}
 
 	async listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }> {
@@ -340,6 +416,10 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 		];
 		const needle = query.trim().toLowerCase();
 		return all.filter(repository => repository.fullName.toLowerCase().includes(needle));
+	}
+
+	async searchRepositoryPage(query: string, page = 1): Promise<ICloudProjectRepositorySearchPage> {
+		return { repositories: await this.searchRepositories(query, page), incomplete: false, windowLimited: false };
 	}
 
 	async createProject(request: ICloudProjectCreateRequest): Promise<ICloudProject | undefined> {

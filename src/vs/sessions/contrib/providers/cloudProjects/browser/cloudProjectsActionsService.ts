@@ -3,21 +3,23 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
-import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
+import { IQuickInputButton, IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { ICloudProject, ICloudProjectRepository } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectAutonomyOptions, getCloudProjectDefaultAutonomy } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { CLOUD_PROJECT_MAX_REPOSITORIES, getCloudProjectRepositoryOwner, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
-import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, getCloudProjectNameFromMessage, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
-import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, describeCloudProjectCreateError, describeCloudProjectRepositorySearchError, getCloudProjectNameFromMessage, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
+import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, ICloudProjectRepositorySearchPage, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
 import { ICloudProjectsPinState, parseCloudProjectIdList, recordOpenedCloudProject, togglePinnedCloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
@@ -221,10 +223,11 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 
 	private async _reportCreateFailure(outcome: Extract<CloudProjectCreateOutcome, { kind: 'failed' }>): Promise<void> {
 		const kind = classifyCloudProjectsError(outcome.error);
-		const reason = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+		const reason = describeCloudProjectCreateError(outcome.error) ?? (outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
 		if (!outcome.projectId) {
 			// Nothing was created; only a definite refusal can't be finished by trying again.
-			if (kind !== CloudProjectErrorKind.OutcomeUnknown && kind !== CloudProjectErrorKind.Other) {
+			const refused = outcome.error instanceof CloudProjectsApiError && !outcome.error.outcomeUnknown && outcome.error.status !== undefined && outcome.error.status >= 400;
+			if (refused || kind !== CloudProjectErrorKind.OutcomeUnknown && kind !== CloudProjectErrorKind.Other) {
 				this._savePlan(undefined);
 			}
 			this.notificationService.error(kind === CloudProjectErrorKind.OutcomeUnknown
@@ -436,34 +439,49 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		picker.matchOnDescription = true;
 		picker.placeholder = localize('cloudProjects.repositories.search', "Search for repositories");
 		const selected = new Map<string, IRepositoryItem>();
+		const moreButton: IQuickInputButton = { iconClass: ThemeIcon.asClassName(Codicon.add), tooltip: localize('cloudProjects.repositories.showMore', "Show More Results") };
 		let searchToken = 0;
 		let updating = false;
+		let currentQuery = '';
+		let loaded: readonly ICloudProjectRepository[] = [];
+		let nextPage: number | undefined;
 
-		const search = async (query: string) => {
+		const show = (page: ICloudProjectRepositorySearchPage) => {
+			nextPage = page.nextPage;
+			picker.buttons = nextPage === undefined ? [] : [moreButton];
+			picker.description = [note, page.incomplete || page.windowLimited ? localize('cloudProjects.repositories.search.partial', "Not every match is listed. Narrow the search to find the rest.") : undefined].filter(text => text).join(' ');
+			const items = loaded.filter(repository => !exclude.has(repository.repositoryId) && (owner === undefined || getCloudProjectRepositoryOwner(repository.fullName) === owner)).map<IRepositoryItem>(repository => selected.get(repository.repositoryId) ?? { label: repository.fullName, repository });
+			for (const item of selected.values()) {
+				if (!items.some(candidate => candidate.repository.repositoryId === item.repository.repositoryId)) {
+					items.unshift(item);
+				}
+			}
+			updating = true;
+			try {
+				picker.items = items;
+				picker.selectedItems = items.filter(item => selected.has(item.repository.repositoryId));
+			} finally {
+				updating = false;
+			}
+		};
+
+		/** Reads the first page of a new search, or the page the service named next, which is added to what is listed. */
+		const search = async (query: string, page?: number) => {
 			const token = ++searchToken;
 			picker.busy = true;
 			try {
-				const found = await this._management.searchRepositories(query);
+				const result = await this._management.searchRepositoryPage(query, page);
 				if (token !== searchToken) {
 					return;
 				}
-				const items = found.filter(repository => !exclude.has(repository.repositoryId) && (owner === undefined || getCloudProjectRepositoryOwner(repository.fullName) === owner)).map<IRepositoryItem>(repository => selected.get(repository.repositoryId) ?? { label: repository.fullName, repository });
-				for (const item of selected.values()) {
-					if (!items.some(candidate => candidate.repository.repositoryId === item.repository.repositoryId)) {
-						items.unshift(item);
-					}
-				}
-				updating = true;
-				try {
-					picker.items = items;
-					picker.selectedItems = items.filter(item => selected.has(item.repository.repositoryId));
-				} finally {
-					updating = false;
-				}
+				currentQuery = query;
+				loaded = page === undefined ? result.repositories : [...loaded, ...result.repositories.filter(repository => !loaded.some(existing => existing.repositoryId === repository.repositoryId))];
+				show(result);
 			} catch (error) {
 				if (token === searchToken) {
 					picker.items = [];
-					picker.description = error instanceof Error ? error.message : String(error);
+					picker.buttons = [];
+					picker.description = describeCloudProjectRepositorySearchError(error) ?? (error instanceof Error ? error.message : String(error));
 				}
 			} finally {
 				if (token === searchToken) {
@@ -474,6 +492,11 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 
 		return new Promise(resolve => {
 			store.add(picker.onDidChangeValue(value => void search(value)));
+			store.add(picker.onDidTriggerButton(() => {
+				if (nextPage !== undefined) {
+					void search(currentQuery, nextPage);
+				}
+			}));
 			store.add(picker.onDidChangeSelection(items => {
 				if (updating) {
 					return;
