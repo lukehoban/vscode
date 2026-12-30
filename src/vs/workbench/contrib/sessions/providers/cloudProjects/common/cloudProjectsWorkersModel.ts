@@ -8,9 +8,23 @@ import { getCloudProjectsCoordinatorResource } from './cloudProjectsChat.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
 import { localize } from '../../../../../../nls.js';
 import { ICloudProjectSessionSummary, isCloudProjectSessionRunning, normalizeCloudProjectSessionTitle } from './cloudProjectsDataModels.js';
+import { isCloudProjectWorkerFinished } from './cloudProjectsWorkersPresentation.js';
 import { CloudProjectsViewModelBase, CloudProjectsWriteOutcome, toCloudProjectsWriteOutcome } from './cloudProjectsViewModelBase.js';
 
 export type CloudProjectsWorkersView = 'active' | 'archived';
+
+/** The result of archiving finished workers. */
+export interface ICloudProjectsArchiveFinishedResult {
+	/** True when the current workers could not be read; nothing was archived. */
+	readonly readFailed: boolean;
+	readonly archived: number;
+	/** Workers no longer finished, no longer present, or with an unfinished descendant; they were left alone. */
+	readonly skipped: readonly string[];
+	readonly failed: readonly { readonly sessionId: string; readonly outcome: CloudProjectsWriteOutcome }[];
+}
+
+/** How many archives run before the sessions are read again. */
+const archiveRereadEvery = 5;
 
 /** The worker sessions of one project's coordinator. */
 export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
@@ -76,6 +90,53 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		return this._write(`archive:${worker.sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
 	}
 
+	/** The workers that Archive All Finished would archive. */
+	getFinishedWorkers(): readonly ICloudProjectSessionSummary[] {
+		return this._view === 'active' ? this._workers.filter(isCloudProjectWorkerFinished) : [];
+	}
+
+	/**
+	 * Archives the confirmed workers one by one. The sessions are read again first and every few archives, and a worker
+	 * is archived only if its latest copy is still finished and so is every descendant, because archiving a session also
+	 * archives its descendants. The provider is never given a running worker, so nothing is cancelled.
+	 */
+	async archiveFinished(confirmedSessionIds: readonly string[]): Promise<ICloudProjectsArchiveFinishedResult> {
+		const skipped: string[] = [];
+		const failed: { sessionId: string; outcome: CloudProjectsWriteOutcome }[] = [];
+		let archived = 0;
+		let latest: readonly ICloudProjectSessionSummary[];
+		try {
+			latest = await this._provider.listSessionSummaries('active');
+		} catch {
+			return { readFailed: true, archived, skipped, failed };
+		}
+		let sinceRead = 0;
+		for (const sessionId of confirmedSessionIds) {
+			if (sinceRead >= archiveRereadEvery) {
+				try {
+					latest = await this._provider.listSessionSummaries('active');
+					sinceRead = 0;
+				} catch {
+					// Keep the last copy; the check below still uses the most recent data read.
+				}
+			}
+			const worker = latest.find(session => session.sessionId === sessionId);
+			if (!worker || !isCloudProjectWorkerFinished(worker) || isCloudProjectSessionRunning(worker) || !getDescendants(latest, sessionId).every(isCloudProjectWorkerFinished)) {
+				skipped.push(sessionId);
+				continue;
+			}
+			const result = await this._pendingWrites.run(`archive:${sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
+			sinceRead++;
+			if ('error' in result) {
+				failed.push({ sessionId, outcome: toCloudProjectsWriteOutcome(result.error) });
+			} else {
+				archived++;
+			}
+		}
+		await this.refresh();
+		return { readFailed: false, archived, skipped, failed };
+	}
+
 	unarchive(sessionId: string): Promise<CloudProjectsWriteOutcome> {
 		return this._write(`unarchive:${sessionId}`, commandId => this._provider.unarchiveSession(sessionId, { commandId }));
 	}
@@ -92,4 +153,22 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 		await this.refresh();
 		return { kind: 'done' };
 	}
+}
+
+/** Every session below the given one, following parent links. */
+function getDescendants(sessions: readonly ICloudProjectSessionSummary[], sessionId: string): ICloudProjectSessionSummary[] {
+	const found: ICloudProjectSessionSummary[] = [];
+	const seen = new Set<string>([sessionId]);
+	const queue = [sessionId];
+	while (queue.length) {
+		const parent = queue.shift()!;
+		for (const session of sessions) {
+			if (session.parentSessionId === parent && !seen.has(session.sessionId)) {
+				seen.add(session.sessionId);
+				found.push(session);
+				queue.push(session.sessionId);
+			}
+		}
+	}
+	return found;
 }

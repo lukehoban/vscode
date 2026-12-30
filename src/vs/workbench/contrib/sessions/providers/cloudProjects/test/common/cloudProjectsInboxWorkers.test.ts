@@ -11,6 +11,7 @@ import { buildCloudProjectInboxAnswers, createCloudProjectInboxSelectedAnswer, g
 import { CloudProjectsInboxModel, getCloudProjectsInboxActionUrl } from '../../common/cloudProjectsInboxModel.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsPendingWrites } from '../../common/cloudProjectsViewModelBase.js';
+import { describeCloudProjectsArchiveFinishedResult } from '../../common/cloudProjectsWorkersPresentation.js';
 import { CloudProjectsWorkersModel } from '../../common/cloudProjectsWorkersModel.js';
 
 /** Fails the first `failures` calls of the named method with the given error, recording each command identifier. */
@@ -109,6 +110,86 @@ suite('Cloud Projects inbox and workers', () => {
 		const running = model.workers.find(worker => worker.sessionId === 'session-review')!;
 		const outcome = await model.archive(running);
 		assert.deepStrictEqual({ outcome, wasRunning: model.isRunning(running), active: model.workers.map(worker => worker.sessionId) }, { outcome: { kind: 'done' }, wasRunning: true, active: ['session-tests'] });
+	});
+
+	suite('Archive All Finished', () => {
+		type Session = { sessionId: string; status: string; activeTurnId?: string; parentSessionId?: string };
+		const session = (sessionId: string, status: string, extra: Partial<Session> = {}): Session => ({ sessionId, status, ...extra });
+
+		/** `reads` are the successive results of listing the sessions; the last repeats. A read may be an Error. */
+		function create(reads: (Session[] | Error)[]) {
+			const archived: string[] = [];
+			const cancelled: string[] = [];
+			let read = 0;
+			const provider = new Proxy(new CloudProjectsMockDataClient(), {
+				get(target, property, receiver) {
+					const value = Reflect.get(target, property, receiver);
+					if (property === 'listSessionSummaries') {
+						return async () => {
+							const next = reads[Math.min(read++, reads.length - 1)];
+							if (next instanceof Error) {
+								throw next;
+							}
+							return next;
+						};
+					}
+					if (property === 'archiveSession') {
+						return async (worker: Session) => {
+							if (worker.sessionId === 'bad') {
+								throw new Error('nope');
+							}
+							archived.push(worker.sessionId);
+						};
+					}
+					if (property === 'cancelSession') {
+						return async (sessionId: string) => { cancelled.push(sessionId); };
+					}
+					return typeof value === 'function' ? value.bind(target) : value;
+				}
+			});
+			return { model: store.add(new CloudProjectsWorkersModel(provider, 'session-coordinator')), archived, cancelled };
+		}
+
+		test('only workers still finished are archived, nothing is cancelled and failures are reported', async () => {
+			const { model, archived, cancelled } = create([[session('done', 'completed'), session('bad', 'failed'), session('busy', 'running'), session('turn', 'idle', { activeTurnId: 't1' }), session('wait', 'needs_answer'), session('odd', 'mystery')]]);
+			const result = await model.archiveFinished(['done', 'bad', 'busy', 'turn', 'wait', 'odd', 'gone']);
+			assert.deepStrictEqual({ archived, cancelled, result: { read: result.readFailed, archived: result.archived, skipped: result.skipped, failed: result.failed.map(f => f.sessionId) } }, { archived: ['done'], cancelled: [], result: { read: false, archived: 1, skipped: ['busy', 'turn', 'wait', 'odd', 'gone'], failed: ['bad'] } });
+		});
+
+		test('a worker that became running after confirmation is not archived', async () => {
+			const { model, archived, cancelled } = create([[session('a', 'running'), session('b', 'completed')]]);
+			const result = await model.archiveFinished(['a', 'b']);
+			assert.deepStrictEqual({ archived, cancelled, skipped: result.skipped }, { archived: ['b'], cancelled: [], skipped: ['a'] });
+		});
+
+		test('a worker that started during a long loop is skipped by the periodic re-read', async () => {
+			const ids = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'];
+			const { model, archived } = create([ids.map(id => session(id, 'completed')), ids.map(id => session(id, id === 'w6' ? 'running' : 'completed'))]);
+			const result = await model.archiveFinished(ids);
+			assert.deepStrictEqual({ archived, skipped: result.skipped }, { archived: ['w1', 'w2', 'w3', 'w4', 'w5'], skipped: ['w6'] });
+		});
+
+		test('nothing is archived when the workers cannot be read again', async () => {
+			const { model, archived } = create([new Error('offline')]);
+			const result = await model.archiveFinished(['a']);
+			assert.deepStrictEqual({ archived, readFailed: result.readFailed, message: describeCloudProjectsArchiveFinishedResult(result).includes('nothing was archived') }, { archived: [], readFailed: true, message: true });
+		});
+
+		test('a finished parent with an unfinished descendant is skipped', async () => {
+			const { model, archived } = create([[session('parent', 'completed'), session('child', 'completed', { parentSessionId: 'parent' }), session('grandchild', 'running', { parentSessionId: 'child' }), session('solo', 'completed')]]);
+			const result = await model.archiveFinished(['parent', 'solo']);
+			assert.deepStrictEqual({ archived, skipped: result.skipped }, { archived: ['solo'], skipped: ['parent'] });
+		});
+
+		test('the message separates archived, skipped and failed with singular forms', () => {
+			assert.deepStrictEqual([
+				describeCloudProjectsArchiveFinishedResult({ readFailed: false, archived: 1, skipped: ['a'], failed: [] }),
+				describeCloudProjectsArchiveFinishedResult({ readFailed: false, archived: 2, skipped: [], failed: [{ sessionId: 'x', outcome: { kind: 'unknown' } }] }),
+			], [
+				'Archived 1 worker. Skipped 1 worker that is no longer finished or has a descendant that is not finished.',
+				'Archived 2 workers. 1 worker could not be archived; try again.',
+			]);
+		});
 	});
 
 	test('opening a worker targets its chat without sending anything', () => {
