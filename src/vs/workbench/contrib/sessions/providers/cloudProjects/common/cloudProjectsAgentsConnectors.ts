@@ -6,7 +6,7 @@
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../../nls.js';
-import { CLOUD_PROJECT_AGENT_PROMPT_MAX_BYTES, describeCloudProjectsPersonTokenRequired, getCloudProjectsConsentUrl, ICloudProjectConnector, ICloudProjectSystemAgent, ICloudProjectSystemAgents, isCloudProjectsPersonTokenRequired } from './cloudProjectsAgentsConnectorsModels.js';
+import { CLOUD_PROJECT_AGENT_PROMPT_MAX_BYTES, getCloudProjectsConsentUrl, ICloudProjectConnector, ICloudProjectSystemAgent, ICloudProjectSystemAgents, isCloudProjectsPersonTokenRequired } from './cloudProjectsAgentsConnectorsModels.js';
 import { ICloudProjectsDataProvider } from './cloudProjectsDataClient.js';
 import { CloudProjectsSettingsFailure, CloudProjectSettingsWriteOutcome, getCloudProjectsUtf8ByteLength, toCloudProjectsSettingsFailure } from './cloudProjectsSettingsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi, runCloudProjectsWrite } from './cloudProjectsWriteRunner.js';
@@ -26,6 +26,7 @@ abstract class CloudProjectsSectionModel<T> extends Disposable {
 	private _generation = 0;
 	private _busy = false;
 	private _blocked = false;
+	private _blockedMessage: string | undefined;
 
 	constructor(protected readonly _data: ICloudProjectsDataProvider, protected readonly _ui: ICloudProjectsWriteUi, private readonly _writable: boolean) {
 		super();
@@ -42,6 +43,11 @@ abstract class CloudProjectsSectionModel<T> extends Disposable {
 	/** Whether the section can be changed: the account allows it, no change is running, and the service has not refused changes from this client. */
 	get editable(): boolean {
 		return this._writable && !this._busy && !this._blocked;
+	}
+
+	/** The service's own explanation once it refused the change, shown as it is. */
+	get blockedMessage(): string | undefined {
+		return this._blockedMessage;
 	}
 
 	/** True once the service said the change needs the person's own sign-in. */
@@ -67,6 +73,7 @@ abstract class CloudProjectsSectionModel<T> extends Disposable {
 			}
 			if (isCloudProjectsPersonTokenRequired(error)) {
 				this._blocked = true;
+				this._blockedMessage = (error as Error).message;
 			}
 			this._set(toCloudProjectsSettingsFailure(error));
 		}
@@ -81,28 +88,31 @@ abstract class CloudProjectsSectionModel<T> extends Disposable {
 	 * Applies one change. A conflict re-reads the data and never resends. A refusal that needs the person's own
 	 * sign-in keeps the section readable and says so. An unconfirmed write is retried only when the person agrees.
 	 */
-	protected async _write<R>(label: string, perform: (commandId: string) => Promise<R>): Promise<{ readonly outcome: CloudProjectSettingsWriteOutcome; readonly value?: R }> {
+	protected async _write<R>(label: string, perform: (commandId: string) => Promise<R>, options: { readonly askToResend?: boolean } = {}): Promise<{ readonly outcome: CloudProjectSettingsWriteOutcome; readonly value?: R }> {
 		if (!this.editable) {
 			return { outcome: 'readOnly' };
 		}
 		this._busy = true;
 		this._onDidChange.fire();
 		try {
-			let refused = false;
-			const result = await runCloudProjectsWrite(this._ui, label, async commandId => {
+			let refused: string | undefined;
+			// A write that cannot safely be sent twice is never resent, so the person is not offered that.
+			const ui: ICloudProjectsWriteUi = options.askToResend === false ? { showError: message => this._ui.showError(message), confirmRetryAfterUnknownOutcome: async () => false } : this._ui;
+			const result = await runCloudProjectsWrite(ui, label, async commandId => {
 				try {
 					return await perform(commandId);
 				} catch (error) {
 					if (isCloudProjectsPersonTokenRequired(error)) {
-						refused = true;
+						refused = (error as Error).message;
 						return undefined;
 					}
 					throw error;
 				}
 			}, undefined, { conflictIsStale: true });
-			if (refused) {
+			if (refused !== undefined) {
 				this._blocked = true;
-				this._ui.showError(describeCloudProjectsPersonTokenRequired());
+				this._blockedMessage = refused;
+				this._ui.showError(refused);
 				return { outcome: CloudProjectsWriteStatus.Failed };
 			}
 			if (result.status === CloudProjectsWriteStatus.Succeeded) {
@@ -166,9 +176,21 @@ export class CloudProjectSystemAgentsModel extends CloudProjectsSectionModel<ICl
 		if (invalid) {
 			return 'invalid';
 		}
-		const { outcome } = await this._write(label, () => this._data.saveSystemAgent(this._projectId, role, change, { revisionId }));
+		const { outcome } = await this._write(label, () => this._data.saveSystemAgent(this._projectId, role, change, { revisionId }), { askToResend: false });
 		await this._reload();
+		// The write is not resent, so after a lost answer or a conflict the re-read says whether our own change is in.
+		if ((outcome === 'unknown' || outcome === 'conflict') && this._matches(role, change)) {
+			return CloudProjectsWriteStatus.Succeeded;
+		}
 		return outcome;
+	}
+
+	private _matches(role: string, change: { readonly prompt: string } | { readonly enabled: boolean }): boolean {
+		const agent = this._agent(role);
+		if (!agent) {
+			return false;
+		}
+		return typeof (change as { prompt?: string }).prompt === 'string' ? agent.prompt === (change as { prompt: string }).prompt : agent.enabled === (change as { enabled: boolean }).enabled;
 	}
 
 	/** Puts the default instructions back. The caller asks the person first. */

@@ -67,6 +67,20 @@ suite('Cloud Projects agents and connectors', () => {
 		model.dispose();
 	});
 
+	test('a conflict after our own change was applied counts as success', async () => {
+		const client = new RecordingClient();
+		const model = new CloudProjectSystemAgentsModel('p', true, client, ui);
+		await model.load();
+		const original = client.saveSystemAgent.bind(client);
+		client.saveSystemAgent = async (project, role, change, options) => {
+			await original(project, role, change, options);
+			throw new CloudProjectsApiError('lost', 'network_error', 0, true);
+		};
+		assert.strictEqual(await model.setEnabled('reviewer', false), 'succeeded');
+		assert.strictEqual(client.saves.length, 1);
+		model.dispose();
+	});
+
 	test('read-only models refuse writes', async () => {
 		const client = new RecordingClient();
 		const model = new CloudProjectSystemAgentsModel('p', false, client, ui);

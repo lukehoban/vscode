@@ -3,7 +3,6 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { localize } from '../../../../../../nls.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 
 /** The most UTF-8 bytes the instructions of a built-in agent may hold. */
@@ -125,8 +124,4 @@ export function getCloudProjectsConsentUrl(value: string | undefined): string | 
 /** Whether the service refused because the change needs the person's own sign-in rather than the token this client has. */
 export function isCloudProjectsPersonTokenRequired(error: unknown): boolean {
 	return error instanceof CloudProjectsApiError && error.status === 403 && error.code === 'person_token_required';
-}
-
-export function describeCloudProjectsPersonTokenRequired(): string {
-	return localize('cloudProjects.personTokenRequired', "This can't be changed from VS Code yet. You can still read it here.");
 }

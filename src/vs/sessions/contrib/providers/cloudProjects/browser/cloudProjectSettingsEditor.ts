@@ -26,7 +26,6 @@ import { IThemeService } from '../../../../../platform/theme/common/themeService
 import { EditorPane } from '../../../../../workbench/browser/parts/editor/editorPane.js';
 import { IEditorOpenContext } from '../../../../../workbench/common/editor.js';
 import { CloudProjectConnectorsModel, CloudProjectSystemAgentsModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAgentsConnectors.js';
-import { describeCloudProjectsPersonTokenRequired } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAgentsConnectorsModels.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectSettingsSignature, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
@@ -542,7 +541,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			return;
 		}
 		if (model.blocked) {
-			this._notice(section, describeCloudProjectsPersonTokenRequired(), true);
+			this._notice(section, model.blockedMessage ?? '', true);
 		}
 		if (!state.data.agents.length) {
 			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.agents.none', "No built-in agents are available.");
@@ -627,7 +626,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			return;
 		}
 		if (model.blocked) {
-			this._notice(section, describeCloudProjectsPersonTokenRequired(), true);
+			this._notice(section, model.blockedMessage ?? '', true);
 		}
 		if (!state.data.length) {
 			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.account.connectors.none', "No connectors are available.");

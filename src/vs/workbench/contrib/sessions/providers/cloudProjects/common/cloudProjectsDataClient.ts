@@ -473,13 +473,13 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		return parseCloudProjectSystemAgents(await this._api.get<unknown>(cloudProjectsPaths.systemAgents(projectId)));
 	}
 
-	// These writes are not resent on their own: the person decides after an unconfirmed outcome.
+	// This write carries a revision but no command id, so a resend after a lost answer would conflict with its own write. It is sent once and the caller re-reads and compares.
 	async saveSystemAgent(projectId: string, role: string, change: { readonly prompt: string } | { readonly enabled: boolean }, options: { readonly revisionId: string }): Promise<void> {
 		await this._api.write(cloudProjectsPaths.systemAgent(projectId, role), { ...change, revisionId: options.revisionId }, { method: 'PUT', idField: 'none', retries: 0 });
 	}
 
 	async restoreSystemAgent(projectId: string, role: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		await this._api.write(cloudProjectsPaths.systemAgentRestore(projectId, role), { commandId: this._commandId(options) }, { retries: 0 });
+		await this._api.write(cloudProjectsPaths.systemAgentRestore(projectId, role), { commandId: this._commandId(options) }, {});
 	}
 
 	async listConnectors(): Promise<readonly ICloudProjectConnector[]> {
@@ -487,11 +487,11 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async connectConnector(name: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectConnectorChange> {
-		return parseCloudProjectConnectorChange(await this._api.write<unknown>(cloudProjectsPaths.connectorConnection(name), { commandId: this._commandId(options) }, { method: 'PUT', retries: 0 }));
+		return parseCloudProjectConnectorChange(await this._api.write<unknown>(cloudProjectsPaths.connectorConnection(name), { commandId: this._commandId(options) }, { method: 'PUT' }));
 	}
 
 	async disconnectConnector(name: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		await this._api.write(cloudProjectsPaths.connectorConnection(name), { commandId: this._commandId(options) }, { method: 'DELETE', retries: 0 });
+		await this._api.write(cloudProjectsPaths.connectorConnection(name), { commandId: this._commandId(options) }, { method: 'DELETE' });
 	}
 
 	//#endregion
