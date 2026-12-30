@@ -44,18 +44,19 @@ export const cloudProjectsPaths = {
 	activity: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/activity`, { ...page }),
 	outputs: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/outputs`, { ...page }),
 
-	// TODO: Verify the automation endpoints against the service; they are best-guess REST paths. Nothing in this repository
-	// describes the project-scoped service. The only analogue is the repository automations API, which also uses PATCH to
-	// update, DELETE on the automation to remove it and a `/tasks` collection for runs. The runs path below is used with GET
-	// to list the history and with POST to start a run, as the repository API does for its tasks.
-	automations: (projectId: string) => `projects/${segment(projectId)}/automations`,
-	automation: (projectId: string, automationId: string) => `projects/${segment(projectId)}/automations/${segment(automationId)}`,
-	automationRuns: (projectId: string, automationId: string) => `projects/${segment(projectId)}/automations/${segment(automationId)}/runs`,
-	automationEnable: (projectId: string, automationId: string) => `projects/${segment(projectId)}/automations/${segment(automationId)}/enable`,
-	automationDisable: (projectId: string, automationId: string) => `projects/${segment(projectId)}/automations/${segment(automationId)}/disable`,
-	automationProposals: (projectId: string) => `projects/${segment(projectId)}/automation-proposals`,
-	automationProposalAccept: (projectId: string, proposalId: string) => `projects/${segment(projectId)}/automation-proposals/${segment(proposalId)}/accept`,
-	automationProposalDismiss: (projectId: string, proposalId: string) => `projects/${segment(projectId)}/automation-proposals/${segment(proposalId)}/dismiss`,
+	// Automations are scoped to a repository; a project lists them for each of its repositories.
+	automations: (repositoryId: string, params: { readonly state?: 'live' | 'deleted'; readonly limit?: number; readonly cursor?: string } = {}) =>
+		withQuery(`repositories/${segment(repositoryId)}/automations`, { ...params }),
+	automation: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}`,
+	automationEnabled: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}/enabled`,
+	automationRuns: (repositoryId: string, automationId: string, params: { readonly revision?: string; readonly limit?: number; readonly cursor?: string } = {}) =>
+		withQuery(`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/runs`, { ...params }),
+	automationRunStop: (repositoryId: string, runId: string) => `repositories/${segment(repositoryId)}/automation-runs/${segment(runId)}/stop`,
+	automationProposals: (projectId: string, params: { readonly state?: 'pending' | 'applying' | 'applied'; readonly owned?: boolean; readonly limit?: number; readonly cursor?: string } = {}) =>
+		withQuery(`projects/${segment(projectId)}/automation-proposals`, { ...params }),
+	automationProposal: (repositoryId: string, proposalId: string, params: { readonly cursor?: string; readonly field?: string; readonly side?: 'before' | 'after' | 'request' } = {}) =>
+		withQuery(`repositories/${segment(repositoryId)}/automation-proposals/${segment(proposalId)}`, { ...params }),
+	automationProposalDismiss: (repositoryId: string, proposalId: string) => `repositories/${segment(repositoryId)}/automation-proposals/${segment(proposalId)}/dismiss`,
 
 	// Settings
 	projectSettings: (projectId: string) => `projects/${segment(projectId)}/settings`,

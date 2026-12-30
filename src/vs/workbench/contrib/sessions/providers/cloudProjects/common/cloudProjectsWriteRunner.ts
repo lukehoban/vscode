@@ -32,17 +32,15 @@ export type CloudProjectsWriteResult<T> =
 
 /**
  * Runs one user command as a write. The command identifier is created once, so every retry after an unknown outcome
- * sends the identical command, which the service applies at most once. Writes identified by a request rather than a
- * command, such as running an automation, pass `createId`. A write that failed with a known outcome is
+ * sends the identical command, which the service applies at most once. A write that failed with a known outcome is
  * never sent again.
  */
 export async function runCloudProjectsWrite<T>(
 	ui: ICloudProjectsWriteUi,
 	actionLabel: string,
 	perform: (commandId: string) => Promise<T>,
-	createId: () => string = createCloudProjectsCommandId,
 ): Promise<CloudProjectsWriteResult<T>> {
-	const commandId = createId();
+	const commandId = createCloudProjectsCommandId();
 	for (; ;) {
 		try {
 			return { status: CloudProjectsWriteStatus.Succeeded, value: await perform(commandId) };

@@ -15,11 +15,6 @@ import {
 import {
 	filterCoordinatorWorkers,
 	ICloudProjectActivityRow,
-	ICloudProjectAutomationDetails,
-	ICloudProjectAutomationInput,
-	ICloudProjectAutomationProposal,
-	ICloudProjectAutomationRun,
-	ICloudProjectAutomationRunResult,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
 	ICloudProjectLibraryItem,
@@ -84,20 +79,10 @@ const mockLibrary: readonly ICloudProjectLibraryItem[] = [
 	{ id: 'artifact-report', kind: 'artifact', title: 'Accessibility report', contentType: 'text/markdown', bytes: 2048, sessionId: 'session-review', createdAt: '2025-01-18T16:28:00Z' },
 ];
 
-function createMockAutomations(): ICloudProjectAutomationDetails[] {
-	return [{ automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, schedule: '0 9 * * 1', prompt: 'Review outdated dependencies.', triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], repositoryIds: ['981234'], lastRunAt: '2025-01-13T09:00:00Z', lastRunStatus: 'succeeded' }];
-}
-
 /** A deterministic, stateful in-memory implementation of the data surface for developing and testing views. */
 export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	private readonly _sessions = createMockSessions();
 	private readonly _inbox = createMockInbox();
-	private readonly _automations = createMockAutomations();
-	private _proposals: ICloudProjectAutomationProposal[] = [
-		{ proposalId: 'proposal-triage', name: 'Daily issue triage', kind: 'create', schedule: '0 8 * * *', triggers: [{ kind: 'schedule', cron: '0 8 * * *' }], prompt: 'Triage new issues.', changes: [], requiresPerson: false },
-		{ proposalId: 'proposal-weekly', name: 'Weekly dependency review', kind: 'update', automationId: 'automation-weekly', schedule: '0 9 * * 5', triggers: [{ kind: 'schedule', cron: '0 9 * * 5' }], prompt: 'Review outdated dependencies.', changes: [{ field: 'schedule', before: '0 9 * * 1', after: '0 9 * * 5' }], requiresPerson: false },
-	];
-	private readonly _runs = new Map<string, ICloudProjectAutomationRun[]>([['automation-weekly', [{ runId: 'run-0', status: 'succeeded', startedAt: '2025-01-13T09:00:00Z', finishedAt: '2025-01-13T09:12:00Z', sessionId: 'session-review', trigger: 'schedule' }]]]);
 	private _workerLimit = 3;
 	private _memory = 'Prefer small, focused pull requests.';
 	private _stopped = false;
@@ -202,70 +187,6 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 
 	async listLibraryPage(): Promise<ICloudProjectsPage<ICloudProjectLibraryItem>> {
 		return { items: mockLibrary };
-	}
-
-	//#endregion
-
-	//#region Automations
-
-	async listAutomationDetails(): Promise<readonly ICloudProjectAutomationDetails[]> {
-		return this._automations;
-	}
-
-	async createAutomation(_projectId: string, input: ICloudProjectAutomationInput): Promise<ICloudProjectAutomationDetails | undefined> {
-		const triggers = input.triggers ?? [];
-		const schedule = triggers.find(trigger => trigger.kind === 'schedule');
-		const automation: ICloudProjectAutomationDetails = { automationId: `automation-${this._nextId++}`, name: input.name, enabled: input.enabled ?? true, schedule: schedule?.kind === 'schedule' ? schedule.cron : undefined, triggers, prompt: input.prompt, repositoryIds: input.repositoryIds ?? [] };
-		this._automations.push(automation);
-		return automation;
-	}
-
-	async updateAutomation(_projectId: string, automationId: string, input: ICloudProjectAutomationInput, _options?: ICloudProjectsVersionedWriteOptions): Promise<ICloudProjectAutomationDetails | undefined> {
-		const triggers = input.triggers ?? [];
-		const schedule = triggers.find(trigger => trigger.kind === 'schedule');
-		this._update(this._automations, automation => automation.automationId === automationId, { name: input.name, schedule: schedule?.kind === 'schedule' ? schedule.cron : undefined, triggers, prompt: input.prompt, repositoryIds: input.repositoryIds ?? [], ...(input.enabled === undefined ? {} : { enabled: input.enabled }) });
-		return this._automations.find(automation => automation.automationId === automationId);
-	}
-
-	async deleteAutomation(_projectId: string, automationId: string): Promise<void> {
-		const index = this._automations.findIndex(automation => automation.automationId === automationId);
-		if (index >= 0) {
-			this._automations.splice(index, 1);
-		}
-	}
-
-	async runAutomation(_projectId: string, automationId: string, options?: { readonly requestId?: string }): Promise<ICloudProjectAutomationRunResult> {
-		const result = { requestId: options?.requestId ?? createCloudProjectsRequestId(), runId: `run-${this._nextId++}`, status: 'started' };
-		const runs = this._runs.get(automationId) ?? [];
-		this._runs.set(automationId, [{ runId: result.runId, status: 'running', startedAt: '2025-01-20T10:00:00Z', trigger: 'manual' }, ...runs]);
-		return result;
-	}
-
-	async listAutomationRuns(_projectId: string, automationId: string): Promise<readonly ICloudProjectAutomationRun[]> {
-		return this._runs.get(automationId) ?? [];
-	}
-
-	async setAutomationEnabled(_projectId: string, automationId: string, enabled: boolean): Promise<void> {
-		this._update(this._automations, automation => automation.automationId === automationId, { enabled });
-	}
-
-	async listAutomationProposals(): Promise<readonly ICloudProjectAutomationProposal[]> {
-		return this._proposals;
-	}
-
-	async resolveAutomationProposal(_projectId: string, proposalId: string, accept: boolean): Promise<void> {
-		const proposal = this._proposals.find(candidate => candidate.proposalId === proposalId);
-		this._proposals = this._proposals.filter(candidate => candidate !== proposal);
-		if (!proposal || !accept) {
-			return;
-		}
-		if (proposal.kind === 'delete') {
-			await this.deleteAutomation('', proposal.automationId ?? '');
-		} else if (proposal.kind === 'update') {
-			this._update(this._automations, automation => automation.automationId === proposal.automationId, { name: proposal.name, schedule: proposal.schedule, triggers: proposal.triggers, prompt: proposal.prompt });
-		} else {
-			this._automations.push({ automationId: `automation-${this._nextId++}`, name: proposal.name, enabled: true, schedule: proposal.schedule, triggers: proposal.triggers, prompt: proposal.prompt, repositoryIds: [] });
-		}
 	}
 
 	//#endregion

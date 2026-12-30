@@ -11,11 +11,6 @@ import {
 	CloudProjectInboxState,
 	filterCoordinatorWorkers,
 	ICloudProjectActivityRow,
-	ICloudProjectAutomationDetails,
-	ICloudProjectAutomationInput,
-	ICloudProjectAutomationProposal,
-	ICloudProjectAutomationRun,
-	ICloudProjectAutomationRunResult,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
 	ICloudProjectLibraryItem,
@@ -31,11 +26,6 @@ import {
 	ICloudProjectWorkerLimit,
 	isCloudProjectSessionRunning,
 	parseCloudProjectActivityPage,
-	parseCloudProjectAutomationDetails,
-	parseCloudProjectAutomationProposal,
-	parseCloudProjectAutomationRun,
-	parseCloudProjectAutomationRunResult,
-	serializeCloudProjectAutomationTriggers,
 	parseCloudProjectCommandResult,
 	parseCloudProjectInboxEntry,
 	parseCloudProjectInboxEntryEnvelope,
@@ -112,16 +102,6 @@ export interface ICloudProjectsDataProvider {
 	listActivityRows(projectId: string, options?: ICloudProjectsListActivityOptions): Promise<readonly ICloudProjectActivityRow[]>;
 	listLibraryPage(projectId: string, page?: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectLibraryItem>>;
 
-	// Automations
-	listAutomationDetails(projectId: string): Promise<readonly ICloudProjectAutomationDetails[]>;
-	createAutomation(projectId: string, input: ICloudProjectAutomationInput, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectAutomationDetails | undefined>;
-	updateAutomation(projectId: string, automationId: string, input: ICloudProjectAutomationInput, options?: ICloudProjectsVersionedWriteOptions): Promise<ICloudProjectAutomationDetails | undefined>;
-	deleteAutomation(projectId: string, automationId: string, options?: ICloudProjectsVersionedWriteOptions): Promise<void>;
-	runAutomation(projectId: string, automationId: string, options?: { readonly requestId?: string }): Promise<ICloudProjectAutomationRunResult>;
-	listAutomationRuns(projectId: string, automationId: string): Promise<readonly ICloudProjectAutomationRun[]>;
-	setAutomationEnabled(projectId: string, automationId: string, enabled: boolean, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
-	listAutomationProposals(projectId: string): Promise<readonly ICloudProjectAutomationProposal[]>;
-	resolveAutomationProposal(projectId: string, proposalId: string, accept: boolean, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 
 	// Settings
 	getProjectSettings(projectId: string): Promise<ICloudProjectSettings>;
@@ -308,57 +288,6 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 	//#endregion
 
-	//#region Automations
-
-	async listAutomationDetails(projectId: string): Promise<readonly ICloudProjectAutomationDetails[]> {
-		return parseCloudProjectsPage(await this._api.get<unknown>(cloudProjectsPaths.automations(projectId)), ['automations', 'items'], parseCloudProjectAutomationDetails).items;
-	}
-
-	async createAutomation(projectId: string, input: ICloudProjectAutomationInput, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectAutomationDetails | undefined> {
-		const response = await this._api.write<unknown>(cloudProjectsPaths.automations(projectId), { commandId: this._commandId(options), ...automationBody(input) });
-		return parseCloudProjectAutomationDetails(response);
-	}
-
-	async updateAutomation(projectId: string, automationId: string, input: ICloudProjectAutomationInput, options?: ICloudProjectsVersionedWriteOptions): Promise<ICloudProjectAutomationDetails | undefined> {
-		const response = await this._api.write<unknown>(
-			cloudProjectsPaths.automation(projectId, automationId),
-			{ commandId: this._commandId(options), ...automationBody(input) },
-			{ method: 'PUT', headers: versionHeaders(options) },
-		);
-		return parseCloudProjectAutomationDetails(response);
-	}
-
-	async deleteAutomation(projectId: string, automationId: string, options?: ICloudProjectsVersionedWriteOptions): Promise<void> {
-		await this._api.write(cloudProjectsPaths.automation(projectId, automationId), { commandId: this._commandId(options) }, { method: 'DELETE', headers: versionHeaders(options) });
-	}
-
-	async listAutomationRuns(projectId: string, automationId: string): Promise<readonly ICloudProjectAutomationRun[]> {
-		return parseCloudProjectsPage(await this._api.get<unknown>(cloudProjectsPaths.automationRuns(projectId, automationId)), ['runs', 'items'], parseCloudProjectAutomationRun).items;
-	}
-
-	/** Running an automation is identified by `requestId` rather than `commandId`. */
-	async runAutomation(projectId: string, automationId: string, options?: { readonly requestId?: string }): Promise<ICloudProjectAutomationRunResult> {
-		const requestId = options?.requestId ?? this._createRequestId();
-		const response = await this._api.write<unknown>(cloudProjectsPaths.automationRuns(projectId, automationId), { requestId }, { idField: 'requestId' });
-		return parseCloudProjectAutomationRunResult(response, requestId);
-	}
-
-	async setAutomationEnabled(projectId: string, automationId: string, enabled: boolean, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		const path = enabled ? cloudProjectsPaths.automationEnable(projectId, automationId) : cloudProjectsPaths.automationDisable(projectId, automationId);
-		await this._api.write(path, { commandId: this._commandId(options) });
-	}
-
-	async listAutomationProposals(projectId: string): Promise<readonly ICloudProjectAutomationProposal[]> {
-		return parseCloudProjectsPage(await this._api.get<unknown>(cloudProjectsPaths.automationProposals(projectId)), ['proposals', 'items'], parseCloudProjectAutomationProposal).items;
-	}
-
-	async resolveAutomationProposal(projectId: string, proposalId: string, accept: boolean, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		const path = accept ? cloudProjectsPaths.automationProposalAccept(projectId, proposalId) : cloudProjectsPaths.automationProposalDismiss(projectId, proposalId);
-		await this._api.write(path, { commandId: this._commandId(options) });
-	}
-
-	//#endregion
-
 	//#region Settings
 
 	async getProjectSettings(projectId: string): Promise<ICloudProjectSettings> {
@@ -452,10 +381,4 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 function versionHeaders(options: ICloudProjectsVersionedWriteOptions | undefined): Record<string, string> | undefined {
 	return options?.version ? { 'If-Match': options.version } : undefined;
-}
-
-/** The request body for an automation: the triggers are sent in the service's list form. */
-function automationBody(input: ICloudProjectAutomationInput): Record<string, unknown> {
-	const { triggers, ...rest } = input;
-	return triggers === undefined ? { ...rest } : { ...rest, triggers: serializeCloudProjectAutomationTriggers(triggers) };
 }
