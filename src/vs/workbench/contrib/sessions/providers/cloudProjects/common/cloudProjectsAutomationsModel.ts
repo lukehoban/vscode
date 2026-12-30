@@ -163,6 +163,78 @@ export function validateCloudProjectAutomationInput(input: ICloudProjectAutomati
 	return { name: nameError, prompt: promptError, triggers: triggersError, record: recordError, cron, hasErrors: !!nameError || !!promptError || !!triggersError || !!recordError || cron.some(error => error !== undefined) };
 }
 
+export const MAX_ITEM_LABEL_GROUPS = 16;
+export const MAX_ITEM_LABELS_PER_GROUP = 16;
+
+const itemLabelEvents = new Set(['issues', 'pull_request', 'issue_comment', 'pull_request_review', 'pull_request_review_comment', 'check_run', 'check_suite']);
+
+/**
+ * Whether an event can be limited to items with certain labels. Issue and pull request events other than labeling use
+ * `itemLabels`; labeling itself uses `labels`.
+ */
+export function supportsCloudProjectItemLabels(event: string): boolean {
+	const [name, action] = event.split('.');
+	return itemLabelEvents.has(name) && action !== 'labeled' && action !== 'unlabeled';
+}
+
+/**
+ * Reads `itemLabels`: a list of groups, where an item matches when all labels of at least one group apply, and a label
+ * starting with `!` must be absent. Returns `undefined` for anything else, including labels the text form cannot hold,
+ * so that such a value is shown but kept exactly as stored.
+ */
+export function readCloudProjectItemLabelGroups(value: unknown): string[][] | undefined {
+	if (!Array.isArray(value) || value.length > MAX_ITEM_LABEL_GROUPS) {
+		return undefined;
+	}
+	const groups: string[][] = [];
+	for (const group of value) {
+		if (!Array.isArray(group) || !group.length || group.length > MAX_ITEM_LABELS_PER_GROUP) {
+			return undefined;
+		}
+		const labels: string[] = [];
+		for (const label of group) {
+			if (typeof label !== 'string' || !label.trim() || label !== label.trim() || /[,;]/.test(label)) {
+				return undefined;
+			}
+			labels.push(label);
+		}
+		groups.push(labels);
+	}
+	return groups;
+}
+
+/** Groups are separated by semicolons and labels by commas, for example `bug, !wontfix; docs`. */
+export function formatCloudProjectItemLabelGroups(groups: readonly (readonly string[])[]): string {
+	return groups.map(group => group.join(', ')).join('; ');
+}
+
+/** Reads what a person typed. An empty text means no restriction. Reports the first problem as text. */
+export function parseCloudProjectItemLabelsText(text: string): { readonly groups: string[][]; readonly error?: undefined } | { readonly error: string; readonly groups?: undefined } {
+	const groups: string[][] = [];
+	for (const part of text.split(';')) {
+		const labels = part.split(',').map(label => label.trim()).filter(label => label);
+		if (labels.length) {
+			groups.push(labels);
+		}
+	}
+	if (groups.length > MAX_ITEM_LABEL_GROUPS) {
+		return { error: localize('cloudProjects.automations.itemLabels.tooManyGroups', "Use at most {0} groups.", MAX_ITEM_LABEL_GROUPS) };
+	}
+	if (groups.some(group => group.length > MAX_ITEM_LABELS_PER_GROUP)) {
+		return { error: localize('cloudProjects.automations.itemLabels.tooManyLabels', "Use at most {0} labels in a group.", MAX_ITEM_LABELS_PER_GROUP) };
+	}
+	if (groups.some(group => group.some(label => label === '!'))) {
+		return { error: localize('cloudProjects.automations.itemLabels.emptyNegation', "Write a label after the !.") };
+	}
+	return { groups };
+}
+
+/** Sets or clears `itemLabels` and leaves every other filter, and any value it cannot represent, untouched. */
+export function withCloudProjectItemLabels(filters: Readonly<Record<string, unknown>> | undefined, groups: readonly (readonly string[])[]): Record<string, unknown> {
+	const { itemLabels: _previous, ...rest } = filters ?? {};
+	return groups.length ? { ...rest, itemLabels: groups.map(group => [...group]) } : rest;
+}
+
 /** A short, plain description of when an automation starts. */
 export function describeCloudProjectTrigger(trigger: CloudProjectAutomationTrigger): string {
 	if (trigger.kind === 'schedule') {
@@ -177,6 +249,12 @@ export function describeCloudProjectTrigger(trigger: CloudProjectAutomationTrigg
 	const labels = list(filters.labels);
 	if (labels) {
 		parts.push(localize('cloudProjects.automations.trigger.labels', "labels: {0}", labels));
+	}
+	const itemLabels = readCloudProjectItemLabelGroups(filters.itemLabels);
+	if (itemLabels?.length) {
+		parts.push(localize('cloudProjects.automations.trigger.itemLabels', "item labels: {0}", formatCloudProjectItemLabelGroups(itemLabels.map(group => group.map(label => sanitizeCloudProjectsText(label, 100))))));
+	} else if (filters.itemLabels !== undefined && !itemLabels) {
+		parts.push(localize('cloudProjects.automations.trigger.itemLabelsOther', "other item label rules"));
 	}
 	const conclusions = list(filters.conclusions);
 	if (conclusions) {

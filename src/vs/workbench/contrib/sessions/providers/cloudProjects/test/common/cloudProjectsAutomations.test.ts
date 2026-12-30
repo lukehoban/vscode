@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { buildCloudProjectConclusionsFilter, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
 import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -49,6 +49,38 @@ suite('Cloud Projects automations', () => {
 		assert.notStrictEqual(validateCloudProjectCron('not cron'), undefined);
 		const errors = validateCloudProjectAutomationInput({ name: ' ', prompt: 'x', repositoryId: '1', enabled: true, triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'schedule', cron: 'bad' }] });
 		assert.deepStrictEqual({ name: errors.name !== undefined, cron: errors.cron.map(e => e !== undefined), hasErrors: errors.hasErrors }, { name: true, cron: [false, true], hasErrors: true });
+	});
+
+	test('item labels are read, written and limited', () => {
+		const many = Array.from({ length: 17 }, (_, index) => `g${index}`).join(';');
+		const wide = Array.from({ length: 17 }, (_, index) => `l${index}`).join(',');
+		assert.deepStrictEqual({
+			read: readCloudProjectItemLabelGroups([['bug', '!wontfix'], ['docs']]),
+			notLists: readCloudProjectItemLabelGroups(['bug']),
+			nonString: readCloudProjectItemLabelGroups([['bug', 3]]),
+			comma: readCloudProjectItemLabelGroups([['a,b']]),
+			tooMany: readCloudProjectItemLabelGroups(Array.from({ length: 17 }, () => ['a'])),
+			text: formatCloudProjectItemLabelGroups([['bug', '!wontfix'], ['docs']]),
+			parsed: parseCloudProjectItemLabelsText(' bug, !wontfix ; docs ;'),
+			empty: parseCloudProjectItemLabelsText(''),
+			groups17: parseCloudProjectItemLabelsText(many).error !== undefined,
+			labels17: parseCloudProjectItemLabelsText(wide).error !== undefined,
+			bang: parseCloudProjectItemLabelsText('!').error !== undefined,
+			offered: [supportsCloudProjectItemLabels('issues.opened'), supportsCloudProjectItemLabels('issues.labeled'), supportsCloudProjectItemLabels('push')],
+			keepsOthers: withCloudProjectItemLabels({ merged: true, itemLabels: [['x']], extra: { a: 1 } }, [['y']]),
+			cleared: withCloudProjectItemLabels({ merged: true, itemLabels: [['x']] }, []),
+		}, {
+			read: [['bug', '!wontfix'], ['docs']], notLists: undefined, nonString: undefined, comma: undefined, tooMany: undefined,
+			text: 'bug, !wontfix; docs', parsed: { groups: [['bug', '!wontfix'], ['docs']] }, empty: { groups: [] },
+			groups17: true, labels17: true, bang: true, offered: [true, false, false],
+			keepsOthers: { merged: true, extra: { a: 1 }, itemLabels: [['y']] }, cleared: { merged: true },
+		});
+	});
+
+	test('an item label rule that cannot be edited is described and sent back unchanged', () => {
+		const odd = { kind: 'event' as const, event: 'issues.opened', filters: { itemLabels: [['a,b']] } };
+		const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'd', projectId: 'p', input: { name: 'Weekly', prompt: 'x', repositoryId: '7', enabled: true, triggers: [odd] } });
+		assert.deepStrictEqual({ text: describeCloudProjectTrigger(odd), sent: JSON.stringify(body).includes('"itemLabels":[["a,b"]]') }, { text: 'issues.opened (other item label rules)', sent: true });
 	});
 
 	test('lists are compared item by item', () => {
