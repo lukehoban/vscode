@@ -211,10 +211,10 @@ export class CloudProjectOverviewView extends Disposable {
 			const name = singleLine(row.name);
 			const state = row.enabled ? localize('cloudProjects.overview.automationOn', "On") : localize('cloudProjects.overview.automationOff', "Off");
 			const running = getCloudProjectAutomationRunningText(row);
-			const last = row.lastRun ? [row.lastRun, relativeTime(row.lastRunAt)].filter(part => !!part).join(' · ') : localize('cloudProjects.overview.automationNeverRun', "Never run");
+			const last = row.lastRun ? [row.lastRun, relativeTime(row.lastRunAt)].filter(part => !!part).join(' · ') : row.hasRun ? undefined : localize('cloudProjects.overview.automationNeverRun', "Never run");
 			const parts = [state, running, last].filter((part): part is string => !!part);
 			content.setAttribute('aria-label', [name, ...parts].join(', '));
-			appendIcon(content, row.running > 0 || !row.runningComplete ? ThemeIcon.modify(Codicon.sync, 'spin') : row.enabled ? Codicon.check : Codicon.circleSlash);
+			appendIcon(content, row.running > 0 ? ThemeIcon.modify(Codicon.sync, 'spin') : row.enabled ? Codicon.check : Codicon.circleSlash);
 			const text = dom.append(content, dom.$('span.cloud-project-row-text'));
 			dom.append(text, dom.$('span.cloud-project-row-title', undefined, name));
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, parts.join(' · ')));

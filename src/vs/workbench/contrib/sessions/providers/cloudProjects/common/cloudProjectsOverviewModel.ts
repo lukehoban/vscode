@@ -17,6 +17,9 @@ import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 
 const pageSize = 25;
 
+/** The automations are read again on a poll at least this often, in milliseconds, when the digest has not changed. */
+const automationsRefreshInterval = 2 * 60 * 1000;
+
 /** Polling reads the first page only. It is skipped for a project that is stopped or has no coordinator yet. */
 function canPollProject(project: ICloudProject): boolean {
 	return getCloudProjectCondition(project) === CloudProjectCondition.Ready;
@@ -62,6 +65,8 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 		return new Set(this.items.flatMap(item => item.sessionId && /^(?:opened|created)$/iu.test(item.action ?? '') ? [item.sessionId] : []));
 	}
 
+	private _automationsReadAt = 0;
+
 	/** Reads the automations of the project. A failure keeps what was read before. */
 	private async _readAutomations(): Promise<void> {
 		const provider = this._automationsProvider;
@@ -69,10 +74,12 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			return;
 		}
 		try {
+			// Without the project's own list, every automation of its repositories would look like the project's.
 			const [list, selection] = await Promise.all([
 				provider.listAutomations(this.project.repositories.repositories.map(repository => repository.repositoryId)),
-				provider.getProjectSelection?.(this.project.projectId).catch(() => undefined),
+				provider.getProjectSelection?.(this.project.projectId),
 			]);
+			this._automationsReadAt = Date.now();
 			const members = selection?.members;
 			this._automations = members ? list.automations.filter(automation => members.has(`${automation.repositoryId}/${automation.automationId}`)) : list.automations;
 			this._automationsFailed = false;
@@ -208,10 +215,13 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			this._provider.getCapacity(id).then(value => this._capacity = value, () => undefined),
 			this._provider.getNeedsYouCount(id).then(value => this._needsYou = value, () => undefined),
 			this._loadingMoreActivity ? undefined : this._readActivity(true),
-			this._readAutomations(),
 		]);
 		let read = false;
-		if (!digest || digest.fingerprint !== this._digest?.fingerprint) {
+		const changed = !digest || digest.fingerprint !== this._digest?.fingerprint;
+		if (changed || Date.now() - this._automationsReadAt >= automationsRefreshInterval) {
+			await this._readAutomations();
+		}
+		if (changed) {
 			read = await super.poll();
 			if (read && digest) {
 				this._digest = digest;

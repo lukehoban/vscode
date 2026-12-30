@@ -88,6 +88,39 @@ suite('Cloud Projects wording and chart', () => {
 		]);
 	});
 
+	test('a limit that is reached is explained only when something waits', () => {
+		const atLimit = { ownerConcurrency: { limit: 2, inUse: 2 } };
+		assert.deepStrictEqual([
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, parseCloudProjectCapacity(atLimit)),
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, parseCloudProjectCapacity({ ...atLimit, totals: { waiting: 1 } })),
+		], [undefined, 'Work is waiting to start: All your sessions are in use.']);
+	});
+
+	test('a running automation says it is running once', () => {
+		const automation = parseCloudProjectAutomation({ id: 'a', repositoryId: 7, name: 'x', activeRuns: { running: 1, complete: true }, lastRun: { state: 'running' } })!;
+		const [row] = getCloudProjectAutomationStrip([automation]);
+		assert.deepStrictEqual({ lastRun: row.lastRun, hasRun: row.hasRun }, { lastRun: undefined, hasRun: true });
+	});
+
+	test('a failing project selection keeps the last list and never shows every automation', async () => {
+		const provider = new CloudProjectAutomationsMock();
+		let fail = false;
+		const original = provider.getProjectSelection?.bind(provider);
+		Object.assign(provider, { getProjectSelection: (id: string) => fail ? Promise.reject(new Error('no')) : original!(id) });
+		const model = new CloudProjectsOverviewModel(new CloudProjectOverviewMock(), testProject, provider);
+		await model.refresh();
+		const before = model.automations;
+		fail = true;
+		await model.refresh();
+		const kept = model.automations === before && !model.automationsFailed;
+		const fresh = new CloudProjectsOverviewModel(new CloudProjectOverviewMock(), testProject, provider);
+		await fresh.refresh();
+		const result = { kept, none: fresh.automations, failed: fresh.automationsFailed };
+		model.dispose();
+		fresh.dispose();
+		assert.deepStrictEqual(result, { kept: true, none: undefined, failed: true });
+	});
+
 	test('the automations strip reads activeRuns.complete as a boolean and shows last results', () => {
 		const automation = parseCloudProjectAutomation({ id: 'a', repositoryId: 7, name: 'Factory sweep', enabled: true, activeRuns: { running: 1, queued: 0, complete: true }, lastRun: { state: 'completed', outcome: 'failed' } })!;
 		assert.strictEqual(automation.activeRuns.complete, true);
@@ -107,7 +140,7 @@ suite('Cloud Projects wording and chart', () => {
 		assert.strictEqual(getCloudProjectAutomationStrip([automation])[0].runningComplete, false);
 	});
 
-	test('a poll does not fire when only observedAt moves, and does when a row is edited', async () => {
+	test('a poll does not fire when only observedAt moves', async () => {
 		const model = new CloudProjectsOverviewModel(Object.assign(new CloudProjectOverviewMock(), {
 			async getActivity() { return parseCloudProjectActivity({ observedAt: String(Math.random()), sessions: [{ sessionId: 's', title: 'T', status: 'working' }] }); },
 		}), testProject, new CloudProjectAutomationsMock());
@@ -119,5 +152,20 @@ suite('Cloud Projects wording and chart', () => {
 		listener.dispose();
 		model.dispose();
 		assert.strictEqual(changes, 0);
+	});
+
+	test('a poll fires when a row is edited', async () => {
+		let title = 'T';
+		const model = new CloudProjectsOverviewModel(Object.assign(new CloudProjectOverviewMock(), {
+			async getActivity() { return parseCloudProjectActivity({ observedAt: String(Math.random()), sessions: [{ sessionId: 's', title, status: 'working' }] }); },
+		}), testProject, new CloudProjectAutomationsMock());
+		await model.refresh();
+		let changes = 0;
+		const listener = model.onDidChange(() => changes++);
+		title = 'Edited';
+		await model.poll();
+		listener.dispose();
+		model.dispose();
+		assert.strictEqual(changes, 1);
 	});
 });

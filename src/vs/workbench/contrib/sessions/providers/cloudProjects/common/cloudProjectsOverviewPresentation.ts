@@ -122,14 +122,17 @@ export function getCloudProjectWaitingExplanation(condition: CloudProjectConditi
 	if (condition === CloudProjectCondition.Stopped) {
 		return localize('cloudProjects.waiting.stopped', "Work is not starting because this project is stopped.");
 	}
+	const waitingReasons = [...(capacity?.repositories.flatMap(repository => repository.backlogReasons) ?? []), ...(capacity?.ownerWait?.gate ? [capacity.ownerWait.gate] : [])];
+	const waiting = (capacity?.totals.waiting ?? 0) + (capacity?.totals.queued ?? 0);
+	// A limit that is reached does not say that anything waits for it.
+	if (waiting === 0 && waitingReasons.length === 0) {
+		return undefined;
+	}
 	const reasons = new Set<string>();
-	let unknown = false;
-	for (const reason of [...(capacity?.repositories.flatMap(repository => repository.backlogReasons) ?? []), ...(capacity?.ownerWait?.gate ? [capacity.ownerWait.gate] : [])]) {
+	for (const reason of waitingReasons) {
 		const text = describeWaitingReason(reason);
 		if (text) {
 			reasons.add(text);
-		} else {
-			unknown = true;
 		}
 	}
 	const owner = capacity?.ownerConcurrency;
@@ -141,10 +144,6 @@ export function getCloudProjectWaitingExplanation(condition: CloudProjectConditi
 	}
 	if (state?.dailyWorkerCap !== undefined && state.usage?.remaining !== undefined && state.usage.remaining <= 0) {
 		reasons.add(describeWaitingReason('daily')!);
-	}
-	const waiting = (capacity?.totals.waiting ?? 0) + (capacity?.totals.queued ?? 0);
-	if (reasons.size === 0 && !(unknown || waiting > 0)) {
-		return undefined;
 	}
 	if (reasons.size === 0) {
 		return localize('cloudProjects.waiting.unknown', "Some work is waiting to start.");
@@ -162,6 +161,8 @@ export interface ICloudProjectAutomationStripRow {
 	readonly runningComplete: boolean;
 	/** The result of the last run in words, or `undefined` when it never ran. */
 	readonly lastRun?: string;
+	/** Whether the automation ran at all, including a run that is going now. */
+	readonly hasRun: boolean;
 	readonly lastRunAt?: string;
 }
 
@@ -204,7 +205,9 @@ export function getCloudProjectAutomationStrip(automations: readonly ICloudProje
 		enabled: automation.enabled,
 		running: automation.activeRuns.running,
 		runningComplete: automation.activeRuns.complete,
-		lastRun: automation.lastRun ? describeLastRun(automation.lastRun) : undefined,
+		hasRun: !!automation.lastRun || automation.activeRuns.running > 0,
+		// A run that is going is already said by the running count.
+		lastRun: automation.lastRun && !(automation.activeRuns.running > 0 && /^(?:running|queued|pending|starting)$/u.test(automation.lastRun.state.toLowerCase())) ? describeLastRun(automation.lastRun) : undefined,
 		lastRunAt: automation.lastRun?.updatedAt ?? automation.lastRun?.createdAt,
 	})).sort((a, b) => (b.running - a.running) || (Date.parse(b.lastRunAt ?? '') || 0) - (Date.parse(a.lastRunAt ?? '') || 0));
 }
