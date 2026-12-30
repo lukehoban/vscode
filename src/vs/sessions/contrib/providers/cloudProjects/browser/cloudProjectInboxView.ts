@@ -7,6 +7,7 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { IntervalTimer } from '../../../../../base/common/async.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { getCloudProjectsPartialNotice } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { localize } from '../../../../../nls.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
@@ -207,7 +208,7 @@ export class CloudProjectInboxView extends Disposable {
 			}
 		}
 		if (model.hasMore) {
-			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.inbox.more', "More items may be waiting.")));
+			dom.append(this._content, dom.$('.cp-message', { role: 'status' }, getCloudProjectsPartialNotice({ hasMore: true }) ?? ''));
 			appendButton(this._content, this._itemStore, localize('cloudProjects.inbox.loadMore', "Load More"), () => void model.loadMore(), { key: 'more' });
 		} else if (sections.length === 0 && !model.loadError && !model.loading) {
 			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.inbox.empty', "Nothing is waiting for you.")));

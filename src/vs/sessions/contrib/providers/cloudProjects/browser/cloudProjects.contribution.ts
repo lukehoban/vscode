@@ -21,6 +21,7 @@ import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/co
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
 import './cloudProjectInboxWorkers.contribution.js';
+import './cloudProjectNeedsAttention.contribution.js';
 import './cloudProjectSettings.contribution.js';
 import { ACTIVE_GROUP } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';

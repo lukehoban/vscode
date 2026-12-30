@@ -1,0 +1,63 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { localize, localize2 } from '../../../../../nls.js';
+import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
+import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
+import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
+import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
+import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
+import { buildCloudProjectsNeedsAttention } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
+import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
+import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
+import { singleLine } from './cloudProjectInboxWorkersUtils.js';
+
+interface INeedsAttentionPick extends IQuickPickItem {
+	readonly project: ICloudProject;
+}
+
+registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
+	constructor() {
+		super({
+			id: 'sessions.cloudProjects.needsAttention',
+			title: localize2('cloudProjects.needsAttention.command', "Show Cloud Projects Needing Attention"),
+			category: localize2('cloudProjects.category', "Cloud Projects"),
+			f1: true,
+			precondition: ContextKeyExpr.equals(`config.${CLOUD_PROJECTS_ENABLED_SETTING}`, true),
+		});
+	}
+
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const service = accessor.get(ICloudProjectsService);
+		const quickInput = accessor.get(IQuickInputService);
+		const editorService = accessor.get(IEditorService);
+		const state = service.model.state;
+		const projects = state.kind === 'ready' ? [...state.projects, ...state.shared] : [];
+
+		let result;
+		try {
+			result = buildCloudProjectsNeedsAttention(await service.data.getInboxSummary(), projects);
+		} catch {
+			await quickInput.pick([], { placeHolder: localize('cloudProjects.needsAttention.error', "Couldn't load what is waiting. Try again later.") });
+			return;
+		}
+		const picks: INeedsAttentionPick[] = result.rows.map(row => ({
+			label: singleLine(row.project.name),
+			description: localize('cloudProjects.needsAttention.open', "{0} waiting", row.open),
+			detail: row.snoozed ? localize('cloudProjects.needsAttention.snoozed', "{0} snoozed", row.snoozed) : undefined,
+			project: row.project,
+		}));
+		// Projects that are not in the loaded list make the list partial, so it never looks final.
+		const placeHolder = result.unknownProjects
+			? localize('cloudProjects.needsAttention.partial', "Some projects with waiting items are not shown, so this list is incomplete. Select a project to open its Inbox.")
+			: picks.length ? localize('cloudProjects.needsAttention.select', "Select a project to open its Inbox") : localize('cloudProjects.needsAttention.none', "Nothing is waiting for you in any project.");
+		const picked = await quickInput.pick(picks, { placeHolder });
+		if (picked) {
+			await editorService.openEditor(new CloudProjectInboxEditorInput(picked.project), { pinned: true });
+		}
+	}
+});

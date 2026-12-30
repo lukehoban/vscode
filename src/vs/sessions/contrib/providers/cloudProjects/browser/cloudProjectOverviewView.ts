@@ -21,6 +21,7 @@ import {
 	getCloudProjectWorkerStatus,
 	ICloudProjectActivityRow,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
+import { getCloudProjectOpenPullRequests, getCloudProjectsPartialNotice } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
@@ -124,6 +125,7 @@ export class CloudProjectOverviewView extends Disposable {
 			this._renderSummary();
 			this._renderAutomations();
 			this._renderActivity();
+			this._renderOpenPullRequests();
 			this._renderOutputs();
 			this._renderCounts();
 		}
@@ -290,6 +292,31 @@ export class CloudProjectOverviewView extends Disposable {
 		this._renderStore.add(dom.addDisposableListener(content, dom.EventType.CLICK, () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: session.sessionId })));
 		for (const link of session.linkedItems) {
 			this._renderLink(item, `link:${session.sessionId}:${link.url}`, singleLine(getCloudProjectLinkLabel(link.url, link.title)), link.url);
+		}
+	}
+
+	private _renderOpenPullRequests(): void {
+		const section = appendSection(this._root, localize('cloudProjects.overview.openPullRequests', "Open Pull Requests"));
+		const model = this._model;
+		const notice = getCloudProjectsPartialNotice({ hasMore: model.hasMore, failed: model.loadMoreFailed });
+		const pullRequests = getCloudProjectOpenPullRequests(model.items);
+		if (pullRequests.length === 0) {
+			dom.append(section, dom.$('.cloud-project-empty', undefined, notice ? localize('cloudProjects.overview.noOpenPullRequestsYet', "No open pull requests in the outputs loaded so far.") : localize('cloudProjects.overview.noOpenPullRequests', "No open pull requests.")));
+		} else {
+			const list = dom.append(section, dom.$('ul.cloud-project-list'));
+			for (const pullRequest of pullRequests) {
+				const item = dom.append(list, dom.$('li.cloud-project-row'));
+				const text = dom.append(item, dom.$('span.cloud-project-row-text'));
+				dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(pullRequest.label)));
+				const when = relativeTime(pullRequest.createdAt);
+				if (when) {
+					dom.append(text, dom.$('span.cloud-project-row-detail', undefined, when));
+				}
+				this._renderLink(item, `pr:${pullRequest.url}`, localize('cloudProjects.overview.openPullRequest', "Open"), pullRequest.url);
+			}
+		}
+		if (notice) {
+			dom.append(section, dom.$('.cloud-project-empty', { role: 'status' }, notice));
 		}
 	}
 
