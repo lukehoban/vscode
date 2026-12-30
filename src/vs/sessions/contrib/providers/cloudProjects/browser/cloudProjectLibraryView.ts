@@ -17,6 +17,7 @@ import { IOpenerService } from '../../../../../platform/opener/common/opener.js'
 import { IFileService } from '../../../../../platform/files/common/files.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
+import { describeCloudProjectFilesLoaded, describeCloudProjectPreviewLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
 import { sanitizeCloudProjectsText, sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsLibraryModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
@@ -42,6 +43,7 @@ export class CloudProjectLibraryView extends Disposable {
 	private _selectedKey: string | undefined;
 	private _preview: { readonly key: string; readonly content?: ICloudProjectArtifactContent; readonly error?: string; readonly loading?: boolean; readonly imageUrl?: string } | undefined;
 	private _lastStatus: CloudProjectsListStatus | undefined;
+	private _lastItemCount: number | undefined;
 	private _lastShown: number | undefined;
 	private _previewRequest = 0;
 	private _showMarkdownSource = false;
@@ -218,7 +220,7 @@ export class CloudProjectLibraryView extends Disposable {
 
 	private _renderPreview(pane: HTMLElement): void {
 		pane.setAttribute('role', 'region');
-		pane.setAttribute('aria-label', localize('cloudProjects.library.previewLabel', "Preview"));
+		pane.setAttribute('aria-label', describeCloudProjectPreviewLabel(this._selectedName()));
 		const preview = this._preview;
 		if (!preview || preview.key !== this._selectedKey) {
 			dom.append(pane, dom.$('.cloud-project-note', undefined, localize('cloudProjects.library.selectFile', "Select a file to preview it.")));
@@ -310,6 +312,7 @@ export class CloudProjectLibraryView extends Disposable {
 				? URL.createObjectURL(new Blob([content.bytes as BlobPart], { type: content.contentType }))
 				: undefined;
 			this._preview = { key, content, imageUrl };
+			status(localize('cloudProjects.library.previewReady', "Preview of {0} is ready.", this._selectedName() ?? ''));
 		} catch (error) {
 			if (request !== this._previewRequest) {
 				return;
@@ -360,6 +363,11 @@ export class CloudProjectLibraryView extends Disposable {
 
 	//#endregion
 
+	private _selectedName(): string | undefined {
+		const artifact = this._model.items.find(item => this._key(item) === this._selectedKey);
+		return artifact ? singleLine(sanitizeCloudProjectsText(artifact.name)) : undefined;
+	}
+
 	private _announce(shown: number | undefined): void {
 		const model = this._model;
 		if (model.status !== this._lastStatus) {
@@ -369,6 +377,11 @@ export class CloudProjectLibraryView extends Disposable {
 			} else if (canRetryListStatus(model.status) || model.status === CloudProjectsListStatus.NoAccess || model.status === CloudProjectsListStatus.NotFound) {
 				alert(getListStatusMessage(model.status, 'library') ?? '');
 			}
+		}
+		const files = describeCloudProjectFilesLoaded(this._lastItemCount, model.items.length);
+		this._lastItemCount = model.items.length;
+		if (files && !this._query) {
+			status(files);
 		}
 		// Search results are announced when the count changes, not for every poll.
 		if (shown !== undefined && shown !== this._lastShown) {
