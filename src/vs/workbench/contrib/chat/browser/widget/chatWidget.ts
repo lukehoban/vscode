@@ -133,7 +133,7 @@ import { isAgentSessionChild } from '../agentSessions/agentSessionsModel.js';
 import { IChatDebugService } from '../../common/chatDebugService.js';
 import { getChatSessionType } from '../../common/model/chatUri.js';
 import { ICustomizationHarnessService } from '../../common/customizationHarnessService.js';
-import { CHAT_READ_ONLY_BANNER_HEIGHT, ChatReadOnlyBanner, getArchivedChatReadOnlyBannerContent, IChatReadOnlyBannerContent } from './chatReadOnlyBanner.js';
+import { CHAT_READ_ONLY_BANNER_HEIGHT, ChatReadOnlyBanner, getArchivedChatReadOnlyBannerContent, IChatReadOnlyBannerContent, isChatReadOnlyBannerVisible } from './chatReadOnlyBanner.js';
 import { ChatSubmitRequestOutcome, IChatSubmitRequestHandlerService, IChatSubmitRequestResult } from '../chatSubmitRequestHandlerService.js';
 import { getChatPetListPadding, IChatPetPlatformOccupation } from './chatPetWidget.js';
 import { IChatPetWidgetService } from './chatPetWidgetService.js';
@@ -2402,7 +2402,7 @@ export class ChatWidget extends Disposable implements IChatWidget {
 		}
 		this.readOnlyBanner?.setContent(this.getReadOnlyBannerContent(historyStatus));
 		const wasBannerVisible = this.readOnlyBanner?.visible;
-		this.readOnlyBanner?.setVisible(readOnly && (!keepInputVisible || !!historyStatus));
+		this.readOnlyBanner?.setVisible(isChatReadOnlyBannerVisible(readOnly, keepInputVisible, historyStatus));
 		const inputVisible = !readOnly || keepInputVisible;
 		if (this._inputVisible === inputVisible && wasBannerVisible !== this.readOnlyBanner?.visible) {
 			this._layoutListForInputHeight();
@@ -2476,6 +2476,9 @@ export class ChatWidget extends Disposable implements IChatWidget {
 				action: historyStatus.action,
 				secondaryAction: archived.action,
 			} : archived;
+		}
+		if (historyStatus?.alwaysShown) {
+			return { icon: historyStatus.isLoading ? Codicon.sync : Codicon.warning, message: historyStatus.message, action: historyStatus.action };
 		}
 		return { message: historyStatus?.message ?? this.readOnlyBannerMessage, action: historyStatus?.action };
 	}

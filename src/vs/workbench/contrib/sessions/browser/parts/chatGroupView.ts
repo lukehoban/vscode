@@ -420,7 +420,7 @@ export class ChatGroupView extends Disposable implements ISerializableView {
 			if (connectionBanner && !quietDraft) {
 				return { banner: connectionBanner, recovery: undefined };
 			}
-			if (historyStatus && (historyStatus.kind === 'history' || !this._connection.isQuiet.read(reader))) {
+			if (historyStatus && (historyStatus.kind === 'history' || historyStatus.alwaysShown || !this._connection.isQuiet.read(reader))) {
 				return { banner: { icon: historyStatus.isLoading ? Codicon.sync : Codicon.warning, message: historyStatus.message, action: historyStatus.action }, recovery: undefined };
 			}
 			if (!quietDraft && activeChat.read(reader)?.interactivity.read(reader) === ChatInteractivity.DraftOnly && context.session.remoteConnectionStatus?.read(reader)?.kind === 'connected') {

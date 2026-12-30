@@ -11,6 +11,7 @@ import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { Disposable, IDisposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
+import type { IChatSessionHistoryStatus } from '../../../../../platform/chat/common/chatSessionHistory.js';
 import { ChatSessionArchiveActionWording, getChatSessionArchiveActionPresentation } from '../../../../../platform/chat/common/sessionArchiveActions.js';
 import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -59,6 +60,14 @@ interface IBannerActionControl {
 	readonly link: Link;
 	action: IChatReadOnlyBannerAction | undefined;
 	running: IChatReadOnlyBannerAction | undefined;
+}
+
+/**
+ * Whether the chat widget's banner shows. A read-only chat shows it, except that one whose input stays
+ * usable shows it only to say something; a chat that can be written to shows it only for a status that asks to be always shown.
+ */
+export function isChatReadOnlyBannerVisible(readOnly: boolean, keepInputVisible: boolean, historyStatus: IChatSessionHistoryStatus | undefined): boolean {
+	return readOnly ? !keepInputVisible || !!historyStatus : !!historyStatus?.alwaysShown;
 }
 
 /**
