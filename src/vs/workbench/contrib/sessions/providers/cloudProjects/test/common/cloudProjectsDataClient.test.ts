@@ -112,7 +112,7 @@ suite('Cloud Projects data layer', () => {
 		const delays: number[] = [];
 		const open = createClient(request => request.method === 'POST' ? json({}, 202) : json({ id: 'i', state: 'open' }), delays);
 		const unsettled = await open.client.respondToInboxEntry('i', 'r', 'accept');
-		const released = await createClient(request => request.method === 'POST' ? json({}, 202) : json({ id: 'i', state: 'released' })).client.respondToInboxEntry('i', 'r', 'accept');
+		const released = await createClient(request => request.method === 'POST' ? json({}, 202) : json({ id: 'i', state: 'open', released: { code: 'x' } })).client.respondToInboxEntry('i', 'r', 'accept');
 		assert.deepStrictEqual({ delays, unsettled: unsettled.settled, released: released.released }, { delays: [2000, 4000, 8000, 16000], unsettled: false, released: true });
 	});
 
@@ -257,7 +257,7 @@ suite('Cloud Projects data layer', () => {
 		const { client, requests } = createClient(() => json({ id: 'i', state: 'resolved' }));
 		await client.respondToInboxEntry('i', 'req-1', 'accept', { answers: createCloudProjectInboxSelectedAnswer('q', 'a'), dontAskAgain: true });
 		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body]), [
-			['POST', 'inbox/i/response', { commandId: 'command-1', requestId: 'req-1', response: 'accept', answers: { q: { state: 'submitted', value: { kind: 'selected', value: 'a' } } }, dontAskAgain: true }],
+			['POST', 'inbox/i/response', { commandId: 'command-1', requestId: 'req-1', response: 'accept', answers: { q: { state: 'submitted', value: { kind: 'selected', value: 'a' } } } }],
 		]);
 	});
 
@@ -277,6 +277,42 @@ suite('Cloud Projects data layer', () => {
 		}, {
 			summary: [{ projectId: 'p', open: 2, snoozed: 1, version: 'v1', wakeAt: '2025-01-01T00:00:00Z', updatedAt: undefined }], empty: [],
 		});
+	});
+
+	test('snooze sends a command id only while the inbox allows it, and "don\'t ask again" only with decline or cancel when seen', async () => {
+		const sent: unknown[] = [];
+		let flags: Record<string, boolean> = {};
+		const { client } = createClient(request => {
+			if (request.method === 'GET' && request.url === 'inbox') {
+				return json({ projects: [], ...flags });
+			}
+			if (request.method === 'POST') {
+				sent.push(request.body);
+			}
+			return json({ id: 'i', state: request.method === 'POST' ? 'resolved' : 'open' });
+		});
+		const until = new Date(Date.now() + 3600_000).toISOString();
+		await client.snoozeInboxEntry('i', until);
+		await client.respondToInboxEntry('i', 'r', 'decline', { dontAskAgain: true });
+		flags = { snoozeCommands: true, seen: true };
+		await client.getInboxSummary();
+		await client.snoozeInboxEntry('i', until, { commandId: 'c1' });
+		await client.respondToInboxEntry('i', 'r', 'decline', { dontAskAgain: true, commandId: 'c2' });
+		await client.respondToInboxEntry('i', 'r', 'accept', { dontAskAgain: true, commandId: 'c3' });
+		assert.deepStrictEqual(sent, [
+			{ until },
+			{ commandId: 'command-1', requestId: 'r', response: 'decline' },
+			{ commandId: 'c1', until },
+			{ commandId: 'c2', requestId: 'r', response: 'decline', dontAskAgain: true },
+			{ commandId: 'c3', requestId: 'r', response: 'accept' },
+		]);
+	});
+
+	test('a released item counts only when it is open again and no longer answering', async () => {
+		const poll = (item: object) => createClient(request => request.method === 'POST' ? json({}, 202) : json(item));
+		const answering = await poll({ id: 'i', state: 'open', answering: { response: 'accept' }, released: { code: 'x' } }).client.respondToInboxEntry('i', 'r', 'accept');
+		const released = await poll({ id: 'i', state: 'open', released: { code: 'x' } }).client.respondToInboxEntry('i', 'r', 'accept');
+		assert.deepStrictEqual({ answering: answering.settled, released: [released.settled, released.released] }, { answering: false, released: [true, true] });
 	});
 
 	test('replies are normalized and snoozes validated before any request', async () => {

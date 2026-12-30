@@ -12,9 +12,9 @@ import { ICloudProjectsCommandReceipt, parseCloudProjectsCommandReceipt } from '
 import {
 	CloudProjectInboxAnswers,
 	CloudProjectInboxResponse,
-	CloudProjectInboxState,
 	isValidCloudProjectSnoozeUntil,
 	normalizeCloudProjectInboxReply,
+	validateCloudProjectInboxAnswers,
 	normalizeCloudProjectSessionTitle,
 	parseCloudProjectsInboxSummary,
 	ICloudProjectsInboxSummary,
@@ -194,6 +194,11 @@ export interface ICloudProjectsDataProvider {
 /** Delays, in milliseconds, between re-reads of an inbox item after an answer was accepted but not yet applied. */
 export const CLOUD_PROJECTS_INBOX_POLL_DELAYS = [2000, 4000, 8000, 16000] as const;
 
+/** An item that is open again with `released` was not delivered; `released` beside `answering` is a leftover of an earlier attempt. */
+function isReleased(entry: ICloudProjectInboxEntry): boolean {
+	return !!entry.released && entry.answering === undefined && entry.state !== 'resolved';
+}
+
 const maxStopAttempts = 3;
 const defaultActivityMaxPages = 20;
 
@@ -323,8 +328,13 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 	//#region Inbox
 
+	/** What the last inbox summary said about the service: whether a snooze takes a command identifier and whether "don't ask again" is offered. */
+	private _inboxFlags = { snoozeCommands: false, seen: false };
+
 	async getInboxSummary(): Promise<ICloudProjectsInboxSummary> {
-		return parseCloudProjectsInboxSummary(await this._api.get<unknown>(cloudProjectsPaths.inbox()));
+		const summary = parseCloudProjectsInboxSummary(await this._api.get<unknown>(cloudProjectsPaths.inbox()));
+		this._inboxFlags = { snoozeCommands: summary.snoozeCommands === true, seen: summary.seen === true };
+		return summary;
 	}
 
 	async listInboxEntries(projectId: string, state: 'open' | 'resolved' | 'snoozed', page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>> {
@@ -337,13 +347,20 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	respondToInboxEntry(itemId: string, requestId: string, response: CloudProjectInboxResponse, options: ICloudProjectsInboxRespondOptions = {}): Promise<ICloudProjectsInboxSettleResult> {
+		const answers = options.answers && Object.keys(options.answers).length > 0 ? options.answers : undefined;
+		const answersProblem = answers ? validateCloudProjectInboxAnswers(answers) : undefined;
+		if (answersProblem) {
+			return Promise.reject(new TypeError(answersProblem));
+		}
+		// "Don't ask again" only goes with decline or cancel, and only where the service offers it.
+		const dontAskAgain = options.dontAskAgain !== undefined && response !== 'accept' && this._inboxFlags.seen ? options.dontAskAgain : undefined;
 		const body = {
 			requestId,
 			response,
-			...(options.answers && Object.keys(options.answers).length > 0 ? { answers: options.answers } : {}),
-			...(options.dontAskAgain !== undefined ? { dontAskAgain: options.dontAskAgain } : {}),
+			...(answers ? { answers } : {}),
+			...(dontAskAgain !== undefined ? { dontAskAgain } : {}),
 		};
-		return this._submitInbox(itemId, cloudProjectsPaths.inboxResponse(itemId), body, ['resolved', 'released'], options);
+		return this._submitInbox(itemId, cloudProjectsPaths.inboxResponse(itemId), body, entry => entry.state === 'resolved' || isReleased(entry), options);
 	}
 
 	async replyToInboxEntry(itemId: string, text: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
@@ -354,12 +371,14 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		await this._api.write(cloudProjectsPaths.inboxReply(itemId), { commandId: this._commandId(options), text: normalized });
 	}
 
-	/** A snooze body carries no command identifier: setting the same time again is harmless. */
-	snoozeInboxEntry(itemId: string, until: string | null, _options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult> {
+	/** A snooze carries a command identifier only while the inbox summary says the service takes one; setting the same time again is harmless. */
+	snoozeInboxEntry(itemId: string, until: string | null, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult> {
 		if (!isValidCloudProjectSnoozeUntil(until)) {
 			return Promise.reject(new TypeError('A snooze ends within 30 days.'));
 		}
-		return this._submitInbox(itemId, cloudProjectsPaths.inboxSnooze(itemId), { until }, until === null ? ['open', 'resolved', 'released'] : ['snoozed', 'resolved', 'released'], undefined, 'none');
+		// An item stays open while snoozed, so the snooze is what shows whether the change took effect.
+		const isSettled = () => true;
+		return this._submitInbox(itemId, cloudProjectsPaths.inboxSnooze(itemId), { until }, isSettled, options, this._inboxFlags.snoozeCommands ? 'commandId' : 'none');
 	}
 
 	/**
@@ -367,14 +386,14 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	 * a settled state, it is re-read after 2, 4, 8 and 16 seconds, until it is resolved or released. A 503
 	 * `inbox_delivery_failed` is a definite refusal and propagates without a retry.
 	 */
-	private async _submitInbox(itemId: string, path: string, body: Readonly<Record<string, unknown>>, settledStates: readonly CloudProjectInboxState[], options: ICloudProjectsWriteRequestOptions | undefined, idField: 'commandId' | 'none' = 'commandId'): Promise<ICloudProjectsInboxSettleResult> {
+	private async _submitInbox(itemId: string, path: string, body: Readonly<Record<string, unknown>>, isSettled: (entry: ICloudProjectInboxEntry) => boolean, options: ICloudProjectsWriteRequestOptions | undefined, idField: 'commandId' | 'none' = 'commandId'): Promise<ICloudProjectsInboxSettleResult> {
 		const response = idField === 'none'
 			? await this._api.write<unknown>(path, body, { idField })
 			: await this._api.write<unknown>(path, { commandId: this._commandId(options), ...body });
 		let item = parseCloudProjectInboxEntryEnvelope(response);
 		const resolvedByStatus = asRecordStatus(response) === 'resolved';
 		const evaluate = (entry: ICloudProjectInboxEntry | undefined): ICloudProjectsInboxSettleResult | undefined =>
-			entry && (entry.released || settledStates.includes(entry.state)) ? { item: entry, settled: true, released: entry.state === 'released' || !!entry.released } : resolvedByStatus && !entry ? { settled: true, released: false } : undefined;
+			entry && isSettled(entry) ? { item: entry, settled: true, released: isReleased(entry) } : resolvedByStatus && !entry ? { settled: true, released: false } : undefined;
 
 		let result = evaluate(item);
 		for (const delay of CLOUD_PROJECTS_INBOX_POLL_DELAYS) {

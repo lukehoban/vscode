@@ -473,7 +473,10 @@ export function canReplyToCloudProjectInboxEntry(entry: Pick<ICloudProjectInboxE
 /** The text of a reply: line endings normalized and trimmed, 1-2,000 characters; `undefined` when invalid. */
 export function normalizeCloudProjectInboxReply(value: string): string | undefined {
 	const normalized = value.replace(/\r\n/gu, '\n').trim();
-	return normalized.length >= 1 && normalized.length <= 2000 ? normalized : undefined;
+	if (normalized.length < 1 || normalized.length > 2000 || /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]/u.test(normalized)) {
+		return undefined;
+	}
+	return normalized;
 }
 
 const maxSnoozeMilliseconds = 30 * 24 * 60 * 60 * 1000;
@@ -525,17 +528,26 @@ export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectI
 	const invalid: string[] = [];
 	for (const question of questions) {
 		const input = inputs[question.id];
+		if (question.kind === 'text' && typeof input === 'string' && input.length > maxAnswerTextLength) {
+			invalid.push(question.id);
+			continue;
+		}
 		const measured = question.kind === 'text' && typeof input === 'string' && input.trim() ? input.trim().length : (question.kind === 'number' || question.kind === 'integer') && typeof input === 'number' ? input : undefined;
 		if (measured !== undefined && !isInLimits(question, measured)) {
 			invalid.push(question.id);
 			continue;
 		}
-		const typed = question.allowFreeformInput ? freeform[question.id]?.trim() : undefined;
+		const typed = question.allowFreeformInput && (question.kind === 'single-select' || question.kind === 'multi-select') ? freeform[question.id]?.trim() : undefined;
+		if (typed && typed.length > maxAnswerTextLength) {
+			invalid.push(question.id);
+			continue;
+		}
 		let value = toAnswerValue(question, input);
-		if (typed && value && (value.kind === 'selected' || value.kind === 'selected-many')) {
-			value = { ...value, freeformValues: [typed] };
-		} else if (typed && !value && (question.kind === 'single-select' || question.kind === 'multi-select')) {
-			value = { kind: 'text', value: typed };
+		if (typed) {
+			// A typed text goes with a selection only as freeform values; a single selection then holds the typed text itself.
+			value = question.kind === 'multi-select'
+				? { kind: 'selected-many', value: value?.kind === 'selected-many' ? value.value : [], freeformValues: [typed] }
+				: { kind: 'selected', value: typed, freeformValues: [typed] };
 		}
 		if (value) {
 			answers[question.id] = { state: 'submitted', value };
@@ -546,6 +558,32 @@ export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectI
 		}
 	}
 	return { answers, missing, invalid };
+}
+
+const maxAnswerTextLength = 4000;
+const maxAnswerQuestions = 5;
+const maxAnswersBytes = 12_000;
+
+/** Checks answers against the limits of a response: at most 5, 12,000 bytes encoded, and free-form values only where allowed. Returns a problem, or `undefined`. */
+export function validateCloudProjectInboxAnswers(answers: CloudProjectInboxAnswers): string | undefined {
+	const entries = Object.values(answers);
+	if (entries.length > maxAnswerQuestions) {
+		return 'An answer covers at most 5 questions.';
+	}
+	for (const answer of entries) {
+		const value = answer.state === 'submitted' ? answer.value : undefined;
+		const freeformValues = answer.state === 'submitted' ? answer.value.freeformValues : answer.freeformValues;
+		if (freeformValues && (freeformValues.length === 0 || freeformValues.length > 5 || freeformValues.some(text => text.length < 1 || text.length > maxAnswerTextLength) || (value && value.kind !== 'selected' && value.kind !== 'selected-many'))) {
+			return 'Free-form values are invalid.';
+		}
+		if (value?.kind === 'text' && value.value.length > maxAnswerTextLength) {
+			return 'A text answer has at most 4,000 characters.';
+		}
+		if (value?.kind === 'selected-many' && new Set(value.value).size !== value.value.length) {
+			return 'Selections must be distinct.';
+		}
+	}
+	return new TextEncoder().encode(JSON.stringify(answers)).length > maxAnswersBytes ? 'The answers are too large.' : undefined;
 }
 
 /** `minimum`/`maximum` bound a number's value, or a text answer's length. */
@@ -586,11 +624,18 @@ export interface ICloudProjectsInboxProjectSummary {
 
 export interface ICloudProjectsInboxSummary {
 	readonly projects: readonly ICloudProjectsInboxProjectSummary[];
+	/** Whether a snooze takes a command identifier. */
+	readonly snoozeCommands?: boolean;
+	/** Whether "don't ask again" can be offered. */
+	readonly seen?: boolean;
 }
 
 /** Reads `GET /inbox`; the per-project counts feed the badge. */
 export function parseCloudProjectsInboxSummary(value: unknown): ICloudProjectsInboxSummary {
+	const record = asRecord(value);
 	return {
+		snoozeCommands: record?.snoozeCommands === true ? true : undefined,
+		seen: record?.seen === true ? true : undefined,
 		projects: parseCloudProjectsList(asRecord(value)?.projects, [], entry => {
 			const record = asRecord(entry);
 			const projectId = asString(record?.projectId);
