@@ -168,4 +168,31 @@ suite('Cloud Projects wording and chart', () => {
 		model.dispose();
 		assert.strictEqual(changes, 1);
 	});
+
+	test('automations are read again on a poll only when the digest changed or two minutes passed', async () => {
+		const provider = new CloudProjectAutomationsMock();
+		let reads = 0;
+		const list = provider.listAutomations.bind(provider);
+		Object.assign(provider, { listAutomations: (ids: readonly string[]) => { reads++; return list(ids); } });
+		const realNow = Date.now;
+		let now = 1_000_000;
+		Date.now = () => now;
+		const model = new CloudProjectsOverviewModel(new CloudProjectOverviewMock(), testProject, provider);
+		try {
+			await model.refresh();
+			await model.poll();
+			const settled = reads;
+			now += 60_000;
+			await model.poll();
+			const withinInterval = reads - settled;
+			now += 61_000;
+			await model.poll();
+			const afterInterval = reads - settled;
+			await model.refresh();
+			assert.deepStrictEqual({ withinInterval, afterInterval, refreshReads: reads - settled - 1 }, { withinInterval: 0, afterInterval: 1, refreshReads: 1 });
+		} finally {
+			Date.now = realNow;
+			model.dispose();
+		}
+	});
 });

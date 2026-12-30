@@ -60,6 +60,7 @@ export class CloudProjectLibraryView extends Disposable {
 		this._model = this._register(new CloudProjectsLibraryModel(this._cloudProjectsService.overview, _project));
 		this._root = dom.append(_container, dom.$('.cloud-project-view.cloud-project-library'));
 		this._root.setAttribute('role', 'region');
+		this._root.tabIndex = -1;
 		this._root.setAttribute('aria-label', localize('cloudProjects.library.regionLabel', "Library of {0}", singleLine(_project.name)));
 		this._register(this._model.onDidChange(() => this._render()));
 		this._register({ dispose: () => this._releaseImage() });
@@ -91,7 +92,8 @@ export class CloudProjectLibraryView extends Disposable {
 
 	private _render(): void {
 		const active = this._root.ownerDocument.activeElement;
-		const focusedKey = dom.isHTMLElement(active) && this._root.contains(active) ? active.dataset.key : undefined;
+		const hadFocus = dom.isHTMLElement(active) && this._root.contains(active);
+		const focusedKey = dom.isHTMLElement(active) && hadFocus ? active.dataset.key : undefined;
 		const scrollTop = this._container.scrollTop;
 		const selection = dom.isHTMLInputElement(active) && this._root.contains(active) ? [active.selectionStart, active.selectionEnd] : undefined;
 		this._renderStore.clear();
@@ -127,7 +129,10 @@ export class CloudProjectLibraryView extends Disposable {
 
 		this._container.scrollTop = scrollTop;
 		const restored = focusedKey ? this._root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`) : undefined;
-		restored?.focus({ preventScroll: true });
+		if (hadFocus) {
+			// An element that is gone must not drop focus to the page; the view keeps it.
+			(restored ?? this._root).focus({ preventScroll: true });
+		}
 		if (dom.isHTMLInputElement(restored) && selection?.[0] !== null && selection?.[0] !== undefined) {
 			restored.setSelectionRange(selection[0], selection[1] ?? selection[0]);
 		}
