@@ -30,6 +30,7 @@ import './contrib/layout/browser/sessions.layout.contribution.js';
 import './contrib/canvases/electron-browser/sessionCanvases.contribution.js';
 import '../workbench/contrib/sessions/electron-browser/sessionDiskSpace.contribution.js';
 import '../workbench/contrib/sessions/electron-browser/shareThisComputer.contribution.js';
+import '../workbench/contrib/sessions/providers/cloudProjects/electron-browser/cloudProjectsRequestService.contribution.js';
 
 //#endregion
 

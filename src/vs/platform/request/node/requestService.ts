@@ -52,6 +52,8 @@ export interface NodeRequestOptions extends IRequestOptions {
 	strictSSL?: boolean;
 	ca?: string[];
 	isChromiumNetwork?: boolean;
+	/** A body that is not text, used instead of `data`. */
+	binaryData?: Uint8Array;
 	getRawRequest?(options: IRequestOptions): IRawRequestFunction;
 }
 
@@ -318,6 +320,7 @@ async function nodeRequestAttempt(options: NodeRequestOptions, token: Cancellati
 					url: target.url,
 					type: method,
 					data: removeBody ? undefined : options.data,
+					binaryData: removeBody ? undefined : options.binaryData,
 					followRedirects: followRedirects - 1,
 					headers: stripRedirectHeaders(options.headers, target.crossOrigin, removeBody),
 					user: target.crossOrigin ? undefined : options.user,
@@ -390,7 +393,9 @@ async function nodeRequestAttempt(options: NodeRequestOptions, token: Cancellati
 			req.removeHeader('Content-Length');
 		}
 
-		if (options.data) {
+		if (options.binaryData) {
+			req.write(Buffer.from(options.binaryData.buffer, options.binaryData.byteOffset, options.binaryData.byteLength));
+		} else if (options.data) {
 			if (typeof options.data === 'string') {
 				req.write(options.data);
 			}

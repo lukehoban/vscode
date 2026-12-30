@@ -165,6 +165,9 @@ import './contrib/providers/remoteAgentHost/browser/webTunnelAgentHostService.co
 // Tunnel agent host — reconciles discovered tunnels into session providers
 import './contrib/providers/remoteAgentHost/browser/tunnelAgentHost.contribution.js';
 
+// Cloud Projects — not available in the browser
+import './contrib/providers/cloudProjects/browser/cloudProjectsRequestService.web.contribution.js';
+
 // WSL agent host — reconciles cached WSL distros into session providers
 import './contrib/providers/remoteAgentHost/browser/wslAgentHost.contribution.js';
 
