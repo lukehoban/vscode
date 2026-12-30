@@ -219,3 +219,11 @@
 	width: auto;
 	padding: 4px 16px;
 }
+
+.cloud-project-automation-form .event-triggers li,
+.cloud-project-automation-form .event-picker {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}

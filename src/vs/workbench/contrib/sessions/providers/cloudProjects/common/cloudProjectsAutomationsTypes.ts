@@ -9,7 +9,8 @@ import { sanitizeCloudProjectsText } from './cloudProjectsDataModels.js';
 /** Enumerations from the service are open: every `state`, `outcome` and similar field may hold a value not listed here. */
 export type CloudProjectAutomationTrigger =
 	| { readonly kind: 'schedule'; readonly cron: string; readonly raw?: unknown }
-	| { readonly kind: 'event'; readonly event: string; readonly raw?: unknown };
+	/** `event` joins the event and its action with a dot, for example `pull_request.opened`. `filters` are the other fields, such as `merged`. */
+	| { readonly kind: 'event'; readonly event: string; readonly filters?: Readonly<Record<string, unknown>>; readonly raw?: unknown };
 
 export interface ICloudProjectAutomationLastRun {
 	readonly state: string;
@@ -32,6 +33,7 @@ export interface ICloudProjectAutomation {
 	readonly lastRun?: ICloudProjectAutomationLastRun;
 	/** The tags a person put on the automation; tags the service uses for its own bookkeeping are left out. */
 	readonly tags: readonly string[];
+	readonly modelId?: string;
 }
 
 export interface ICloudProjectAutomationList {
@@ -126,6 +128,9 @@ export interface ICloudProjectAutomationInput {
 	readonly triggers: readonly CloudProjectAutomationTrigger[];
 	readonly repositoryId: string;
 	readonly enabled: boolean;
+	/** Left out to keep what the automation has. An empty string clears it, and clearing the model clears the reasoning effort too. */
+	readonly modelId?: string;
+	readonly reasoningEffort?: string;
 }
 
 const maxName = 500;
@@ -150,12 +155,16 @@ function parseTrigger(value: unknown): CloudProjectAutomationTrigger | undefined
 	if (!record) {
 		return undefined;
 	}
+	const event = text(record.event, maxName) ?? text(record.type, maxName) ?? text(record.kind, maxName);
 	const cron = text(record.cron, maxName) ?? text(record.expression, maxName) ?? text(asRecord(record.schedule)?.cron, maxName);
-	if (cron) {
+	if (cron && (!event || event === 'cron')) {
 		return { kind: 'schedule', cron, raw: value };
 	}
-	const event = text(record.event, maxName) ?? text(record.type, maxName) ?? text(record.kind, maxName);
-	return event ? { kind: 'event', event, raw: value } : undefined;
+	if (!event) {
+		return undefined;
+	}
+	const { event: _event, type: _type, kind: _kind, ...filters } = record;
+	return { kind: 'event', event, filters, raw: value };
 }
 
 export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutomation | undefined {
@@ -184,6 +193,7 @@ export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutoma
 			createdAt: asString(lastRun.createdAt),
 			updatedAt: asString(lastRun.updatedAt),
 		} : undefined,
+		modelId: text(record.modelId, maxName) || undefined,
 		tags: Array.isArray(record.tags) ? record.tags.flatMap(tag => typeof tag === 'string' && isVisibleAutomationTag(tag) ? [sanitizeCloudProjectsText(tag, maxName)] : []) : [],
 	};
 }
@@ -313,4 +323,61 @@ export interface ICloudProjectAutomationSaveRequest {
 	readonly input: ICloudProjectAutomationInput;
 	/** Present when changing an automation: the version the changes are based on. */
 	readonly automation?: ICloudProjectAutomation;
+}
+
+/** A model an automation can run with. */
+export interface ICloudProjectAutomationModelOption {
+	readonly id: string;
+	readonly name: string;
+	readonly reasoningEfforts: readonly string[];
+}
+
+/** Keeps the models the account may use: a policy state that is empty or `enabled`. A missing list is an empty one. */
+export function parseCloudProjectAutomationModels(value: unknown): readonly ICloudProjectAutomationModelOption[] {
+	const list = Array.isArray(value) ? value : asRecord(value)?.models ?? asRecord(value)?.items;
+	if (!Array.isArray(list)) {
+		return [];
+	}
+	return list.flatMap(entry => {
+		const record = asRecord(entry);
+		const id = asString(record?.id);
+		const policyState = record?.policyState;
+		if (!record || !id || !(policyState === undefined || policyState === null || policyState === '' || policyState === 'enabled')) {
+			return [];
+		}
+		const efforts = Array.isArray(record.reasoningEfforts) ? record.reasoningEfforts.flatMap(effort => asString(effort) ? [sanitizeCloudProjectsText(asString(effort)!, maxName)] : []) : [];
+		return [{ id, name: text(record.name, maxName) || id, reasoningEfforts: efforts }];
+	});
+}
+
+/** One kind of event an automation can start on. */
+export interface ICloudProjectTriggerCatalogEntry {
+	readonly event: string;
+	readonly label: string;
+	/** The actions that can be used; empty when the event has none to choose. */
+	readonly actions: readonly string[];
+}
+
+/** Reads the trigger catalog, leaving out events and actions the service does not support. */
+export function parseCloudProjectTriggerCatalog(value: unknown): readonly ICloudProjectTriggerCatalogEntry[] {
+	const entries = asRecord(value)?.entries;
+	if (!Array.isArray(entries)) {
+		return [];
+	}
+	return entries.flatMap(entry => {
+		const record = asRecord(entry);
+		const event = asString(record?.event);
+		if (!record || !event || record.supported === false) {
+			return [];
+		}
+		const unsupported = new Set((Array.isArray(record.unsupportedActions) ? record.unsupportedActions : []).flatMap(item => {
+			const action = asString(asRecord(item)?.action) ?? asString(item);
+			return action && asRecord(item)?.supported !== true ? [action] : [];
+		}));
+		const actions = (Array.isArray(record.actions) ? record.actions : []).flatMap(item => {
+			const action = asString(item) ?? asString(asRecord(item)?.action);
+			return action && !unsupported.has(action) ? [sanitizeCloudProjectsText(action, maxName)] : [];
+		});
+		return [{ event: sanitizeCloudProjectsText(event, maxName), label: text(record.label, maxName) || event, actions }];
+	});
 }

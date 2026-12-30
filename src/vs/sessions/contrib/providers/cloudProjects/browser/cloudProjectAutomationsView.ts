@@ -187,6 +187,8 @@ export class CloudProjectAutomationsView extends Disposable {
 				return false;
 			},
 			validateTriggers: this._model.canValidateTriggers ? (repositoryId, triggers) => this._model.validateTriggers(repositoryId, triggers, automation?.automationId) : undefined,
+			getModels: () => this._model.listModels(),
+			getTriggerCatalog: () => this._model.getTriggerCatalog(),
 			cancel: () => this._closeForm(),
 		});
 		this._form.value.focus();

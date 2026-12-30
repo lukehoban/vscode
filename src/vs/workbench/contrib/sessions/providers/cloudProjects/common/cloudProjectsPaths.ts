@@ -52,6 +52,7 @@ export const cloudProjectsPaths = {
 	/** Saving (PUT) and listing (GET) share this path. */
 	automationsSave: (repositoryId: string) => `repositories/${segment(repositoryId)}/automations`,
 	automation: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}`,
+	automationTriggerCatalog: () => 'automation-trigger-catalog',
 	automationTriggerValidation: (repositoryId: string) => `repositories/${segment(repositoryId)}/automation-trigger-validation`,
 	automationEnabled: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}/enabled`,
 	automationRuns: (repositoryId: string, automationId: string, params: { readonly revision?: string; readonly limit?: number; readonly cursor?: string } = {}) =>

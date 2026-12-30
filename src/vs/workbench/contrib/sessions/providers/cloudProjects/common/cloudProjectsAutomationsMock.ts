@@ -84,12 +84,22 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 			}
 			return { next: triggers.some(trigger => trigger.kind === 'schedule') ? '2025-01-20T09:00:00Z' : undefined, warnings: [] };
 		},
+		listModels: async () => [
+			{ id: 'model-fast', name: 'Fast Model', reasoningEfforts: [] },
+			{ id: 'model-deep', name: 'Deep Model', reasoningEfforts: ['low', 'medium', 'high'] },
+		],
+		getTriggerCatalog: async () => [
+			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'] },
+			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'] },
+			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'] },
+		],
 	};
 
 	private _toAutomation(automationId: string, input: ICloudProjectAutomationInput, generation: number, previous?: ICloudProjectAutomation): ICloudProjectAutomation {
 		return {
-			repositoryId: input.repositoryId, automationId, name: input.name, enabled: input.enabled, generation, revisionId: `revision-${generation}`,
+			repositoryId: input.repositoryId, automationId, name: input.name, enabled: previous ? previous.enabled : input.enabled, generation, revisionId: `revision-${generation}`,
 			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: 0 }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
+			modelId: input.modelId === undefined ? previous?.modelId : input.modelId || undefined,
 		};
 	}
 

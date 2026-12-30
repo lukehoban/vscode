@@ -13,8 +13,10 @@ import { localize } from '../../../../../nls.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectTriggerValidation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { describeCloudProjectCron, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+
+const keepModel = '\u0000keep';
 
 interface IScheduleRow {
 	readonly element: HTMLElement;
@@ -29,6 +31,10 @@ export interface ICloudProjectAutomationFormCallbacks {
 	save(input: ICloudProjectAutomationInput): Promise<boolean>;
 	/** Checks triggers with the service. Absent when only the local check is possible. */
 	validateTriggers?(repositoryId: string, triggers: readonly CloudProjectAutomationTrigger[]): Promise<ICloudProjectTriggerValidation>;
+	/** The models to choose from; the model section is left out when this is absent or empty. */
+	getModels?(): Promise<readonly ICloudProjectAutomationModelOption[]>;
+	/** The events that can start an automation; the event picker is left out when this is absent or empty. */
+	getTriggerCatalog?(): Promise<readonly ICloudProjectTriggerCatalogEntry[]>;
 	cancel(): void;
 }
 
@@ -45,7 +51,13 @@ export class CloudProjectAutomationForm extends Disposable {
 	private readonly _enabled: Checkbox;
 	private readonly _saveButton: Button;
 	private readonly _rowStore = this._register(new DisposableStore());
-	private readonly _eventTriggers: readonly CloudProjectAutomationTrigger[];
+	private _eventTriggers: CloudProjectAutomationTrigger[];
+	private readonly _eventsContainer: HTMLElement;
+	private readonly _eventsStore = this._register(new DisposableStore());
+	private readonly _modelSection: HTMLElement;
+	private readonly _currentModelId: string | undefined;
+	private _modelSelect: HTMLSelectElement | undefined;
+	private _effortSelect: HTMLSelectElement | undefined;
 	private readonly _triggerPreview: HTMLElement;
 	private readonly _previewScheduler = this._register(new RunOnceScheduler(() => void this._updatePreview(), 500));
 	private _previewVersion = 0;
@@ -63,6 +75,7 @@ export class CloudProjectAutomationForm extends Disposable {
 	) {
 		super();
 		this._eventTriggers = _automation?.triggers.filter(trigger => trigger.kind === 'event') ?? [];
+		this._currentModelId = _automation?.modelId;
 
 		this.element = dom.append(container, dom.$('form.cloud-project-automation-form', { novalidate: '' }));
 		this._register(dom.addDisposableListener(this.element, dom.EventType.SUBMIT, event => {
@@ -106,14 +119,16 @@ export class CloudProjectAutomationForm extends Disposable {
 		addSchedule.label = localize('cloudProjects.automations.form.addSchedule', "Add Schedule");
 		this._register(addSchedule.onDidClick(() => this._addSchedule('', true)));
 
-		if (this._eventTriggers.length) {
-			const events = dom.append(this.element, dom.$('.form-section'));
-			dom.append(events, dom.$('.form-label', undefined, localize('cloudProjects.automations.form.events', "Other Triggers")));
-			dom.append(events, dom.$('.form-hint', undefined, localize('cloudProjects.automations.form.eventsHint', "These start the automation on an event. They are kept as they are.")));
-			const list = dom.append(events, dom.$('ul.event-triggers'));
-			for (const trigger of this._eventTriggers) {
-				dom.append(list, dom.$('li', undefined, trigger.kind === 'event' ? trigger.event : ''));
-			}
+		const events = dom.append(this.element, dom.$('.form-section'));
+		dom.append(events, dom.$('.form-label', undefined, localize('cloudProjects.automations.form.events', "Event Triggers")));
+		this._eventsContainer = dom.append(events, dom.$('ul.event-triggers'));
+		this._renderEvents();
+		if (this._callbacks.getTriggerCatalog) {
+			void this._callbacks.getTriggerCatalog().then(catalog => {
+				if (!this._store.isDisposed && catalog.length) {
+					this._addEventPicker(events, catalog);
+				}
+			}, () => undefined);
 		}
 
 		const repositories = project.repositories.repositories;
@@ -135,6 +150,16 @@ export class CloudProjectAutomationForm extends Disposable {
 			dom.append(enabledRow, dom.$('span.checkbox-label', undefined, localize('cloudProjects.automations.form.enabled', "Enabled")));
 		}
 		this._schedulePreview();
+
+		this._modelSection = dom.append(this.element, dom.$('.form-section'));
+		this._modelSection.style.display = 'none';
+		if (this._callbacks.getModels) {
+			void this._callbacks.getModels().then(models => {
+				if (!this._store.isDisposed && models.length) {
+					this._renderModels(models, !!_automation);
+				}
+			}, () => undefined);
+		}
 
 		const actions = dom.append(this.element, dom.$('.form-actions'));
 		this._saveButton = this._register(new Button(actions, { ...defaultButtonStyles }));
@@ -199,6 +224,107 @@ export class CloudProjectAutomationForm extends Disposable {
 		row.input.inputElement.setAttribute('aria-invalid', error ? 'true' : 'false');
 	}
 
+	private _renderEvents(): void {
+		this._eventsStore.clear();
+		dom.clearNode(this._eventsContainer);
+		for (const trigger of this._eventTriggers) {
+			const item = dom.append(this._eventsContainer, dom.$('li'));
+			dom.append(item, dom.$('span', undefined, trigger.kind === 'event' ? trigger.event : ''));
+			const remove = this._eventsStore.add(new Button(item, { ...defaultButtonStyles, secondary: true }));
+			remove.label = localize('cloudProjects.automations.form.removeEvent', "Remove");
+			this._eventsStore.add(remove.onDidClick(() => {
+				this._eventTriggers = this._eventTriggers.filter(candidate => candidate !== trigger);
+				this._renderEvents();
+				this._schedulePreview();
+			}));
+		}
+	}
+
+	private _addEventPicker(parent: HTMLElement, catalog: readonly ICloudProjectTriggerCatalogEntry[]): void {
+		const picker = dom.append(parent, dom.$('.event-picker'));
+		const eventSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.event', "Event") }));
+		const actionSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.action', "Action") }));
+		const mergedSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.merged', "Merged") }));
+		dom.append(mergedSelect, dom.$<HTMLOptionElement>('option', { value: 'true' }, localize('cloudProjects.automations.form.mergedYes', "Merged")));
+		dom.append(mergedSelect, dom.$<HTMLOptionElement>('option', { value: 'false' }, localize('cloudProjects.automations.form.mergedNo', "Closed without merging")));
+		const conclusions = this._register(new InputBox(picker, this._contextViewService, {
+			ariaLabel: localize('cloudProjects.automations.form.conclusions', "Conclusions, separated by commas"),
+			placeholder: localize('cloudProjects.automations.form.conclusionsPlaceholder', "Conclusions, for example failure, success"),
+			inputBoxStyles: defaultInputBoxStyles,
+		}));
+		for (const entry of catalog) {
+			dom.append(eventSelect, dom.$<HTMLOptionElement>('option', { value: entry.event }, entry.label));
+		}
+		const current = (): { entry: ICloudProjectTriggerCatalogEntry; action: string } => {
+			const entry = catalog.find(candidate => candidate.event === eventSelect.value) ?? catalog[0];
+			return { entry, action: actionSelect.value };
+		};
+		const refresh = () => {
+			const { entry } = current();
+			dom.clearNode(actionSelect);
+			for (const action of entry.actions) {
+				dom.append(actionSelect, dom.$<HTMLOptionElement>('option', { value: action }, action));
+			}
+			actionSelect.style.display = entry.actions.length ? '' : 'none';
+			const joined = entry.actions.length ? `${entry.event}.${actionSelect.value}` : entry.event;
+			mergedSelect.style.display = joined === 'pull_request.closed' ? '' : 'none';
+			conclusions.element.style.display = joined === 'workflow_run.completed' ? '' : 'none';
+		};
+		this._register(dom.addDisposableListener(eventSelect, dom.EventType.CHANGE, refresh));
+		this._register(dom.addDisposableListener(actionSelect, dom.EventType.CHANGE, refresh));
+		refresh();
+		const add = this._register(new Button(picker, { ...defaultButtonStyles, secondary: true }));
+		add.label = localize('cloudProjects.automations.form.addEvent', "Add Event Trigger");
+		this._register(add.onDidClick(() => {
+			const { entry, action } = current();
+			const event = entry.actions.length ? `${entry.event}.${action}` : entry.event;
+			const filters: Record<string, unknown> = {};
+			if (event === 'pull_request.closed') {
+				filters.merged = mergedSelect.value === 'true';
+			} else if (event === 'workflow_run.completed') {
+				const values = conclusions.value.split(',').map(value => value.trim()).filter(value => value);
+				if (!values.length) {
+					conclusions.focus();
+					return;
+				}
+				filters.conclusions = values;
+			}
+			this._eventTriggers = [...this._eventTriggers, { kind: 'event', event, filters }];
+			this._renderEvents();
+			this._schedulePreview();
+		}));
+	}
+
+	private _renderModels(models: readonly ICloudProjectAutomationModelOption[], isEdit: boolean): void {
+		this._modelSection.style.display = '';
+		const label = dom.append(this._modelSection, dom.$('label.form-label', undefined, localize('cloudProjects.automations.form.model', "Model")));
+		const select = dom.append(this._modelSection, dom.$<HTMLSelectElement>('select.form-select'));
+		select.id = 'cloud-project-automation-model';
+		label.setAttribute('for', select.id);
+		dom.append(select, dom.$<HTMLOptionElement>('option', { value: keepModel }, isEdit ? localize('cloudProjects.automations.form.modelKeep', "Keep current") : localize('cloudProjects.automations.form.modelDefault', "Default")));
+		if (isEdit) {
+			dom.append(select, dom.$<HTMLOptionElement>('option', { value: '' }, localize('cloudProjects.automations.form.modelClear', "Use the default")));
+		}
+		for (const model of models) {
+			dom.append(select, dom.$<HTMLOptionElement>('option', { value: model.id }, model.name));
+		}
+		select.value = this._currentModelId && models.some(model => model.id === this._currentModelId) ? this._currentModelId : keepModel;
+		const effort = dom.append(this._modelSection, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.effort', "Reasoning effort") }));
+		const refreshEfforts = () => {
+			const efforts = models.find(model => model.id === select.value)?.reasoningEfforts ?? [];
+			dom.clearNode(effort);
+			dom.append(effort, dom.$<HTMLOptionElement>('option', { value: '' }, localize('cloudProjects.automations.form.effortDefault', "Default effort")));
+			for (const value of efforts) {
+				dom.append(effort, dom.$<HTMLOptionElement>('option', { value }, value));
+			}
+			effort.style.display = efforts.length ? '' : 'none';
+		};
+		this._register(dom.addDisposableListener(select, dom.EventType.CHANGE, refreshEfforts));
+		refreshEfforts();
+		this._modelSelect = select;
+		this._effortSelect = effort;
+	}
+
 	private _schedulePreview(): void {
 		if (this._callbacks.validateTriggers) {
 			this._previewScheduler.schedule();
@@ -241,7 +367,12 @@ export class CloudProjectAutomationForm extends Disposable {
 			...this._schedules.map((row): CloudProjectAutomationTrigger => row.trigger?.kind === 'schedule' && row.trigger.cron === row.input.value.trim() ? row.trigger : { kind: 'schedule', cron: row.input.value.trim() }),
 			...this._eventTriggers,
 		];
+		// Nothing is sent for the model unless one was chosen or cleared: the service then keeps what it has.
+		const modelValue = this._modelSelect?.value;
+		const modelChosen = modelValue !== undefined && modelValue !== keepModel;
 		return {
+			modelId: modelChosen ? modelValue : undefined,
+			reasoningEffort: modelChosen && modelValue ? this._effortSelect?.value || undefined : undefined,
 			name: this._name.value.trim(),
 			prompt: this._prompt.value.trim(),
 			triggers,

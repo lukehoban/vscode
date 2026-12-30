@@ -18,6 +18,10 @@ import {
 	ICloudProjectAutomationProposalChange,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationProposalList,
+	ICloudProjectAutomationModelOption,
+	ICloudProjectTriggerCatalogEntry,
+	parseCloudProjectAutomationModels,
+	parseCloudProjectTriggerCatalog,
 	ICloudProjectAutomationRun,
 	ICloudProjectAutomationRunsPage,
 	ICloudProjectAutomationStopResult,
@@ -39,6 +43,10 @@ export interface ICloudProjectAutomationAuthoring {
 	delete(automation: ICloudProjectAutomation): Promise<void>;
 	/** Checks triggers with the service and previews when they would start. Absent when only local checks are possible. */
 	validateTriggers?(repositoryId: string, triggers: readonly CloudProjectAutomationTrigger[], automationId?: string): Promise<ICloudProjectTriggerValidation>;
+	/** The models an automation can use. When this fails the model is left as it is. */
+	listModels?(): Promise<readonly ICloudProjectAutomationModelOption[]>;
+	/** The events and actions that can start an automation. */
+	getTriggerCatalog?(): Promise<readonly ICloudProjectTriggerCatalogEntry[]>;
 }
 
 export interface ICloudProjectAutomationsProvider {
@@ -77,7 +85,7 @@ function toWireTrigger(trigger: CloudProjectAutomationTrigger): unknown {
 	if (trigger.raw !== undefined) {
 		return trigger.raw;
 	}
-	return trigger.kind === 'schedule' ? { type: 'cron', cron: trigger.cron } : { type: trigger.event };
+	return trigger.kind === 'schedule' ? { event: 'cron', cron: trigger.cron } : { ...trigger.filters, event: trigger.event };
 }
 
 /** The tag that ties an automation to its project. It is sent to the service and never shown. */
@@ -99,6 +107,13 @@ export function buildCloudProjectAutomationSaveBody(request: ICloudProjectAutoma
 		prompt: input.prompt,
 		triggers: input.triggers.map(toWireTrigger),
 	};
+	if (input.modelId !== undefined) {
+		body.modelId = input.modelId;
+		// Clearing the model clears its reasoning effort too.
+		body.reasoningEffort = input.modelId === '' ? '' : input.reasoningEffort;
+	} else if (input.reasoningEffort !== undefined) {
+		body.reasoningEffort = input.reasoningEffort;
+	}
 	if (!automation) {
 		body.tags = [projectTag(request.projectId)];
 		body.enabled = input.enabled;
@@ -110,10 +125,14 @@ export function buildCloudProjectAutomationSaveBody(request: ICloudProjectAutoma
 const deleteRunsStillStopping = 'automation_runs_stop_incomplete';
 const deleteUnavailable = 'automation_delete_unavailable';
 
-function parseTriggerValidation(value: unknown): ICloudProjectTriggerValidation {
+/** The service lists three upcoming times per schedule in one list that is not necessarily sorted; the earliest is the next run. */
+export function parseTriggerValidation(value: unknown): ICloudProjectTriggerValidation {
 	const record = asRecord(value);
-	const first = Array.isArray(record?.next) ? record.next[0] : record?.next;
-	const next = asString(first) ?? asString(asRecord(first)?.at) ?? asString(asRecord(first)?.nextRun);
+	const candidates = (Array.isArray(record?.next) ? record.next : record?.next === undefined ? [] : [record.next]).flatMap(item => {
+		const time = asString(item) ?? asString(asRecord(item)?.at);
+		return time && !Number.isNaN(Date.parse(time)) ? [time] : [];
+	});
+	const next = candidates.reduce<string | undefined>((earliest, time) => earliest === undefined || Date.parse(time) < Date.parse(earliest) ? time : earliest, undefined);
 	const warnings = Array.isArray(record?.warnings) ? record.warnings.flatMap(warning => {
 		const message = asString(warning) ?? asString(asRecord(warning)?.message);
 		return message ? [sanitizeCloudProjectsText(message, 500)] : [];
@@ -155,6 +174,8 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 			triggers: triggers.map(toWireTrigger),
 			automationId,
 		}, { idField: 'none' })),
+		listModels: async () => parseCloudProjectAutomationModels(await this._api.get<unknown>(cloudProjectsPaths.copilotModels())),
+		getTriggerCatalog: async () => parseCloudProjectTriggerCatalog(await this._api.get<unknown>(cloudProjectsPaths.automationTriggerCatalog())),
 	};
 
 

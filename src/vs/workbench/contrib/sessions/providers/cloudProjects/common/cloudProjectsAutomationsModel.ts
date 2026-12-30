@@ -18,6 +18,8 @@ import {
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
+	ICloudProjectAutomationModelOption,
+	ICloudProjectTriggerCatalogEntry,
 	ICloudProjectTriggerValidation,
 } from './cloudProjectsAutomationsTypes.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
@@ -122,6 +124,24 @@ async function guardConflict<T>(perform: () => Promise<T>): Promise<T> {
 	}
 }
 
+/** Words the refusals of a save clearly. Other codes keep the message of the service. */
+async function guardSave<T>(perform: () => Promise<T>): Promise<T> {
+	try {
+		return await guardConflict(perform);
+	} catch (error) {
+		if (error instanceof CloudProjectsApiError) {
+			const message = error.code === 'automation_name_conflict' ? localize('cloudProjects.automations.save.nameConflict', "Another automation in this repository already has this name. Choose a different name.")
+				: error.code === 'automation_project_required' ? localize('cloudProjects.automations.save.projectRequired', "The automation has to belong to a project.")
+					: error.code === 'automation_deleted' ? localize('cloudProjects.automations.save.deleted', "The automation was deleted, so the changes were not saved.")
+						: undefined;
+			if (message) {
+				throw new CloudProjectsApiError(message, error.code, 409, false);
+			}
+		}
+		throw error;
+	}
+}
+
 //#endregion
 
 export type CloudProjectAutomationsState =
@@ -193,6 +213,24 @@ export class CloudProjectAutomationsModel extends Disposable {
 
 	validateTriggers(repositoryId: string, triggers: readonly CloudProjectAutomationTrigger[], automationId?: string): Promise<ICloudProjectTriggerValidation> {
 		return this._provider.authoring!.validateTriggers!(repositoryId, triggers, automationId);
+	}
+
+	/** The models to choose from, or an empty list when they cannot be read, which leaves the model as it is. */
+	async listModels(): Promise<readonly ICloudProjectAutomationModelOption[]> {
+		try {
+			return await this._provider.authoring?.listModels?.() ?? [];
+		} catch {
+			return [];
+		}
+	}
+
+	/** The events that can start an automation, or an empty list when they cannot be read. */
+	async getTriggerCatalog(): Promise<readonly ICloudProjectTriggerCatalogEntry[]> {
+		try {
+			return await this._provider.authoring?.getTriggerCatalog?.() ?? [];
+		} catch {
+			return [];
+		}
 	}
 
 	/** Whether automations can be created, edited and deleted.  */
@@ -345,7 +383,7 @@ export class CloudProjectAutomationsModel extends Disposable {
 		}
 		const { commandId, definitionId } = command;
 		const label = automation ? localize('cloudProjects.automations.action.update', "Saving the automation") : localize('cloudProjects.automations.action.create', "Creating the automation");
-		return this._write(key, label, id => guardConflict(() => authoring.save({ commandId: id, definitionId, projectId: this.projectId, input, automation })), commandId).then(result => {
+		return this._write(key, label, id => guardSave(() => authoring.save({ commandId: id, definitionId, projectId: this.projectId, input, automation })), commandId).then(result => {
 			if (result.status === CloudProjectsWriteStatus.Succeeded) {
 				this._commands.delete(key);
 			}

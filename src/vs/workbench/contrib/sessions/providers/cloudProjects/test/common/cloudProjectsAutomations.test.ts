@@ -6,10 +6,10 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
-import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
+import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { isVisibleAutomationTag, parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -230,6 +230,54 @@ suite('Cloud Projects automations', () => {
 			const outcome = await unavailable.client.authoring!.delete(existing).then(() => undefined, error => error);
 			assert.deepStrictEqual({ code: outcome.code, unknown: outcome.outcomeUnknown }, { code: 'automation_delete_unavailable', unknown: false });
 			assert.strictEqual(unavailable.requests.length, 1);
+		});
+
+		test('triggers use the event field, existing ones round-trip and event triggers keep their filters', () => {
+			const parsed = parseCloudProjectAutomation({ ...rawAutomation, triggers: [{ event: 'cron', cron: '0 9 * * 1', future: 1 }, { event: 'pull_request.closed', merged: true }] })!;
+			assert.deepStrictEqual(parsed.triggers.map(trigger => trigger.kind), ['schedule', 'event']);
+			const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'd', projectId: 'p', input: { ...input, triggers: [...parsed.triggers, { kind: 'schedule', cron: '5 4 * * *' }, { kind: 'event', event: 'workflow_run.completed', filters: { conclusions: ['failure'] } }] } });
+			assert.deepStrictEqual(body.triggers, [
+				{ event: 'cron', cron: '0 9 * * 1', future: 1 },
+				{ event: 'pull_request.closed', merged: true },
+				{ event: 'cron', cron: '5 4 * * *' },
+				{ event: 'workflow_run.completed', conclusions: ['failure'] },
+			]);
+		});
+
+		test('the earliest of the listed times is the next run', () => {
+			assert.strictEqual(parseTriggerValidation({ next: ['2027-01-11T09:00:00Z', '2027-01-04T09:00:00Z', '2027-01-18T09:00:00Z'] }).next, '2027-01-04T09:00:00Z');
+			assert.strictEqual(parseTriggerValidation({ next: null }).next, undefined);
+		});
+
+		test('models need an enabled policy, and clearing the model clears the effort', () => {
+			const models = parseCloudProjectAutomationModels({ models: [{ id: 'a', name: 'A', policyState: '', reasoningEfforts: ['low'] }, { id: 'b', policyState: 'enabled', reasoningEfforts: null }, { id: 'c', policyState: 'disabled' }] });
+			assert.deepStrictEqual(models.map(model => [model.id, model.reasoningEfforts]), [['a', ['low']], ['b', []]]);
+			const body = (modelId?: string, reasoningEffort?: string) => buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'a1', projectId: 'p', input: { ...input, modelId, reasoningEffort }, automation: existing });
+			assert.deepStrictEqual([body().modelId, Object.keys(body()).includes('reasoningEffort')], [undefined, false]);
+			assert.deepStrictEqual({ modelId: body('', 'low').modelId, effort: body('', 'low').reasoningEffort }, { modelId: '', effort: '' });
+			assert.strictEqual(body('a', 'low').reasoningEffort, 'low');
+		});
+
+		test('the trigger catalog hides unsupported events and actions', () => {
+			const catalog = parseCloudProjectTriggerCatalog({ entries: [
+				{ event: 'issues', label: 'Issues', actions: ['opened', 'edited'], unsupportedActions: [{ action: 'edited', supported: false }] },
+				{ event: 'deployment', label: 'Deployment', supported: false, actions: ['created'] },
+			] });
+			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'] }]);
+		});
+
+		test('refusals of a save are worded clearly', async () => {
+			const refusal = (code: string) => createClient(() => json({ error: { code, message: 'x' } }, 409)).client;
+			const messages: string[] = [];
+			const ui = new TestUi();
+			ui.showError = message => messages.push(message);
+			for (const code of ['automation_name_conflict', 'automation_project_required', 'automation_deleted']) {
+				const model = new CloudProjectAutomationsModel('p', () => ['7'], refusal(code), ui);
+				assert.strictEqual((await model.save(input)).status, CloudProjectsWriteStatus.Failed);
+				model.dispose();
+			}
+			assert.strictEqual(new Set(messages).size, 3);
+			assert.strictEqual(messages.some(message => message.endsWith(': x')), false);
 		});
 
 		test('trigger validation is parsed', async () => {
