@@ -44,7 +44,10 @@ export const cloudProjectsPaths = {
 	activity: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/activity`, { ...page }),
 	outputs: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/outputs`, { ...page }),
 
-	// TODO: Verify the automation endpoints against the service; they are best-guess REST paths.
+	// TODO: Verify the automation endpoints against the service; they are best-guess REST paths. Nothing in this repository
+	// describes the project-scoped service. The only analogue is the repository automations API, which also uses PATCH to
+	// update, DELETE on the automation to remove it and a `/tasks` collection for runs. The runs path below is used with GET
+	// to list the history and with POST to start a run, as the repository API does for its tasks.
 	automations: (projectId: string) => `projects/${segment(projectId)}/automations`,
 	automation: (projectId: string, automationId: string) => `projects/${segment(projectId)}/automations/${segment(automationId)}`,
 	automationRuns: (projectId: string, automationId: string) => `projects/${segment(projectId)}/automations/${segment(automationId)}/runs`,

@@ -22,6 +22,7 @@ import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browse
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsOverviewLibrary.contribution.js';
 import './cloudProjectSettings.contribution.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
+import './cloudProjectAutomations.contribution.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
 
 // The projects share the sidebar container of the Sessions list. While Cloud Projects is off, the view has no

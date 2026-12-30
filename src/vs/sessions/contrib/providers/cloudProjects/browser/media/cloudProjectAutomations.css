@@ -1,0 +1,221 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-automations-editor {
+	height: 100%;
+	overflow: auto;
+}
+
+.cloud-project-automations {
+	padding: 16px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.cloud-project-automations .automations-header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-automations .automations-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+
+.cloud-project-automations .automations-project {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-automations .automations-header-actions {
+	margin-left: auto;
+	display: flex;
+	gap: 6px;
+}
+
+.cloud-project-automations .automations-header-actions .monaco-button {
+	width: auto;
+	padding: 4px 12px;
+}
+
+.cloud-project-automations .automations-message {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+	color: var(--vscode-descriptionForeground);
+	border: 1px solid var(--vscode-widget-border, transparent);
+	border-radius: 4px;
+}
+
+.cloud-project-automations .automations-message.error {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-automations .automations-section h2 {
+	font-size: 13px;
+	font-weight: 600;
+	margin: 0 0 6px;
+}
+
+.cloud-project-automations ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.cloud-project-automations .automation-item {
+	padding: 10px 12px;
+	border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, transparent));
+	background: var(--vscode-editorWidget-background);
+	border-radius: 4px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.cloud-project-automations .automation-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-automations .automation-name {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-automations .automation-badge {
+	font-size: 11px;
+	padding: 0 6px;
+	border-radius: 8px;
+	color: var(--vscode-badge-foreground);
+	background: var(--vscode-badge-background);
+}
+
+.cloud-project-automations .automation-badge.disabled {
+	color: var(--vscode-descriptionForeground);
+	background: transparent;
+	border: 1px solid var(--vscode-widget-border, currentColor);
+}
+
+.cloud-project-automations .automation-details {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	color: var(--vscode-descriptionForeground);
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-automations .automation-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.cloud-project-automations .automation-line .automation-actions {
+	margin-left: auto;
+}
+
+.cloud-project-automations .automation-actions .monaco-button {
+	width: auto;
+	padding: 2px 10px;
+}
+
+.cloud-project-automations .automation-note {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-automations .automation-note.error {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-automations .automation-changes {
+	width: 100%;
+	border-collapse: collapse;
+	text-align: left;
+}
+
+.cloud-project-automations .automation-changes th,
+.cloud-project-automations .automation-changes td {
+	padding: 4px 8px;
+	vertical-align: top;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	border-bottom: 1px solid var(--vscode-widget-border, transparent);
+}
+
+.cloud-project-automations .automation-changes td.before {
+	background: var(--vscode-diffEditor-removedLineBackground);
+}
+
+.cloud-project-automations .automation-changes td.after {
+	background: var(--vscode-diffEditor-insertedLineBackground);
+}
+
+.cloud-project-automations .run-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-automations .run-status {
+	font-weight: 600;
+}
+
+.cloud-project-automation-form {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.cloud-project-automation-form .form-label {
+	font-weight: 600;
+	margin-bottom: 2px;
+}
+
+.cloud-project-automation-form .form-hint {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-automation-form .form-error {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-automation-form textarea {
+	width: 100%;
+	min-height: 120px;
+	box-sizing: border-box;
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border: 1px solid var(--vscode-input-border, transparent);
+	font-family: inherit;
+}
+
+.cloud-project-automation-form .checkbox-row,
+.cloud-project-automation-form .schedule-line,
+.cloud-project-automation-form .form-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cloud-project-automation-form .schedule-line .form-field,
+.cloud-project-automation-form .schedule-line .monaco-inputbox {
+	flex: 1;
+}
+
+.cloud-project-automation-form .monaco-button {
+	width: auto;
+	padding: 4px 16px;
+}
