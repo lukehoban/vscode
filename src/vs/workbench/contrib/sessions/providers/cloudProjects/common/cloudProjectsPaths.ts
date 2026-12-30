@@ -31,6 +31,7 @@ export const cloudProjectsPaths = {
 	sessionReconnect: (sessionId: string) => `sessions/${segment(sessionId)}/reconnect`,
 	sessionReplacement: (sessionId: string) => `sessions/${segment(sessionId)}/replacement`,
 	sessionRename: (sessionId: string) => `sessions/${segment(sessionId)}/rename`,
+	sessionClose: (sessionId: string) => `sessions/${segment(sessionId)}/close`,
 	sessionArchive: (sessionId: string) => `sessions/${segment(sessionId)}/archive`,
 
 	// Inbox

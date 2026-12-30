@@ -149,6 +149,19 @@ export function parseCloudProjectSessionSummary(value: unknown): ICloudProjectSe
 }
 
 /** A turn can still be running after the session is archived, so it must be cancelled explicitly first. */
+/** What Close did: the session is archived, and the issues and pull requests it held were released. */
+export interface ICloudProjectSessionClose {
+	readonly archived: boolean;
+	/** How many items were released; none is not a failure. */
+	readonly releasedCount: number;
+}
+
+/** Reads the answer to Close: `archived` and `released[]`. */
+export function parseCloudProjectSessionClose(value: unknown): ICloudProjectSessionClose {
+	const record = typeof value === 'object' && value !== null ? value as { archived?: unknown; released?: unknown } : {};
+	return { archived: record.archived !== false, releasedCount: Array.isArray(record.released) ? record.released.length : 0 };
+}
+
 export function isCloudProjectSessionRunning(session: Pick<ICloudProjectSessionSummary, 'activeTurnId' | 'status'>): boolean {
 	return session.activeTurnId !== undefined || session.status === 'running';
 }

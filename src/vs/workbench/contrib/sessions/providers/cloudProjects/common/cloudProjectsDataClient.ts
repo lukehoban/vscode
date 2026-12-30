@@ -38,6 +38,7 @@ import {
 	parseCloudProjectInboxEntryEnvelope,
 	parseCloudProjectMemory,
 	parseCloudProjectRunning,
+	parseCloudProjectSessionClose,
 	parseCloudProjectSessionSummary,
 	parseCloudProjectSettings,
 	parseCloudProjectsAccountSettings,
@@ -47,6 +48,7 @@ import {
 	parseCloudProjectStopState,
 	parseCloudProjectsUserGrant,
 	parseCloudProjectWorkerLimit,
+	ICloudProjectSessionClose,
 } from './cloudProjectsDataModels.js';
 import { ICloudProjectConnector, ICloudProjectConnectorChange, ICloudProjectSystemAgents, parseCloudProjectConnectorChange, parseCloudProjectConnectors, parseCloudProjectSystemAgents } from './cloudProjectsAgentsConnectorsModels.js';
 import { cloudProjectsPaths, ICloudProjectsPageParams } from './cloudProjectsPaths.js';
@@ -136,6 +138,11 @@ export interface ICloudProjectsDataProvider {
 	renameSession(sessionId: string, title: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	unarchiveSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
+	/**
+	 * Archives the session, stops its current work and releases the issues and pull requests it holds. Sent with the
+	 * identifier only and without a version. Resending the same identifier finishes a close that was incomplete.
+	 */
+	closeSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectSessionClose>;
 
 	// Inbox
 	/** Per-project counts and versions across every project. */
@@ -300,6 +307,10 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 	async unarchiveSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
 		await this._api.write(cloudProjectsPaths.sessionArchive(sessionId), { commandId: this._commandId(options), archived: false });
+	}
+
+	async closeSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectSessionClose> {
+		return parseCloudProjectSessionClose(await this._api.write<unknown>(cloudProjectsPaths.sessionClose(sessionId), { commandId: this._commandId(options) }));
 	}
 
 	private async _command(sessionId: string, kind: CloudProjectsCommandKind, payload: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteRequestOptions | undefined): Promise<ICloudProjectCommandResult> {

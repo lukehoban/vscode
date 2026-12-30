@@ -212,12 +212,29 @@ export class CloudProjectWorkersView extends Disposable {
 		if (model.view === 'active') {
 			appendButton(row, this._rowStore, localize('cloudProjects.workers.message', "Send Message"), () => this._startEdit(worker, 'message'), { disabled: busy, key: key('message') });
 			appendButton(row, this._rowStore, localize('cloudProjects.workers.rename', "Rename"), () => this._startEdit(worker, 'rename'), { disabled: busy, key: key('rename') });
+			appendButton(row, this._rowStore, localize('cloudProjects.workers.close', "Close"), () => void this._close(worker), { disabled: busy, ariaLabel: localize('cloudProjects.workers.closeLabel', "Close {0}", title), key: key('close') });
 			appendButton(row, this._rowStore, model.isRunning(worker) ? localize('cloudProjects.workers.cancelArchive', "Cancel and Archive") : localize('cloudProjects.workers.archive', "Archive"), () => void this._write(worker, () => model.archive(worker)), { disabled: busy, key: key('archive') });
 		} else {
 			appendButton(row, this._rowStore, localize('cloudProjects.workers.unarchive', "Unarchive"), () => void this._write(worker, () => model.unarchive(worker.sessionId)), { disabled: busy, key: key('unarchive') });
 		}
 		if (this._edit?.sessionId === worker.sessionId) {
 			this._renderEdit(element, worker, this._edit.mode, busy);
+		}
+	}
+
+	/** Close does more than Archive, so it says exactly what it does and asks first. */
+	private async _close(worker: ICloudProjectSessionSummary): Promise<void> {
+		const model = this._model;
+		if (!model || this._busy.has(worker.sessionId)) {
+			return;
+		}
+		const { confirmed } = await this._dialogService.confirm({
+			message: localize('cloudProjects.workers.close.confirm', "Close this session?"),
+			detail: localize('cloudProjects.workers.close.detail', "Closing archives the session, stops its current work and releases the issues and pull requests it holds. You can restore it later, but it does not get those items back."),
+			primaryButton: localize({ key: 'cloudProjects.workers.close.button', comment: ['&& denotes a mnemonic'] }, "&&Close"),
+		});
+		if (confirmed) {
+			await this._write(worker, () => model.close(worker));
 		}
 	}
 
@@ -272,7 +289,7 @@ export class CloudProjectWorkersView extends Disposable {
 				status(message);
 			} else {
 				onDone?.();
-				status(localize('cloudProjects.workers.done', "Done."));
+				status(outcome.kind === 'done' && outcome.notice ? outcome.notice : localize('cloudProjects.workers.done', "Done."));
 			}
 		} finally {
 			this._busy.delete(worker.sessionId);
