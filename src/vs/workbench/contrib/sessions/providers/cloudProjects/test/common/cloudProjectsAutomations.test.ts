@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { CloudProjectAutomationsModel, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
 import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -112,6 +112,34 @@ suite('Cloud Projects automations', () => {
 			usage: { runs: 4, inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined, aiCreditsNano: 5 },
 			page: { revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt'] }], nextCursor: 'c', partial: true },
 		});
+	});
+
+	test('the catalog gives conclusions per event and trigger filters are described', () => {
+		const catalog = parseCloudProjectTriggerCatalog({ entries: [{ event: 'workflow_run', label: 'Runs', actions: ['completed'] }, { event: 'check_run', supported: false }], conclusions: { 'workflow_run.completed': ['success', 'failure'] } });
+		assert.deepStrictEqual({
+			catalog,
+			text: [
+				describeCloudProjectTrigger({ kind: 'event', event: 'pull_request.labeled', filters: { labels: ['bug', 'p1'], draft: false } }),
+				describeCloudProjectTrigger({ kind: 'event', event: 'pull_request.closed', filters: { merged: true } }),
+			],
+		}, {
+			catalog: [{ event: 'workflow_run', label: 'Runs', actions: ['completed'], conclusions: ['success', 'failure'] }],
+			text: ['pull_request.labeled (labels: bug, p1; ready for review only)', 'pull_request.closed (merged)'],
+		});
+	});
+
+	test('a proposal is read with a limit on pages and bytes, and what is cut is said so', async () => {
+		const big = 'x'.repeat(600 * 1024);
+		let pages = 0;
+		const { client } = createClient(request => {
+			if (request.url.includes('cursor=')) {
+				pages++;
+				return json({ changes: { prompt: { before: { text: big, complete: false, nextCursor: 'n' + pages }, after: { text: 'ok', complete: true } } } });
+			}
+			return json({ id: 'p', comparisonComplete: true, changedFields: ['prompt', 'name'], changes: { prompt: { before: { text: 'a', complete: false, nextCursor: 'n0' }, after: { text: 'ok', complete: true } }, name: { before: { text: 'old', complete: true }, after: { text: 'new', complete: true } } } });
+		});
+		const detail = await client.getProposal({ proposalId: 'p', repositoryId: '7', automationId: 'a1', state: 'pending', etag: '"e"', isNew: false });
+		assert.deepStrictEqual({ truncated: detail.truncated, changes: detail.changes.map(c => [c.field, c.before, c.after]), pages }, { truncated: true, changes: [['prompt', undefined, 'ok'], ['name', 'old', 'new']], pages: 2 });
 	});
 
 	suite('parity model', () => {
@@ -400,7 +428,7 @@ suite('Cloud Projects automations', () => {
 				{ event: 'issues', label: 'Issues', actions: ['opened', 'edited'], unsupportedActions: [{ action: 'edited', supported: false }] },
 				{ event: 'deployment', label: 'Deployment', supported: false, actions: ['created'] },
 			] });
-			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'] }]);
+			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'], conclusions: [] }]);
 		});
 
 		test('refusals of a save are worded clearly', async () => {

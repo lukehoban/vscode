@@ -95,9 +95,9 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 			{ id: 'model-deep', name: 'Deep Model', reasoningEfforts: ['low', 'medium', 'high'] },
 		],
 		getTriggerCatalog: async () => [
-			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'] },
-			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'] },
-			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'] },
+			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'], conclusions: [] },
+			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'], conclusions: [] },
+			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'], conclusions: ['success', 'failure', 'cancelled'] },
 		],
 	};
 

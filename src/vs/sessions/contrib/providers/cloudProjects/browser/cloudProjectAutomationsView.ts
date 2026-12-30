@@ -342,6 +342,9 @@ export class CloudProjectAutomationsView extends Disposable {
 			return;
 		}
 		const { detail } = state;
+		if (detail.truncated) {
+			dom.append(parent, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.changes.truncated', "This proposal is larger than can be shown here, so some values are unavailable. Review it on GitHub.")));
+		}
 		if (!detail.comparisonComplete) {
 			dom.append(parent, dom.$('.automation-note', undefined, localize('cloudProjects.automations.changes.incomplete', "The current automation could not be compared with this proposal, so only the proposed values may be shown.")));
 		}
@@ -366,7 +369,15 @@ export class CloudProjectAutomationsView extends Disposable {
 	}
 
 	private async _dismiss(proposal: ICloudProjectAutomationProposal): Promise<void> {
-		const result = await this._model.dismiss(proposal);
+		const input = await this._dialogService.input({
+			message: localize('cloudProjects.automations.proposal.dismiss.title', "Dismiss this proposal?"),
+			primaryButton: localize({ key: 'cloudProjects.automations.proposal.dismiss.button', comment: ['&& denotes a mnemonic'] }, "&&Dismiss"),
+			inputs: [{ placeholder: localize('cloudProjects.automations.proposal.dismiss.reason', "Reason (optional)") }],
+		});
+		if (!input.confirmed) {
+			return;
+		}
+		const result = await this._model.dismiss(proposal, input.values?.[0]?.trim() || undefined);
 		if (result.status === CloudProjectsWriteStatus.Succeeded) {
 			this._expandedChanges.delete(proposal.proposalId);
 			status(localize('cloudProjects.automations.proposal.dismissed', "Proposal dismissed."));

@@ -119,6 +119,8 @@ export interface ICloudProjectAutomationProposalChange {
 }
 
 export interface ICloudProjectAutomationProposalDetail {
+	/** Whether a value was left out because the proposal is larger than what is read, so it can be seen on GitHub only. */
+	readonly truncated?: boolean;
 	readonly proposal: ICloudProjectAutomationProposal;
 	/** Whether the service could compare the proposal with the automation as it is now. */
 	readonly comparisonComplete: boolean;
@@ -436,6 +438,8 @@ export interface ICloudProjectTriggerCatalogEntry {
 	readonly label: string;
 	/** The actions that can be used; empty when the event has none to choose. */
 	readonly actions: readonly string[];
+	/** The conclusions a completed check can be limited to, by event and action; empty when the service gives none. */
+	readonly conclusions: readonly string[];
 }
 
 /** Reads the trigger catalog, leaving out events and actions the service does not support. */
@@ -458,7 +462,9 @@ export function parseCloudProjectTriggerCatalog(value: unknown): readonly ICloud
 			const action = asString(item) ?? asString(asRecord(item)?.action);
 			return action && !unsupported.has(action) ? [action] : [];
 		});
-		return [{ event, label: text(record.label, maxName) || event, actions }];
+		const conclusionsByEvent = asRecord(asRecord(value)?.conclusions);
+		const conclusions = Object.entries(conclusionsByEvent ?? {}).filter(([key]) => key.split('.')[0] === event).flatMap(([, list]) => Array.isArray(list) ? list.flatMap(item => asString(item) ?? []) : []);
+		return [{ event, label: text(record.label, maxName) || event, actions, conclusions: [...new Set(conclusions)] }];
 	});
 }
 
