@@ -1,0 +1,140 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { Disposable, IDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
+import { ThemeIcon } from '../../../../../../base/common/themables.js';
+import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
+import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { InstantiationType, registerSingleton } from '../../../../../../platform/instantiation/common/extensions.js';
+import { createDecorator } from '../../../../../../platform/instantiation/common/instantiation.js';
+import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
+import { ICloudProject } from '../common/cloudProjects.js';
+import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
+import { CloudProjectsManagementClient, CloudProjectsMockManagement, ICloudProjectsManagement } from '../common/cloudProjectsManagement.js';
+import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
+
+/**
+ * An entry shown under every project in the project tree. Project views such as the Overview, Library,
+ * Automations and Settings contribute their entry through {@link ICloudProjectsService.registerSection}.
+ */
+export interface ICloudProjectSection {
+	readonly id: string;
+	readonly label: string;
+	readonly icon: ThemeIcon;
+	/** Entries are listed in ascending order. */
+	readonly order: number;
+	/** Opens the view of the section for a project. Opening must only read, never resume a sandbox. */
+	open(project: ICloudProject): void;
+}
+
+export interface ICloudProjectSessionOpenRequest {
+	readonly project: ICloudProject;
+	readonly sessionId: string;
+}
+
+export const ICloudProjectsService = createDecorator<ICloudProjectsService>('cloudProjectsService');
+
+export interface ICloudProjectsService {
+	readonly _serviceBrand: undefined;
+
+	/** Whether Cloud Projects is turned on. While off, the service makes no requests. */
+	readonly enabled: boolean;
+	readonly onDidChangeEnabled: Event<void>;
+
+	readonly model: CloudProjectsModel;
+	/** The operations on projects, reading from the service or the local sample data. */
+	readonly management: ICloudProjectsManagement;
+
+	readonly sections: readonly ICloudProjectSection[];
+	readonly onDidChangeSections: Event<void>;
+	registerSection(section: ICloudProjectSection): IDisposable;
+
+	/** Asks the Cloud Projects chat to show a session. The tree only lists sessions; presenting them is the chat's concern. */
+	readonly onDidRequestOpenSession: Event<ICloudProjectSessionOpenRequest>;
+	requestOpenSession(request: ICloudProjectSessionOpenRequest): void;
+}
+
+class CloudProjectsService extends Disposable implements ICloudProjectsService {
+
+	declare readonly _serviceBrand: undefined;
+
+	private readonly _onDidChangeEnabled = this._register(new Emitter<void>());
+	readonly onDidChangeEnabled = this._onDidChangeEnabled.event;
+
+	private readonly _onDidChangeSections = this._register(new Emitter<void>());
+	readonly onDidChangeSections = this._onDidChangeSections.event;
+
+	private readonly _onDidRequestOpenSession = this._register(new Emitter<ICloudProjectSessionOpenRequest>());
+	readonly onDidRequestOpenSession = this._onDidRequestOpenSession.event;
+
+	readonly model: CloudProjectsModel;
+
+	private _sections: readonly ICloudProjectSection[] = [];
+	private _enabled: boolean;
+	private _useMock: boolean;
+	private _client: ICloudProjectsManagement | undefined;
+	private _mock: ICloudProjectsManagement | undefined;
+
+	constructor(
+		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@IAuthenticationService private readonly authenticationService: IAuthenticationService,
+		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
+	) {
+		super();
+		this._enabled = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_ENABLED_SETTING) === true;
+		this._useMock = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING) === true;
+		this.model = this._register(new CloudProjectsModel(() => this.management));
+
+		this._register(this.configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration(CLOUD_PROJECTS_USE_MOCK_SETTING)) {
+				this._useMock = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING) === true;
+				if (this._enabled) {
+					void this.model.refresh({ showLoading: true });
+				}
+			}
+			if (e.affectsConfiguration(CLOUD_PROJECTS_ENABLED_SETTING)) {
+				const enabled = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_ENABLED_SETTING) === true;
+				if (enabled !== this._enabled) {
+					this._enabled = enabled;
+					this._onDidChangeEnabled.fire();
+				}
+			}
+		}));
+	}
+
+	get enabled(): boolean {
+		return this._enabled;
+	}
+
+	get sections(): readonly ICloudProjectSection[] {
+		return this._sections;
+	}
+
+	get management(): ICloudProjectsManagement {
+		if (this._useMock) {
+			return this._mock ??= new CloudProjectsMockManagement();
+		}
+		return this._client ??= new CloudProjectsManagementClient(new CloudProjectsApiClient(
+			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
+		));
+	}
+
+	registerSection(section: ICloudProjectSection): IDisposable {
+		this._sections = [...this._sections, section].sort((a, b) => a.order - b.order);
+		this._onDidChangeSections.fire();
+		return toDisposable(() => {
+			this._sections = this._sections.filter(candidate => candidate !== section);
+			this._onDidChangeSections.fire();
+		});
+	}
+
+	requestOpenSession(request: ICloudProjectSessionOpenRequest): void {
+		this._onDidRequestOpenSession.fire(request);
+	}
+}
+
+registerSingleton(ICloudProjectsService, CloudProjectsService, InstantiationType.Delayed);
