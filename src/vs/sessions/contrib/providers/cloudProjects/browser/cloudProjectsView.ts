@@ -320,6 +320,7 @@ export class CloudProjectsViewPane extends ViewPane {
 
 		this._register(tree.onDidOpen(e => e.element && this._open(e.element)));
 		this._register(tree.onContextMenu(e => this._showContextMenu(e)));
+		void tree.setInput(ROOT);
 		this._register(this.cloudProjectsService.model.onDidChange(() => void this._update()));
 		this._register(this.cloudProjectsService.onDidChangeSections(() => void this._update()));
 
