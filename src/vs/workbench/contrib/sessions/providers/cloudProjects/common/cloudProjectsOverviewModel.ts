@@ -6,6 +6,7 @@
 import { ICloudProject } from './cloudProjects.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
+import { ICloudProjectActivity, mergeCloudProjectActivity } from './cloudProjectsActivity.js';
 import { ICloudProjectOverviewProvider } from './cloudProjectsOverviewClient.js';
 import { ICloudProjectArtifact, ICloudProjectCapacity, ICloudProjectDigest, ICloudProjectLink, ICloudProjectOutput, ICloudProjectState } from './cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus, CloudProjectsPagedModel } from './cloudProjectsPagedModel.js';
@@ -30,6 +31,9 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	private _capacity: ICloudProjectCapacity | undefined;
 	private _digest: ICloudProjectDigest | undefined;
 	private _needsYou: number | undefined;
+	private _activity: ICloudProjectActivity | undefined;
+	private _activityFailed = false;
+	private _loadingMoreActivity = false;
 
 	constructor(
 		private readonly _provider: ICloudProjectOverviewProvider,
@@ -50,6 +54,50 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	/** The fingerprint of the last digest. A different one means the project changed. */
 	get digest(): ICloudProjectDigest | undefined {
 		return this._digest;
+	}
+
+	/** The sessions of the project. `undefined` until read. */
+	get activity(): ICloudProjectActivity | undefined {
+		return this._activity;
+	}
+
+	/** Whether the activity could not be read and nothing was shown for it before. */
+	get activityFailed(): boolean {
+		return this._activityFailed;
+	}
+
+	get loadingMoreActivity(): boolean {
+		return this._loadingMoreActivity;
+	}
+
+	/** Reads the first page. Pages loaded with Load More are kept below it, so a poll never makes the list shrink. */
+	private _readActivity(keepLoaded: boolean): Promise<void> {
+		return this._provider.getActivity(this.project.projectId).then(value => {
+			const current = this._activity;
+			this._activity = keepLoaded && current && current.sessions.length > value.sessions.length
+				? { ...mergeCloudProjectActivity(value, current), nextCursor: current.nextCursor, partial: value.partial, queued: value.queued, observedAt: value.observedAt }
+				: value;
+			this._activityFailed = false;
+		}, () => {
+			this._activityFailed = this._activity === undefined;
+		});
+	}
+
+	/** Reads the next page of the activity and keeps what was read. A failure leaves the activity as it was. */
+	async loadMoreActivity(): Promise<void> {
+		const cursor = this._activity?.nextCursor;
+		if (!cursor || this._loadingMoreActivity) {
+			return;
+		}
+		this._loadingMoreActivity = true;
+		this._fireChange();
+		try {
+			this._activity = mergeCloudProjectActivity(this._activity, await this._provider.getActivity(this.project.projectId, { cursor }));
+		} catch {
+			// Keep what is shown. Load More is still offered.
+		}
+		this._loadingMoreActivity = false;
+		this._fireChange();
 	}
 
 	/** The number of inbox items waiting for the user, or `undefined` when unknown. */
@@ -82,6 +130,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			this._provider.getCapacity(this.project.projectId).then(value => this._capacity = value, () => undefined),
 			this._provider.getDigest(this.project.projectId).then(value => this._digest = value, () => undefined),
 			this._provider.getNeedsYouCount(this.project.projectId).then(value => this._needsYou = value, () => undefined),
+			this._readActivity(false),
 		]);
 		await super.refresh();
 		await summaries;
@@ -110,6 +159,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			this._provider.getState(id).then(value => this._state = value, () => undefined),
 			this._provider.getCapacity(id).then(value => this._capacity = value, () => undefined),
 			this._provider.getNeedsYouCount(id).then(value => this._needsYou = value, () => undefined),
+			this._loadingMoreActivity ? undefined : this._readActivity(true),
 		]);
 		let read = false;
 		if (!digest || digest.fingerprint !== this._digest?.fingerprint) {

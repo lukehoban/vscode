@@ -49,6 +49,7 @@ export const cloudProjectsPaths = {
 	projectDigest: (projectId: string, since?: string) => withQuery(`projects/${segment(projectId)}/digest`, { since }),
 	projectOutputs: (projectId: string, params: { readonly order?: string; readonly limit?: number; readonly cursor?: string; readonly bucket?: string; readonly since?: string; readonly until?: string } = {}) =>
 		withQuery(`projects/${segment(projectId)}/outputs`, { ...params }),
+	projectActivity: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/activity`, { ...page }),
 	projectLooked: (projectId: string) => `projects/${segment(projectId)}/looked`,
 	projectArtifacts: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/artifacts`, { ...page }),
 	/** Downloads are not scoped to a project. */

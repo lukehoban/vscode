@@ -1,0 +1,182 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-view-editor {
+	height: 100%;
+	overflow: auto;
+}
+
+.cloud-project-view {
+	padding: 16px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.cloud-project-view .cloud-project-header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-view .cloud-project-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+
+.cloud-project-view .cloud-project-subtitle,
+.cloud-project-view .cloud-project-row-detail,
+.cloud-project-view .cloud-project-note {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-view .cloud-project-header-actions {
+	margin-left: auto;
+}
+
+.cloud-project-view .cloud-project-section h2 {
+	margin: 0 0 6px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.cloud-project-view .cloud-project-message,
+.cloud-project-view .cloud-project-summary-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.cloud-project-view .cloud-project-message {
+	padding: 8px 12px;
+	color: var(--vscode-descriptionForeground);
+	border: 1px solid var(--vscode-widget-border, transparent);
+	border-radius: 4px;
+}
+
+.cloud-project-view .cloud-project-summary,
+.cloud-project-view .cloud-project-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.cloud-project-view .cloud-project-empty-title {
+	font-weight: 600;
+}
+
+.cloud-project-view .cloud-project-button,
+.cloud-project-view .cloud-project-link-button {
+	font: inherit;
+	cursor: pointer;
+	border-radius: 2px;
+}
+
+.cloud-project-view .cloud-project-button {
+	padding: 4px 12px;
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+	border: 1px solid var(--vscode-button-border, transparent);
+	align-self: flex-start;
+}
+
+.cloud-project-view .cloud-project-button:hover {
+	background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.cloud-project-view .cloud-project-link-button {
+	padding: 0 4px;
+	color: var(--vscode-textLink-foreground);
+	background: none;
+	border: none;
+	text-decoration: underline;
+}
+
+.cloud-project-view .cloud-project-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.cloud-project-view .cloud-project-row-button {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 8px;
+	font: inherit;
+	text-align: left;
+	color: var(--vscode-foreground);
+	background: none;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.cloud-project-view .cloud-project-row-button:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.cloud-project-view .cloud-project-row-button.selected {
+	background: var(--vscode-list-activeSelectionBackground);
+	color: var(--vscode-list-activeSelectionForeground);
+	border-color: var(--vscode-focusBorder);
+}
+
+.cloud-project-view .cloud-project-row-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-view button:focus-visible,
+.cloud-project-view input:focus-visible,
+.cloud-project-view pre:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.cloud-project-view .cloud-project-search {
+	padding: 4px 8px;
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border: 1px solid var(--vscode-input-border, transparent);
+}
+
+.cloud-project-view .cloud-project-library-body {
+	display: grid;
+	grid-template-columns: minmax(240px, 1fr) minmax(240px, 1fr);
+	gap: 16px;
+}
+
+.cloud-project-view .cloud-project-preview-text {
+	margin: 0;
+	padding: 8px;
+	max-height: 480px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background: var(--vscode-textCodeBlock-background);
+}
+
+.cloud-project-view .cloud-project-preview-image {
+	max-width: 100%;
+	max-height: 480px;
+	object-fit: contain;
+}
+
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-message,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-message,
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-row-button,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button {
+	border: 1px solid var(--vscode-contrastBorder);
+}

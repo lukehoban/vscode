@@ -19,10 +19,10 @@ import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/co
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsInboxWorkers.contribution.js';
-import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsOverviewLibrary.contribution.js';
 import './cloudProjectSettings.contribution.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import './cloudProjectAutomations.contribution.js';
+import './cloudProjectOverviewLibrary.contribution.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
 
 // The projects share the sidebar container of the Sessions list. While Cloud Projects is off, the view has no

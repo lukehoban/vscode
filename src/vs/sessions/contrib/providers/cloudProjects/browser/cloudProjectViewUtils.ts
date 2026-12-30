@@ -1,0 +1,70 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as dom from '../../../../../base/browser/dom.js';
+import { fromNow } from '../../../../../base/common/date.js';
+import { ThemeIcon } from '../../../../../base/common/themables.js';
+import { Codicon } from '../../../../../base/common/codicons.js';
+import { localize } from '../../../../../nls.js';
+import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
+
+const maxLabelLength = 200;
+
+/** Text from the service or from agents is shown as one bounded line. */
+export function singleLine(value: string): string {
+	const collapsed = value.replace(/\s+/gu, ' ').trim();
+	return collapsed.length > maxLabelLength ? `${collapsed.slice(0, maxLabelLength)}…` : collapsed;
+}
+
+export function relativeTime(value: string | undefined): string | undefined {
+	const time = value ? Date.parse(value) : NaN;
+	return Number.isNaN(time) ? undefined : fromNow(time, true);
+}
+
+export function formatBytes(bytes: number): string {
+	if (bytes < 1024) {
+		return localize('cloudProjects.view.bytes', "{0} B", bytes);
+	}
+	return bytes < 1024 * 1024
+		? localize('cloudProjects.view.kilobytes', "{0} KB", (bytes / 1024).toFixed(1))
+		: localize('cloudProjects.view.megabytes', "{0} MB", (bytes / (1024 * 1024)).toFixed(1));
+}
+
+/** The message of a state that replaces the content of a view, or `undefined` while the content is shown. */
+export function getListStatusMessage(status: CloudProjectsListStatus, what: 'overview' | 'library'): string | undefined {
+	switch (status) {
+		case CloudProjectsListStatus.Loading:
+			return what === 'library' ? localize('cloudProjects.view.loadingLibrary', "Loading the library…") : localize('cloudProjects.view.loadingOverview', "Loading the overview…");
+		case CloudProjectsListStatus.SignedOut:
+			return localize('cloudProjects.view.signedOut', "Sign in to GitHub to see this project.");
+		case CloudProjectsListStatus.Unavailable:
+			return what === 'library'
+				? localize('cloudProjects.view.libraryUnavailable', "Library unavailable. Cloud Projects doesn't offer a Library for this account yet.")
+				: localize('cloudProjects.view.overviewUnavailable', "The overview is unavailable. Try again in a moment.");
+		case CloudProjectsListStatus.NoAccess:
+			return localize('cloudProjects.view.noAccess', "You don't have access to this project.");
+		case CloudProjectsListStatus.NotFound:
+			return localize('cloudProjects.view.notFound', "This project no longer exists.");
+		case CloudProjectsListStatus.Error:
+			return what === 'library' ? localize('cloudProjects.view.libraryError', "Couldn't load the library.") : localize('cloudProjects.view.overviewError', "Couldn't load the overview.");
+		default:
+			return undefined;
+	}
+}
+
+/** Whether a retry makes sense for the status. */
+export function canRetryListStatus(status: CloudProjectsListStatus): boolean {
+	return status === CloudProjectsListStatus.Error || status === CloudProjectsListStatus.Unavailable || status === CloudProjectsListStatus.SignedOut;
+}
+
+export function appendIcon(parent: HTMLElement, icon: ThemeIcon): HTMLElement {
+	// Icons carry no meaning on their own; the text beside them does.
+	const element = dom.append(parent, dom.$('span'));
+	element.className = ThemeIcon.asClassName(icon);
+	element.setAttribute('aria-hidden', 'true');
+	return element;
+}
+
+export const loadingIcon = ThemeIcon.modify(Codicon.loading, 'spin');
