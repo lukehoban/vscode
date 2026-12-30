@@ -26,6 +26,7 @@ import {
 	CloudProjectAutomationsModel,
 	describeCloudProjectTrigger,
 	getAutomationKey,
+	getCloudProjectRunOutputLabel,
 	shouldRestoreFocusAfterMenu,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
@@ -346,10 +347,13 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._rowStore.add(retry.onDidClick(() => void this._model.refresh({ showLoading: true })));
 	}
 
-	private _button(parent: HTMLElement, label: string, key: string, onClick: () => void, options: { readonly disabled?: boolean; readonly secondary?: boolean } = {}): Button {
+	private _button(parent: HTMLElement, label: string, key: string, onClick: () => void, options: { readonly disabled?: boolean; readonly secondary?: boolean; readonly pressed?: boolean } = {}): Button {
 		const button = this._rowStore.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary ?? true, small: true }));
 		button.label = label;
 		button.enabled = !options.disabled;
+		if (options.pressed !== undefined) {
+			button.element.setAttribute('aria-pressed', String(options.pressed));
+		}
 		this._buttons.set(key, button);
 		this._rowStore.add(button.onDidClick(onClick));
 		return button;
@@ -717,7 +721,7 @@ export class CloudProjectAutomationsView extends Disposable {
 					}
 					status(value === undefined ? localize('cloudProjects.automations.history.showingAll', "Showing all runs.") : localize('cloudProjects.automations.history.showingStatus', "Showing {0} runs.", label));
 					this._render();
-				}, { secondary: value !== filter });
+				}, { secondary: value !== filter, pressed: value === filter });
 			}
 		}
 		const origins = [...new Set(runs.runs.map(run => run.origin))];
@@ -734,7 +738,7 @@ export class CloudProjectAutomationsView extends Disposable {
 					}
 					status(value === undefined ? localize('cloudProjects.automations.history.showingAllTriggers', "Showing runs from all triggers.") : localize('cloudProjects.automations.history.showingTrigger', "Showing runs started by {0}.", label));
 					this._render();
-				}, { secondary: value !== originFilter });
+				}, { secondary: value !== originFilter, pressed: value === originFilter });
 			}
 		}
 		const shown = runs.runs.filter(run => (!filter || (run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)) === filter) && (!originFilter || run.origin === originFilter));
@@ -800,7 +804,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		const list = dom.append(container, dom.$('ul', { role: 'list' }));
 		for (const output of outputs.outputs) {
 			const item = dom.append(list, dom.$('li', { role: 'listitem' }));
-			const label = sanitizeCloudProjectsText(output.title);
+			const label = sanitizeCloudProjectsText(getCloudProjectRunOutputLabel(output));
 			const url = output.url;
 			if (url) {
 				const link = dom.append(item, dom.$('a', { href: '#', role: 'link' }));

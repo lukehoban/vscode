@@ -9,7 +9,7 @@ import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cl
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
-import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, shouldRestoreFocusAfterMenu, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, validateCloudProjectCredential, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, shouldRestoreFocusAfterMenu, getCloudProjectRunOutputLabel, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
 import { diffCloudProjectListValues, parseCloudProjectAutomationCredentials, isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, parseCloudProjectAutomationRunOutputs, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -719,6 +719,35 @@ suite('Cloud Projects automations', () => {
 			await model.loadRunOutputs(automation, run);
 			const ready = model.getRunOutputs(run);
 			assert.deepStrictEqual({ untouched, failed, ready: ready?.kind === 'ready' ? ready.outputs.map(o => o.title) : ready }, { untouched: undefined, failed: 'error', ready: ['Update dependencies'] });
+			model.dispose();
+		});
+
+		test('a paged or partial answer is not complete, and a short one is', () => {
+			const items = [{ title: 'A' }];
+			assert.deepStrictEqual([{ items, nextCursor: 'c' }, { items, partial: true }, { items, complete: false }, { items, complete: true }, { items }].map(body => parseCloudProjectAutomationRunOutputs(body)?.truncated), [true, true, true, false, false]);
+		});
+
+		test('an output without a title is labelled by its kind or as an output', () => {
+			assert.deepStrictEqual([{ kind: 'pull_request', title: '' }, { kind: 'whatever', title: ' ' }, { title: '' }, { title: 'Named', kind: 'issue' }].map(getCloudProjectRunOutputLabel), ['Pull Request', 'Output', 'Output', 'Named']);
+			assert.deepStrictEqual(parseCloudProjectAutomationRunOutputs({ items: [{ text: 'only text' }] })?.outputs.map(o => [o.title, o.text]), [['', 'only text']]);
+		});
+
+		test('an older load of the outputs never replaces a newer one', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const releases: (() => void)[] = [];
+			mock.getRunOutputs = (_automation, _run) => new Promise(resolve => releases.push(() => resolve({ outputs: [{ title: `answer ${releases.length}` }], truncated: false })));
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, new TestUi());
+			await model.refresh();
+			const automation = (model.state as Extract<typeof model.state, { kind: 'ready' }>).automations[0];
+			const run = (await mock.listRuns('981234', automation.automationId)).runs[0];
+			const first = model.loadRunOutputs(automation, run);
+			const second = model.loadRunOutputs(automation, run);
+			releases[1]();
+			await second;
+			releases[0]();
+			await first;
+			const state = model.getRunOutputs(run);
+			assert.deepStrictEqual(state?.kind === 'ready' ? state.outputs.map(o => o.title) : state, ['answer 2']);
 			model.dispose();
 		});
 
