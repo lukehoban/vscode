@@ -32,12 +32,12 @@ export const cloudProjectsPaths = {
 	sessionReplacement: (sessionId: string) => `sessions/${segment(sessionId)}/replacement`,
 	sessionRename: (sessionId: string) => `sessions/${segment(sessionId)}/rename`,
 	sessionArchive: (sessionId: string) => `sessions/${segment(sessionId)}/archive`,
-	sessionClose: (sessionId: string) => `sessions/${segment(sessionId)}/close`,
 
 	// Inbox
-	inbox: (page: ICloudProjectsPageParams = {}) => withQuery('inbox', { ...page }),
-	projectInbox: (projectId: string, state: 'open' | 'resolved' | 'snoozed' | undefined, page: ICloudProjectsPageParams = {}) =>
-		withQuery(`inbox/projects/${segment(projectId)}`, { state, ...page }),
+	inbox: () => 'inbox',
+	/** `limit` and `cursor` apply only to the open state. */
+	projectInbox: (projectId: string, state: 'open' | 'resolved' | 'snoozed', page: ICloudProjectsPageParams = {}) =>
+		withQuery(`inbox/projects/${segment(projectId)}`, { state, ...(state === 'open' ? page : {}) }),
 	inboxItem: (itemId: string) => `inbox/${segment(itemId)}`,
 	inboxResponse: (itemId: string) => `inbox/${segment(itemId)}/response`,
 	inboxReply: (itemId: string) => `inbox/${segment(itemId)}/reply`,
@@ -53,6 +53,8 @@ export const cloudProjectsPaths = {
 	projectArtifacts: (projectId: string, page: ICloudProjectsPageParams = {}) => withQuery(`projects/${segment(projectId)}/artifacts`, { ...page }),
 	/** Downloads are not scoped to a project. */
 	artifact: (tag: string, name: string, etag?: string) => withQuery('artifacts', { tag, name, etag }),
+	activity: (projectId: string, scope: 'current' | 'all' | 'done', page: ICloudProjectsPageParams = {}) =>
+		withQuery(`projects/${segment(projectId)}/activity`, { scope, ...page }),
 
 	// Automations are scoped to a repository; a project lists them for each of its repositories.
 	automations: (repositoryId: string, params: { readonly state?: 'live' | 'deleted'; readonly limit?: number; readonly cursor?: string } = {}) =>

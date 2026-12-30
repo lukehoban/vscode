@@ -95,6 +95,11 @@ export function isCloudProjectsPreconditionFailed(error: unknown): boolean {
 	return error instanceof CloudProjectsApiError && (error.code === 'precondition_failed' || error.status === 412);
 }
 
+/** The session changed since it was read; re-read it, then retry with a new identifier. */
+export function isCloudProjectsSessionEtagConflict(error: unknown): boolean {
+	return error instanceof CloudProjectsApiError && (error.code === 'session_etag_conflict' || error.status === 409);
+}
+
 /** The service explicitly refused to deliver an inbox answer; the answer was not applied. */
 export function isCloudProjectsInboxDeliveryFailed(error: unknown): boolean {
 	return error instanceof CloudProjectsApiError && error.code === 'inbox_delivery_failed';
@@ -126,7 +131,7 @@ export interface ICloudProjectSessionSummary {
 
 export function parseCloudProjectSessionSummary(value: unknown): ICloudProjectSessionSummary | undefined {
 	const record = asRecord(value);
-	const sessionId = asString(record?.sessionId) ?? asString(record?.id);
+	const sessionId = asString(record?.id) ?? asString(record?.sessionId);
 	if (!record || !sessionId) {
 		return undefined;
 	}
@@ -137,7 +142,7 @@ export function parseCloudProjectSessionSummary(value: unknown): ICloudProjectSe
 		status: asString(record.status),
 		activeTurnId: asString(record.activeTurnId),
 		archived: bool(record.archived),
-		parentSessionId: asString(asRecord(record.navigation)?.parentSessionId),
+		parentSessionId: asString(asRecord(record.navigation)?.parentSessionId) ?? asString(record.parentSessionId),
 		createdAt: asString(record.createdAt),
 		updatedAt: asString(record.updatedAt),
 	};
@@ -151,6 +156,12 @@ export function isCloudProjectSessionRunning(session: Pick<ICloudProjectSessionS
 /** Selects the worker sessions of one coordinator from the sessions of every project. */
 export function filterCoordinatorWorkers(sessions: readonly ICloudProjectSessionSummary[], coordinatorSessionId: string): readonly ICloudProjectSessionSummary[] {
 	return sessions.filter(session => session.parentSessionId === coordinatorSessionId);
+}
+
+/** A session title is 1-200 characters once trimmed; returns `undefined` for anything else. */
+export function normalizeCloudProjectSessionTitle(value: string): string | undefined {
+	const trimmed = value.trim();
+	return trimmed.length >= 1 && trimmed.length <= 200 ? trimmed : undefined;
 }
 
 export interface ICloudProjectCommandResult {
@@ -177,10 +188,32 @@ export function parseCloudProjectCommandResult(value: unknown, commandId: string
 export type CloudProjectInboxKind = 'question' | 'task' | 'review' | 'unknown';
 export type CloudProjectInboxState = 'open' | 'resolved' | 'snoozed' | 'released' | 'unknown';
 export type CloudProjectInboxActionKind = 'approve' | 'merge' | 'open';
+/** How an item is answered: tasks accept (done), decline (won't do) or cancel (dismiss); reviews only decline or cancel. */
+export type CloudProjectInboxResponse = 'accept' | 'decline' | 'cancel';
 
 export interface ICloudProjectInboxChoice {
 	readonly id: string;
 	readonly label: string;
+}
+
+/** The input control of a question. Open-ended: an unknown kind cannot be answered here. */
+export type CloudProjectInboxQuestionKind = 'text' | 'number' | 'integer' | 'boolean' | 'single-select' | 'multi-select' | 'unknown';
+
+export interface ICloudProjectInboxQuestion {
+	readonly id: string;
+	readonly kind: CloudProjectInboxQuestionKind;
+	readonly title?: string;
+	/** The prompt shown to the user. */
+	readonly text: string;
+	readonly required: boolean;
+	readonly choices: readonly ICloudProjectInboxChoice[];
+	readonly multiple: boolean;
+}
+
+/** Why an item resolved and whether the action behind the answer applied (`effect.status`). */
+export interface ICloudProjectInboxResolution {
+	readonly reason?: string;
+	readonly effectStatus?: string;
 }
 
 /** An approve/merge/open action; it only ever carries a GitHub URL for the user to open. */
@@ -192,12 +225,32 @@ export interface ICloudProjectInboxAction {
 export interface ICloudProjectInboxEntry {
 	readonly itemId: string;
 	readonly projectId?: string;
+	/** The session the item came from, if any. */
 	readonly sessionId?: string;
+	/** What created the item, such as `session_request`. Open-ended. */
+	readonly source?: string;
 	readonly kind: CloudProjectInboxKind;
 	readonly state: CloudProjectInboxState;
 	readonly title: string;
 	readonly body?: string;
+	/** The identifier of the elicitation request, which a response must echo. */
+	readonly requestId?: string;
+	readonly questions: readonly ICloudProjectInboxQuestion[];
+	/** The choices of the first question. */
 	readonly choices: readonly ICloudProjectInboxChoice[];
+	/** The kind of request behind the item, such as `permission`. Open-ended. */
+	readonly requestKind?: string;
+	/** The whole text of the request; absent when the service sent none. */
+	readonly requestText?: string;
+	/** False when the request text is missing, empty or was cut off, so it cannot be fully shown. */
+	readonly requestTextComplete: boolean;
+	/** The response being delivered, while an answer is on its way. */
+	readonly answering?: string;
+	/** Set when the item was released and its answer not delivered, with the service's reason code. */
+	readonly released?: { readonly code?: string };
+	readonly resolution?: ICloudProjectInboxResolution;
+	/** Whether the elicitation was readable; without it no answer controls are offered. */
+	readonly answerable: boolean;
 	readonly actions: readonly ICloudProjectInboxAction[];
 	readonly createdAt?: string;
 	readonly snoozedUntil?: string;
@@ -215,27 +268,68 @@ function parseInboxActionKind(value: unknown): CloudProjectInboxActionKind {
 	return value === 'approve' || value === 'merge' ? value : 'open';
 }
 
-export function parseCloudProjectInboxEntry(value: unknown): ICloudProjectInboxEntry | undefined {
-	const record = asRecord(value);
-	const itemId = asString(record?.itemId) ?? asString(record?.id);
-	if (!record || !itemId) {
-		return undefined;
-	}
-	const choices = parseCloudProjectsList(record.choices ?? record.options, [], entry => {
+function parseInboxChoices(value: unknown): ICloudProjectInboxChoice[] {
+	return parseCloudProjectsList(value, [], entry => {
 		if (typeof entry === 'string') {
 			const label = sanitizeCloudProjectsText(entry, maxTitleLength);
 			return { id: label, label };
 		}
 		const choice = asRecord(entry);
-		const id = asString(choice?.id) ?? asString(choice?.value);
+		const id = asString(choice?.id) ?? asString(choice?.value) ?? asString(choice?.label);
 		const label = title(choice?.label) ?? title(choice?.title) ?? id;
 		return id && label ? { id, label } : undefined;
 	});
+}
+
+function parseInboxQuestionKind(value: unknown): CloudProjectInboxQuestionKind {
+	return value === 'text' || value === 'number' || value === 'integer' || value === 'boolean' || value === 'single-select' || value === 'multi-select' ? value : 'unknown';
+}
+
+function parseInboxQuestion(value: unknown): ICloudProjectInboxQuestion | undefined {
+	const record = asRecord(value);
+	const id = asString(record?.id);
+	if (!record || !id) {
+		return undefined;
+	}
+	const kind = parseInboxQuestionKind(record.kind);
+	return {
+		id,
+		kind,
+		title: title(record.title),
+		text: title(record.message) ?? title(record.question) ?? title(record.text) ?? title(record.header) ?? title(record.title) ?? '',
+		required: bool(record.required) ?? false,
+		choices: parseInboxChoices(record.options ?? record.choices),
+		multiple: kind === 'multi-select' || (bool(record.multiSelect) ?? bool(record.multiple) ?? false),
+	};
+}
+
+const maxRequestTextLength = 20_000;
+
+export function parseCloudProjectInboxEntry(value: unknown): ICloudProjectInboxEntry | undefined {
+	const record = asRecord(value);
+	const itemId = asString(record?.id) ?? asString(record?.itemId);
+	if (!record || !itemId) {
+		return undefined;
+	}
+	const request = asRecord(asRecord(record.elicitation)?.request);
+	const origin = asRecord(record.origin);
+	const rawRequestText = asString(request?.message);
+	const requestText = rawRequestText !== undefined ? sanitizeCloudProjectsText(rawRequestText, maxRequestTextLength) : undefined;
+	const released = asRecord(record.released);
+	const resolution = asRecord(record.resolution);
+	const questions = parseCloudProjectsList(request?.questions, [], parseInboxQuestion);
+	const choices = questions[0]?.choices ?? parseInboxChoices(record.choices ?? record.options);
 	const actions = parseCloudProjectsList(record.actions, [], entry => {
 		const action = asRecord(entry);
 		const url = sanitizeGitHubUrl(action?.url);
 		return url ? { kind: parseInboxActionKind(action?.kind ?? action?.type), url } : undefined;
 	});
+	for (const link of parseCloudProjectsList(record.links, [], entry => asRecord(asRecord(entry)?.resource))) {
+		const url = sanitizeGitHubUrl(link.url);
+		if (url && !actions.some(action => action.url === url)) {
+			actions.push({ kind: 'open', url });
+		}
+	}
 	const directUrl = sanitizeGitHubUrl(record.url);
 	if (directUrl && !actions.some(action => action.url === directUrl)) {
 		actions.push({ kind: 'open', url: directUrl });
@@ -243,21 +337,172 @@ export function parseCloudProjectInboxEntry(value: unknown): ICloudProjectInboxE
 	return {
 		itemId,
 		projectId: asString(record.projectId),
-		sessionId: asString(record.sessionId),
+		sessionId: asString(origin?.sessionId) ?? asString(record.sessionId),
+		source: asString(record.source),
 		kind: parseInboxKind(record.kind ?? record.type),
 		state: parseInboxState(record.state),
 		title: title(record.title) ?? title(record.summary) ?? '',
 		body: text(record.body) ?? text(record.text) ?? text(record.prompt),
+		requestId: asString(request?.id),
+		questions,
 		choices,
+		requestKind: asString(origin?.requestKind),
+		requestText,
+		requestTextComplete: rawRequestText !== undefined && rawRequestText.trim().length > 0 && rawRequestText.length <= maxRequestTextLength,
+		answering: asString(asRecord(record.answering)?.response),
+		released: released ? { code: asString(released.code) } : undefined,
+		resolution: resolution ? { reason: asString(resolution.reason), effectStatus: asString(asRecord(resolution.effect)?.status) } : undefined,
+		answerable: !!request?.id,
 		actions,
 		createdAt: asString(record.createdAt),
-		snoozedUntil: asString(record.snoozedUntil),
+		snoozedUntil: asString(asRecord(record.snooze)?.until) ?? asString(record.snoozedUntil) ?? asString(record.wakeAt),
 	};
 }
 
 /** Accepts either a bare item or an envelope that wraps it in `item`. */
 export function parseCloudProjectInboxEntryEnvelope(value: unknown): ICloudProjectInboxEntry | undefined {
 	return parseCloudProjectInboxEntry(asRecord(value)?.item) ?? parseCloudProjectInboxEntry(value);
+}
+
+/** The responses an item accepts. A review is never accepted from here; approving and merging happen on GitHub. */
+export function getCloudProjectInboxResponses(entry: Pick<ICloudProjectInboxEntry, 'kind'>): readonly CloudProjectInboxResponse[] {
+	return entry.kind === 'review' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'];
+}
+
+/**
+ * Whether a permission request can be allowed: only once its whole text can be shown. A missing or cut-off text
+ * leaves Deny and Open Session as the only choices.
+ */
+export function getCloudProjectInboxPermission(entry: Pick<ICloudProjectInboxEntry, 'requestKind' | 'requestText' | 'requestTextComplete'>): { readonly isPermission: boolean; readonly canAllow: boolean } {
+	const isPermission = entry.requestKind === 'permission';
+	return { isPermission, canAllow: isPermission && entry.requestTextComplete };
+}
+
+/** A reply needs an originating session, and a request raised by a session cannot be replied to. */
+export function canReplyToCloudProjectInboxEntry(entry: Pick<ICloudProjectInboxEntry, 'source' | 'sessionId'>): boolean {
+	return entry.source !== 'session_request' && !!entry.sessionId;
+}
+
+/** The text of a reply: line endings normalized and trimmed, 1-2,000 characters; `undefined` when invalid. */
+export function normalizeCloudProjectInboxReply(value: string): string | undefined {
+	const normalized = value.replace(/\r\n/gu, '\n').trim();
+	return normalized.length >= 1 && normalized.length <= 2000 ? normalized : undefined;
+}
+
+const maxSnoozeMilliseconds = 30 * 24 * 60 * 60 * 1000;
+
+/** A snooze end is an RFC 3339 instant in the future and within 30 days; `null` clears the snooze. */
+export function isValidCloudProjectSnoozeUntil(until: string | null, now: number = Date.now()): boolean {
+	if (until === null) {
+		return true;
+	}
+	if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/u.test(until)) {
+		return false;
+	}
+	const time = Date.parse(until);
+	return Number.isFinite(time) && time > now && time <= now + maxSnoozeMilliseconds;
+}
+
+export type CloudProjectInboxAnswerValue =
+	| { readonly kind: 'text'; readonly value: string; readonly freeformValues?: readonly string[] }
+	| { readonly kind: 'number'; readonly value: number; readonly freeformValues?: readonly string[] }
+	| { readonly kind: 'boolean'; readonly value: boolean; readonly freeformValues?: readonly string[] }
+	| { readonly kind: 'selected'; readonly value: string; readonly freeformValues?: readonly string[] }
+	| { readonly kind: 'selected-many'; readonly value: readonly string[]; readonly freeformValues?: readonly string[] };
+
+/** The answer to one question, keyed by the question's identifier in a response. */
+export type CloudProjectInboxAnswer =
+	| { readonly state: 'skipped'; readonly freeformValues?: readonly string[] }
+	| { readonly state: 'submitted'; readonly value: CloudProjectInboxAnswerValue };
+
+export type CloudProjectInboxAnswers = Readonly<Record<string, CloudProjectInboxAnswer>>;
+
+/** Answers a question by choosing one of its options. */
+export function createCloudProjectInboxSelectedAnswer(questionId: string, choiceId: string): CloudProjectInboxAnswers {
+	return { [questionId]: { state: 'submitted', value: { kind: 'selected', value: choiceId } } };
+}
+
+/** What the user entered for one question; `undefined` leaves it unanswered. */
+export type CloudProjectInboxQuestionInput = string | number | boolean | readonly string[] | undefined;
+
+/**
+ * Collects the answers to every question of an item. A required question without a valid value is reported in
+ * `missing`; an optional one is skipped. `answers` is `undefined` when the item has no questions.
+ */
+export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectInboxQuestion[], inputs: Readonly<Record<string, CloudProjectInboxQuestionInput>>): { readonly answers?: CloudProjectInboxAnswers; readonly missing: readonly string[] } {
+	if (questions.length === 0) {
+		return { missing: [] };
+	}
+	const answers: Record<string, CloudProjectInboxAnswer> = {};
+	const missing: string[] = [];
+	for (const question of questions) {
+		const value = toAnswerValue(question, inputs[question.id]);
+		if (value) {
+			answers[question.id] = { state: 'submitted', value };
+		} else if (question.required) {
+			missing.push(question.id);
+		} else {
+			answers[question.id] = { state: 'skipped' };
+		}
+	}
+	return { answers, missing };
+}
+
+function toAnswerValue(question: ICloudProjectInboxQuestion, input: CloudProjectInboxQuestionInput): CloudProjectInboxAnswerValue | undefined {
+	switch (question.kind) {
+		case 'text':
+			return typeof input === 'string' && input.trim() ? { kind: 'text', value: input } : undefined;
+		case 'number':
+		case 'integer':
+			return typeof input === 'number' && Number.isFinite(input) && (question.kind === 'number' || Number.isInteger(input)) ? { kind: 'number', value: input } : undefined;
+		case 'boolean':
+			return typeof input === 'boolean' ? { kind: 'boolean', value: input } : undefined;
+		case 'single-select':
+			return typeof input === 'string' && question.choices.some(choice => choice.id === input) ? { kind: 'selected', value: input } : undefined;
+		case 'multi-select': {
+			const chosen = Array.isArray(input) ? input.filter(id => question.choices.some(choice => choice.id === id)) : [];
+			return chosen.length > 0 ? { kind: 'selected-many', value: chosen } : undefined;
+		}
+		default:
+			return undefined;
+	}
+}
+
+export interface ICloudProjectsInboxProjectSummary {
+	readonly projectId: string;
+	readonly open: number;
+	readonly snoozed: number;
+	/** When a snoozed item reopens; the project's inbox is re-read then. */
+	readonly wakeAt?: string;
+	/** Changes whenever the project's inbox changes. */
+	readonly version: string;
+	readonly updatedAt?: string;
+}
+
+export interface ICloudProjectsInboxSummary {
+	readonly projects: readonly ICloudProjectsInboxProjectSummary[];
+}
+
+/** Reads `GET /inbox`; the per-project counts feed the badge. */
+export function parseCloudProjectsInboxSummary(value: unknown): ICloudProjectsInboxSummary {
+	return {
+		projects: parseCloudProjectsList(asRecord(value)?.projects, [], entry => {
+			const record = asRecord(entry);
+			const projectId = asString(record?.projectId);
+			if (!record || !projectId) {
+				return undefined;
+			}
+			const version = record.version;
+			return {
+				projectId,
+				open: Math.max(0, num(record.open) ?? 0),
+				snoozed: Math.max(0, num(record.snoozed) ?? 0),
+				wakeAt: asString(record.wakeAt),
+				version: typeof version === 'number' ? String(version) : asString(version) ?? '',
+				updatedAt: asString(record.updatedAt),
+			};
+		}),
+	};
 }
 
 //#endregion

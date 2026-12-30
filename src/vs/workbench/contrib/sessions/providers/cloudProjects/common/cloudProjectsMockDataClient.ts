@@ -5,10 +5,10 @@
 
 import { createCloudProjectsCommandId } from './cloudProjects.js';
 import {
+	ICloudProjectsCancelOptions,
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
 	ICloudProjectsStopOptions,
-	ICloudProjectsCancelOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
 import {
@@ -20,6 +20,7 @@ import {
 	ICloudProjectSettings,
 	ICloudProjectsAccountSettings,
 	ICloudProjectsEnvironment,
+	ICloudProjectsInboxSummary,
 	ICloudProjectsModel,
 	ICloudProjectsPage,
 	ICloudProjectStopState,
@@ -45,14 +46,16 @@ function createMockInbox(): ICloudProjectInboxEntry[] {
 		{
 			itemId: 'inbox-question', projectId: mockProjectId, sessionId: 'session-review', kind: 'question', state: 'open',
 			title: 'Which shortcut scheme should the review follow?', body: 'The editor and the docs describe two schemes.',
-			choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], actions: [], createdAt: '2025-01-18T16:26:00Z',
+			requestId: 'request-scheme', source: 'session_question',
+			questions: [{ id: 'scheme', kind: 'single-select', required: true, text: 'Which shortcut scheme should the review follow?', choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], multiple: false }],
+			choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], requestTextComplete: false, answerable: true, actions: [], createdAt: '2025-01-18T16:26:00Z',
 		},
 		{
 			itemId: 'inbox-review', projectId: mockProjectId, sessionId: 'session-tests', kind: 'review', state: 'open',
-			title: 'Review the proposed changes', choices: [], createdAt: '2025-01-18T16:27:00Z',
+			title: 'Review the proposed changes', requestId: 'request-review', source: 'session_review', questions: [], choices: [], requestTextComplete: false, answerable: false, createdAt: '2025-01-18T16:27:00Z',
 			actions: [{ kind: 'approve', url: 'https://github.com/octo/aster-editor/pull/42' }, { kind: 'merge', url: 'https://github.com/octo/aster-editor/pull/42' }],
 		},
-		{ itemId: 'inbox-done', projectId: mockProjectId, kind: 'task', state: 'resolved', title: 'Update the changelog', choices: [], actions: [], createdAt: '2025-01-17T09:00:00Z' },
+		{ itemId: 'inbox-done', projectId: mockProjectId, kind: 'task', state: 'resolved', title: 'Update the changelog', questions: [], choices: [], requestTextComplete: false, answerable: false, actions: [], createdAt: '2025-01-17T09:00:00Z' },
 	];
 }
 
@@ -86,8 +89,9 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult> {
+		const running = this._sessions.some(session => session.sessionId === sessionId && session.activeTurnId !== undefined);
 		this._update(this._sessions, session => session.sessionId === sessionId, { activeTurnId: undefined, status: 'cancelled' });
-		return { commandId: options?.commandId ?? createCloudProjectsCommandId(), status: 'accepted', sessionId };
+		return { commandId: options?.commandId ?? createCloudProjectsCommandId(), status: running ? 'applied' : 'no_active_turn', sessionId };
 	}
 
 	async renameSession(sessionId: string, title: string): Promise<void> {
@@ -96,21 +100,33 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 
 	async archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>): Promise<void> {
 		if (session.activeTurnId !== undefined || session.status === 'running') {
-			await this.cancelSession(session.sessionId);
+			await this.cancelSession(session.sessionId, { turnId: session.activeTurnId });
 		}
 		this._update(this._sessions, candidate => candidate.sessionId === session.sessionId, { archived: true });
 	}
 
-	async closeSession(sessionId: string): Promise<void> {
-		this._update(this._sessions, session => session.sessionId === sessionId, { activeTurnId: undefined, status: 'closed' });
+	async unarchiveSession(sessionId: string): Promise<void> {
+		this._update(this._sessions, session => session.sessionId === sessionId, { archived: false });
 	}
 
 	//#endregion
 
 	//#region Inbox
 
-	async listInboxEntries(projectId?: string, state?: 'open' | 'resolved' | 'snoozed'): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>> {
-		return { items: this._inbox.filter(item => (!projectId || item.projectId === projectId) && (!state || item.state === state)) };
+	async getInboxSummary(): Promise<ICloudProjectsInboxSummary> {
+		const projectIds = [...new Set(this._inbox.flatMap(item => item.projectId ? [item.projectId] : []))];
+		return {
+			projects: projectIds.map(projectId => ({
+				projectId,
+				open: this._inbox.filter(item => item.projectId === projectId && item.state === 'open').length,
+				snoozed: this._inbox.filter(item => item.projectId === projectId && item.state === 'snoozed').length,
+				version: `${this._inbox.filter(item => item.projectId === projectId).map(item => item.state).join(',')}`,
+			})),
+		};
+	}
+
+	async listInboxEntries(projectId: string, state: 'open' | 'resolved' | 'snoozed'): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>> {
+		return { items: this._inbox.filter(item => item.projectId === projectId && item.state === state) };
 	}
 
 	async getInboxEntry(itemId: string): Promise<ICloudProjectInboxEntry | undefined> {
@@ -123,9 +139,9 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 
 	async replyToInboxEntry(): Promise<void> { }
 
-	async snoozeInboxEntry(itemId: string, until: string): Promise<ICloudProjectsInboxSettleResult> {
-		this._update(this._inbox, item => item.itemId === itemId, { snoozedUntil: until });
-		return this._settle(itemId, 'snoozed');
+	async snoozeInboxEntry(itemId: string, until: string | null): Promise<ICloudProjectsInboxSettleResult> {
+		this._update(this._inbox, item => item.itemId === itemId, { snoozedUntil: until ?? undefined });
+		return this._settle(itemId, until === null ? 'open' : 'snoozed');
 	}
 
 	private _settle(itemId: string, state: ICloudProjectInboxEntry['state']): ICloudProjectsInboxSettleResult {

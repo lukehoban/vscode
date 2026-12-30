@@ -99,21 +99,9 @@ function toWorkerSessions(sessions: readonly ICloudProjectSessionSummary[]): rea
 	return sessions.map(session => ({ sessionId: session.sessionId, title: session.title ?? session.sessionId, status: session.status }));
 }
 
-/** Counts the open entries across every page of a project's inbox. */
+/** Reads a project's open count from the inbox summary, which counts without paging through items. */
 async function countOpenInboxEntries(data: ICloudProjectsDataProvider, projectId: string): Promise<number> {
-	let count = 0;
-	let cursor: string | undefined;
-	const seen = new Set<string>();
-	for (let pages = 0; pages < 20; pages++) {
-		const page = await data.listInboxEntries(projectId, 'open', { cursor });
-		count += page.items.length;
-		if (!page.nextCursor || seen.has(page.nextCursor)) {
-			break;
-		}
-		seen.add(page.nextCursor);
-		cursor = page.nextCursor;
-	}
-	return count;
+	return (await data.getInboxSummary()).projects.find(project => project.projectId === projectId)?.open ?? 0;
 }
 
 /** Reads and writes projects over the Cloud Projects HTTP service. */

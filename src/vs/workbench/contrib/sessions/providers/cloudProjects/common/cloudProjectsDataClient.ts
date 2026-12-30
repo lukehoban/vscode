@@ -7,8 +7,16 @@ import { timeout } from '../../../../../../base/common/async.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { createCloudProjectsCommandId } from './cloudProjects.js';
+import { CloudProjectsCommandKind } from './cloudProjectsChat.js';
 import {
+	CloudProjectInboxAnswers,
+	CloudProjectInboxResponse,
 	CloudProjectInboxState,
+	isValidCloudProjectSnoozeUntil,
+	normalizeCloudProjectInboxReply,
+	normalizeCloudProjectSessionTitle,
+	parseCloudProjectsInboxSummary,
+	ICloudProjectsInboxSummary,
 	filterCoordinatorWorkers,
 	ICloudProjectCommandResult,
 	ICloudProjectInboxEntry,
@@ -66,6 +74,22 @@ export interface ICloudProjectsInboxSettleResult {
 	readonly released: boolean;
 }
 
+export interface ICloudProjectsInboxRespondOptions extends ICloudProjectsWriteRequestOptions {
+	/** Answers keyed by question identifier. */
+	readonly answers?: CloudProjectInboxAnswers;
+	readonly dontAskAgain?: boolean;
+}
+
+
+export interface ICloudProjectsCancelOptions extends ICloudProjectsWriteRequestOptions {
+	/** The turn to cancel; read from the session when omitted. */
+	readonly turnId?: string;
+}
+
+/** A cancel counts once it was applied or there was nothing to cancel; refused or pending outcomes do not. */
+export function isCloudProjectsCancelApplied(result: ICloudProjectCommandResult): boolean {
+	return result.status === 'applied' || result.status === 'accepted' || result.status === 'no_active_turn' || result.status === 'completed' || result.status === 'ok';
+}
 
 export interface ICloudProjectsStopOptions extends ICloudProjectsWriteRequestOptions {
 	/** Sessions with a running turn; stopping a project does not cancel them. */
@@ -83,14 +107,18 @@ export interface ICloudProjectsDataProvider {
 	cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult>;
 	renameSession(sessionId: string, title: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 	archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
-	closeSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
+	unarchiveSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 
 	// Inbox
-	listInboxEntries(projectId?: string, state?: 'open' | 'resolved' | 'snoozed', page?: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>>;
+	/** Per-project counts and versions across every project. */
+	getInboxSummary(): Promise<ICloudProjectsInboxSummary>;
+	/** Lists one project's inbox; `page` applies only to the open state. */
+	listInboxEntries(projectId: string, state: 'open' | 'resolved' | 'snoozed', page?: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>>;
 	getInboxEntry(itemId: string): Promise<ICloudProjectInboxEntry | undefined>;
-	respondToInboxEntry(itemId: string, response: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult>;
+	respondToInboxEntry(itemId: string, requestId: string, response: CloudProjectInboxResponse, options?: ICloudProjectsInboxRespondOptions): Promise<ICloudProjectsInboxSettleResult>;
 	replyToInboxEntry(itemId: string, text: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
-	snoozeInboxEntry(itemId: string, until: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult>;
+	/** `until: null` clears the snooze. */
+	snoozeInboxEntry(itemId: string, until: string | null, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult>;
 
 	// Settings
 	getProjectSettings(projectId: string): Promise<ICloudProjectSettings>;
@@ -160,7 +188,7 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	sendSessionMessage(sessionId: string, message: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		return this._command(sessionId, 'send', { text: message }, options);
+		return this._command(sessionId, CloudProjectsCommandKind.Send, { text: message }, options);
 	}
 
 	async cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult> {
@@ -169,7 +197,7 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 			return { commandId: options?.commandId ?? '', status: 'no_active_turn', sessionId };
 		}
 		try {
-			return await this._command(sessionId, 'cancel', { turnId }, options);
+			return await this._command(sessionId, CloudProjectsCommandKind.Cancel, { turnId }, options);
 		} catch (error) {
 			// The turn ended in the meantime, which is what cancelling was after.
 			if (error instanceof CloudProjectsApiError && error.code === 'no_active_turn') {
@@ -186,22 +214,29 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async renameSession(sessionId: string, title: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		await this._api.write(cloudProjectsPaths.sessionRename(sessionId), { commandId: this._commandId(options), title });
+		const normalized = normalizeCloudProjectSessionTitle(title);
+		if (normalized === undefined) {
+			throw new TypeError('A session title has 1-200 characters.');
+		}
+		await this._api.write(cloudProjectsPaths.sessionRename(sessionId), { commandId: this._commandId(options), title: normalized });
 	}
 
 	/** Archiving does not stop a running turn, so a running session is cancelled first. */
 	async archiveSession(session: Pick<ICloudProjectSessionSummary, 'sessionId' | 'activeTurnId' | 'status'>, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
 		if (isCloudProjectSessionRunning(session)) {
-			await this.cancelSession(session.sessionId, { turnId: session.activeTurnId });
+			const cancelled = await this.cancelSession(session.sessionId, { turnId: session.activeTurnId });
+			if (!isCloudProjectsCancelApplied(cancelled)) {
+				throw new CloudProjectsApiError('The running turn was not cancelled, so the session was not archived.', 'cancel_not_applied', undefined, false);
+			}
 		}
-		await this._api.write(cloudProjectsPaths.sessionArchive(session.sessionId), { commandId: this._commandId(options) });
+		await this._api.write(cloudProjectsPaths.sessionArchive(session.sessionId), { commandId: this._commandId(options), archived: true });
 	}
 
-	async closeSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		await this._api.write(cloudProjectsPaths.sessionClose(sessionId), { commandId: this._commandId(options) });
+	async unarchiveSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
+		await this._api.write(cloudProjectsPaths.sessionArchive(sessionId), { commandId: this._commandId(options), archived: false });
 	}
 
-	private async _command(sessionId: string, kind: string, payload: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteRequestOptions | undefined): Promise<ICloudProjectCommandResult> {
+	private async _command(sessionId: string, kind: CloudProjectsCommandKind, payload: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteRequestOptions | undefined): Promise<ICloudProjectCommandResult> {
 		const commandId = this._commandId(options);
 		const response = await this._api.write<unknown>(cloudProjectsPaths.sessionCommands(sessionId), { commandId, kind, payload });
 		return parseCloudProjectCommandResult(response, commandId);
@@ -211,38 +246,58 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 	//#region Inbox
 
-	async listInboxEntries(projectId?: string, state?: 'open' | 'resolved' | 'snoozed', page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>> {
-		const path = projectId ? cloudProjectsPaths.projectInbox(projectId, state, page) : cloudProjectsPaths.inbox(page);
-		const result = parseCloudProjectsPage(await this._api.get<unknown>(path), ['items', 'inbox'], parseCloudProjectInboxEntry);
-		return !projectId && state ? { ...result, items: result.items.filter(item => item.state === state) } : result;
+	async getInboxSummary(): Promise<ICloudProjectsInboxSummary> {
+		return parseCloudProjectsInboxSummary(await this._api.get<unknown>(cloudProjectsPaths.inbox()));
+	}
+
+	async listInboxEntries(projectId: string, state: 'open' | 'resolved' | 'snoozed', page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectInboxEntry>> {
+		const result = parseCloudProjectsPage(await this._api.get<unknown>(cloudProjectsPaths.projectInbox(projectId, state, clampPage(page, 100))), ['items', 'inbox'], parseCloudProjectInboxEntry);
+		return state === 'open' ? result : { items: result.items };
 	}
 
 	async getInboxEntry(itemId: string): Promise<ICloudProjectInboxEntry | undefined> {
 		return parseCloudProjectInboxEntryEnvelope(await this._api.get<unknown>(cloudProjectsPaths.inboxItem(itemId)));
 	}
 
-	respondToInboxEntry(itemId: string, response: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult> {
-		return this._submitInbox(itemId, cloudProjectsPaths.inboxResponse(itemId), { response }, ['resolved', 'released'], options);
+	respondToInboxEntry(itemId: string, requestId: string, response: CloudProjectInboxResponse, options: ICloudProjectsInboxRespondOptions = {}): Promise<ICloudProjectsInboxSettleResult> {
+		const body = {
+			requestId,
+			response,
+			...(options.answers && Object.keys(options.answers).length > 0 ? { answers: options.answers } : {}),
+			...(options.dontAskAgain !== undefined ? { dontAskAgain: options.dontAskAgain } : {}),
+		};
+		return this._submitInbox(itemId, cloudProjectsPaths.inboxResponse(itemId), body, ['resolved', 'released'], options);
 	}
 
 	async replyToInboxEntry(itemId: string, text: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		await this._api.write(cloudProjectsPaths.inboxReply(itemId), { commandId: this._commandId(options), text });
+		const normalized = normalizeCloudProjectInboxReply(text);
+		if (normalized === undefined) {
+			throw new TypeError('A reply has 1-2,000 characters.');
+		}
+		await this._api.write(cloudProjectsPaths.inboxReply(itemId), { commandId: this._commandId(options), text: normalized });
 	}
 
-	snoozeInboxEntry(itemId: string, until: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult> {
-		return this._submitInbox(itemId, cloudProjectsPaths.inboxSnooze(itemId), { until }, ['snoozed', 'resolved', 'released'], options);
+	/** A snooze body carries no command identifier: setting the same time again is harmless. */
+	snoozeInboxEntry(itemId: string, until: string | null, _options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectsInboxSettleResult> {
+		if (!isValidCloudProjectSnoozeUntil(until)) {
+			return Promise.reject(new TypeError('A snooze ends within 30 days.'));
+		}
+		return this._submitInbox(itemId, cloudProjectsPaths.inboxSnooze(itemId), { until }, until === null ? ['open', 'resolved', 'released'] : ['snoozed', 'resolved', 'released'], undefined, 'none');
 	}
 
 	/**
 	 * An answer can be accepted (HTTP 202) before it is applied. Until the item reports
-	 * a settled state, it is re-read after 2, 4, 8 and 16 seconds. A 503
+	 * a settled state, it is re-read after 2, 4, 8 and 16 seconds, until it is resolved or released. A 503
 	 * `inbox_delivery_failed` is a definite refusal and propagates without a retry.
 	 */
-	private async _submitInbox(itemId: string, path: string, body: Readonly<Record<string, unknown>>, settledStates: readonly CloudProjectInboxState[], options: ICloudProjectsWriteRequestOptions | undefined): Promise<ICloudProjectsInboxSettleResult> {
-		const response = await this._api.write<unknown>(path, { commandId: this._commandId(options), ...body });
+	private async _submitInbox(itemId: string, path: string, body: Readonly<Record<string, unknown>>, settledStates: readonly CloudProjectInboxState[], options: ICloudProjectsWriteRequestOptions | undefined, idField: 'commandId' | 'none' = 'commandId'): Promise<ICloudProjectsInboxSettleResult> {
+		const response = idField === 'none'
+			? await this._api.write<unknown>(path, body, { idField })
+			: await this._api.write<unknown>(path, { commandId: this._commandId(options), ...body });
 		let item = parseCloudProjectInboxEntryEnvelope(response);
+		const resolvedByStatus = asRecordStatus(response) === 'resolved';
 		const evaluate = (entry: ICloudProjectInboxEntry | undefined): ICloudProjectsInboxSettleResult | undefined =>
-			entry && settledStates.includes(entry.state) ? { item: entry, settled: true, released: entry.state === 'released' } : undefined;
+			entry && (entry.released || settledStates.includes(entry.state)) ? { item: entry, settled: true, released: entry.state === 'released' || !!entry.released } : resolvedByStatus && !entry ? { settled: true, released: false } : undefined;
 
 		let result = evaluate(item);
 		for (const delay of CLOUD_PROJECTS_INBOX_POLL_DELAYS) {
@@ -361,4 +416,14 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 
 function versionHeaders(options: ICloudProjectsVersionedWriteOptions | undefined): Record<string, string> | undefined {
 	return options?.version ? { 'If-Match': options.version } : undefined;
+}
+
+/** The service accepts 1-`max` rows per page. */
+function clampPage(page: ICloudProjectsPageParams, max: number): ICloudProjectsPageParams {
+	return page.limit === undefined ? page : { ...page, limit: Math.min(max, Math.max(1, Math.floor(page.limit))) };
+}
+
+function asRecordStatus(value: unknown): string | undefined {
+	const status = typeof value === 'object' && value !== null ? (value as { status?: unknown }).status : undefined;
+	return typeof status === 'string' ? status : undefined;
 }

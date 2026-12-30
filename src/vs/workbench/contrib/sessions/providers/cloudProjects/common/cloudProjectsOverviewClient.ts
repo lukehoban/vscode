@@ -6,7 +6,7 @@
 import { localize } from '../../../../../../nls.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
+import { ICloudProjectsPage, parseCloudProjectsInboxSummary } from './cloudProjectsDataModels.js';
 import {
 	CLOUD_PROJECTS_MAX_ARTIFACT_BYTES,
 	createCloudProjectArtifactContent,
@@ -20,7 +20,6 @@ import {
 	parseCloudProjectArtifactPage,
 	parseCloudProjectCapacity,
 	parseCloudProjectDigest,
-	parseCloudProjectNeedsYou,
 	isSameArtifactVersion,
 	parseCloudProjectOutputCounts,
 	parseCloudProjectOutputsPage,
@@ -79,7 +78,7 @@ export class CloudProjectOverviewClient implements ICloudProjectOverviewProvider
 	}
 
 	async getNeedsYouCount(projectId: string): Promise<number> {
-		return parseCloudProjectNeedsYou(await this._api.get<unknown>(cloudProjectsPaths.inbox()), projectId);
+		return parseCloudProjectsInboxSummary(await this._api.get<unknown>(cloudProjectsPaths.inbox())).projects.find(project => project.projectId === projectId)?.open ?? 0;
 	}
 
 	async markLooked(projectId: string): Promise<void> {

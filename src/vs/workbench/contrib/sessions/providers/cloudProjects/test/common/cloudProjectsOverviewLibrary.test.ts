@@ -19,7 +19,6 @@ import {
 	ICloudProjectOutput,
 	parseCloudProjectArtifactPage,
 	parseCloudProjectCapacity,
-	parseCloudProjectNeedsYou,
 	parseCloudProjectState,
 	isSameArtifactVersion,
 	parseCloudProjectDigest,
@@ -153,13 +152,6 @@ suite('Cloud Projects overview and library', () => {
 
 		test('versions compare by etag ignoring quotes and weak markers', () => {
 			assert.deepStrictEqual([isSameArtifactVersion('"a"', 'W/"a"'), isSameArtifactVersion('a', 'b'), isSameArtifactVersion(undefined, 'b')], [true, false, true]);
-		});
-
-		test('the needs-you count comes from the inbox summary of the project', () => {
-			assert.deepStrictEqual([
-				parseCloudProjectNeedsYou({ projects: [{ projectId: 'a', open: 1 }, { projectId: 'p', open: 4 }] }, 'p'),
-				parseCloudProjectNeedsYou({ projects: null }, 'p'),
-			], [4, 0]);
 		});
 	});
 

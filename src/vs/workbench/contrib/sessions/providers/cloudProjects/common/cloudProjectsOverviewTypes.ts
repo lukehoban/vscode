@@ -254,12 +254,6 @@ export function parseCloudProjectOutputCounts(value: unknown): ICloudProjectOutp
 	};
 }
 
-/** The number of inbox items waiting for the user, per project, from the inbox summary. */
-export function parseCloudProjectNeedsYou(value: unknown, projectId: string): number {
-	const entry = parseCloudProjectsList(value, ['projects'], candidate => asRecord(candidate)).find(record => asRepositoryId(record.projectId ?? record.id) === projectId);
-	return Math.max(0, Math.trunc(num(entry?.open) ?? 0));
-}
-
 //#endregion
 
 //#region Artifacts

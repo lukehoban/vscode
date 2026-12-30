@@ -11,6 +11,8 @@ export class CloudProjectsApiError extends Error {
 		readonly outcomeUnknown: boolean,
 		/** How long the service asked to wait before another request, from `Retry-After`. */
 		readonly retryAfterMs?: number,
+		/** The parsed response body of a refusal, which can carry the current item beside the error. */
+		readonly body?: unknown,
 	) {
 		super(message);
 		this.name = 'CloudProjectsApiError';

@@ -9,6 +9,7 @@ import { Disposable, DisposableStore, MutableDisposable } from '../../../../../.
 import { localize } from '../../../../../../nls.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { IDialogService } from '../../../../../../platform/dialogs/common/dialogs.js';
 import { IOpenerService } from '../../../../../../platform/opener/common/opener.js';
 import { IQuickInputService, IQuickPickItem, IQuickPickSeparator } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
@@ -17,7 +18,7 @@ import { CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsCo
 import { ICloudProject } from '../common/cloudProjects.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
 import { CloudProjectsDataClient, ICloudProjectsDataProvider } from '../common/cloudProjectsDataClient.js';
-import { ICloudProjectInboxEntry, ICloudProjectSessionSummary } from '../common/cloudProjectsDataModels.js';
+import { canReplyToCloudProjectInboxEntry, CloudProjectInboxQuestionInput, CloudProjectInboxResponse, getCloudProjectInboxPermission, getCloudProjectInboxResponses, ICloudProjectInboxEntry, ICloudProjectInboxQuestion, ICloudProjectSessionSummary } from '../common/cloudProjectsDataModels.js';
 import { CLOUD_PROJECTS_INBOX_TABS, CloudProjectsInboxModel, CloudProjectsInboxTab, getCloudProjectsInboxActionUrl } from '../common/cloudProjectsInboxModel.js';
 import { CloudProjectsMockDataClient } from '../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsWriteOutcome } from '../common/cloudProjectsViewModelBase.js';
@@ -40,6 +41,8 @@ function describeOutcome(outcome: CloudProjectsWriteOutcome): string | undefined
 		case 'refused': return localize('cloudProjects.outcome.refused', "The service did not deliver your answer: {0}", outcome.message);
 		case 'unknown': return localize('cloudProjects.outcome.unknown', "The result is not known. Repeat the same action to resend the request safely.");
 		case 'stale': return localize('cloudProjects.outcome.stale', "This changed since you opened it. It was reloaded; review it and try again.");
+		case 'alreadyResolved': return localize('cloudProjects.outcome.alreadyResolved', "This item was already resolved.");
+		case 'answering': return localize('cloudProjects.outcome.answering', "An answer for this item is already being sent.");
 		case 'failed': return localize('cloudProjects.outcome.failed', "The request failed: {0}", outcome.message);
 	}
 }
@@ -78,6 +81,7 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 		@IDefaultAccountService private readonly _defaultAccountService: IDefaultAccountService,
 		@IQuickInputService private readonly _quickInputService: IQuickInputService,
 		@IOpenerService private readonly _openerService: IOpenerService,
+		@IDialogService private readonly _dialogService: IDialogService,
 	) {
 		super();
 		this._update();
@@ -128,7 +132,8 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 					description: tab === model.tab ? localize('cloudProjects.inbox.currentTab', "Current") : undefined,
 					value: { tab },
 				}));
-				picks.push({ type: 'separator', label: model.loadError ?? (model.items.length ? undefined : localize('cloudProjects.inbox.empty', "Nothing here.")) });
+				picks.push({ type: 'separator', label: model.loadError ?? (model.hasMore ? localize('cloudProjects.inbox.more', "More items may be waiting.")
+					: model.items.length ? undefined : localize('cloudProjects.inbox.empty', "Nothing here.")) });
 				for (const item of model.items) {
 					picks.push({ label: item.title || kindLabel(item), description: kindLabel(item), detail: item.body?.slice(0, 200), value: { item } });
 				}
@@ -148,7 +153,7 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 				} else if ('more' in value) {
 					await model.loadMore();
 				} else {
-					await this._openInboxItem(model, value.item);
+					await this._openInboxItem(project, model, value.item);
 				}
 			}
 		} finally {
@@ -158,16 +163,88 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 		}
 	}
 
-	private async _openInboxItem(model: CloudProjectsInboxModel, item: ICloudProjectInboxEntry): Promise<void> {
-		type Action = { answer: string } | { reply: true } | { snooze: true } | { url: string };
-		const picks: IValueItem<Action>[] = [];
-		if (item.state === 'open' || item.state === 'snoozed') {
-			for (const choice of item.choices) {
-				picks.push({ label: choice.label, description: localize('cloudProjects.inbox.answer', "Answer"), value: { answer: choice.id } });
+	/** Asks every question of an item by its kind. Returns `undefined` when the user cancels. */
+	private async _collectAnswers(questions: readonly ICloudProjectInboxQuestion[]): Promise<Record<string, CloudProjectInboxQuestionInput> | undefined> {
+		const inputs: Record<string, CloudProjectInboxQuestionInput> = {};
+		for (const question of questions) {
+			const prompt = question.text || question.title || localize('cloudProjects.inbox.question', "Question");
+			const placeHolder = question.required ? prompt : localize('cloudProjects.inbox.optional', "{0} (optional)", prompt);
+			switch (question.kind) {
+				case 'single-select':
+				case 'multi-select': {
+					const items = question.choices.map((choice): IQuickPickItem => ({ label: choice.label, id: choice.id }));
+					if (question.kind === 'multi-select') {
+						const picked = await this._quickInputService.pick(items, { placeHolder, canPickMany: true, ignoreFocusLost: true });
+						if (!picked) {
+							return undefined;
+						}
+						inputs[question.id] = picked.map(p => p.id ?? '');
+					} else {
+						const picked = await this._quickInputService.pick(items, { placeHolder, ignoreFocusLost: true });
+						if (!picked) {
+							return undefined;
+						}
+						inputs[question.id] = picked.id;
+					}
+					break;
+				}
+				case 'boolean': {
+					const picked = await this._quickInputService.pick<IValueItem<boolean>>([{ label: localize('cloudProjects.inbox.yes', "Yes"), value: true }, { label: localize('cloudProjects.inbox.no', "No"), value: false }], { placeHolder, ignoreFocusLost: true });
+					if (!picked) {
+						return undefined;
+					}
+					inputs[question.id] = picked.value;
+					break;
+				}
+				case 'text':
+				case 'number':
+				case 'integer': {
+					const text = await this._quickInputService.input({ prompt: placeHolder, ignoreFocusLost: true });
+					if (text === undefined) {
+						return undefined;
+					}
+					inputs[question.id] = question.kind === 'text' ? text : (text.trim() ? Number(text) : undefined);
+					break;
+				}
+				default:
+					break;
 			}
-			picks.push({ label: localize('cloudProjects.inbox.reply', "Reply…"), value: { reply: true } });
+		}
+		return inputs;
+	}
+
+	private async _openInboxItem(project: ICloudProject, model: CloudProjectsInboxModel, item: ICloudProjectInboxEntry): Promise<void> {
+		type Action = { answer: true } | { review: true } | { respond: CloudProjectInboxResponse } | { reply: true } | { snooze: true | null } | { url: string } | { openSession: true } | { info: true };
+		const picks: IValueItem<Action>[] = [];
+		const permission = getCloudProjectInboxPermission(item);
+		if (item.state === 'open' || item.state === 'snoozed') {
+			if (permission.isPermission) {
+				if (permission.canAllow) {
+					picks.push({ label: localize('cloudProjects.inbox.reviewAllow', "Review Request…"), description: localize('cloudProjects.inbox.reviewAllowHint', "Shows the full request before you can allow it"), value: { review: true } });
+				} else {
+					picks.push({ label: localize('cloudProjects.inbox.requestUnavailable', "The full request isn't available here."), value: { info: true } });
+					if (item.sessionId) {
+						picks.push({ label: localize('cloudProjects.inbox.openSession', "Open Session"), value: { openSession: true } });
+					}
+				}
+				picks.push({ label: localize('cloudProjects.inbox.deny', "Deny"), value: { respond: 'decline' } });
+			} else {
+				if (item.answerable && item.questions.length > 0) {
+					picks.push({ label: localize('cloudProjects.inbox.answer', "Answer…"), value: { answer: true } });
+				}
+				for (const response of getCloudProjectInboxResponses(item)) {
+					if (item.kind === 'task' || response !== 'accept') {
+						picks.push({ label: responseLabel(item.kind, response), value: { respond: response } });
+					}
+				}
+			}
+			if (canReplyToCloudProjectInboxEntry(item)) {
+				picks.push({ label: localize('cloudProjects.inbox.reply', "Reply…"), value: { reply: true } });
+			}
 			if (item.state === 'open') {
 				picks.push({ label: localize('cloudProjects.inbox.snooze', "Snooze…"), value: { snooze: true } });
+			} else if (item.state === 'snoozed') {
+				picks.push({ label: localize('cloudProjects.inbox.clearSnooze', "Clear Snooze"), value: { snooze: null } });
 			}
 		}
 		for (const action of item.actions) {
@@ -190,12 +267,36 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 		if ('url' in action) {
 			await this._openerService.open(action.url, { openExternal: true });
 		} else if ('answer' in action) {
-			this._report(await model.respond(item.itemId, action.answer));
+			const inputs = await this._collectAnswers(item.questions);
+			if (inputs) {
+				this._report(await model.answer(item, inputs));
+			}
+		} else if ('review' in action) {
+			const result = await this._dialogService.prompt({
+				type: 'warning',
+				message: item.title || localize('cloudProjects.inbox.permissionTitle', "Permission Request"),
+				detail: item.requestText,
+				buttons: [{ label: localize('cloudProjects.inbox.allow', "Allow"), run: () => 'accept' as const }, { label: localize('cloudProjects.inbox.deny', "Deny"), run: () => 'decline' as const }],
+				cancelButton: true,
+			});
+			if (result.result) {
+				this._report(await model.respond(item, result.result));
+			}
+		} else if ('openSession' in action) {
+			if (item.sessionId) {
+				this._cloudProjectsService.requestOpenSession({ project, sessionId: item.sessionId });
+			}
+		} else if ('info' in action) {
+			return;
+		} else if ('respond' in action) {
+			this._report(await model.respond(item, action.respond));
 		} else if ('reply' in action) {
 			const text = await this._quickInputService.input({ prompt: localize('cloudProjects.inbox.replyPrompt', "Your reply"), ignoreFocusLost: true });
 			if (text) {
-				this._report(await model.reply(item.itemId, text));
+				this._report(await model.reply(item, text));
 			}
+		} else if (action.snooze === null) {
+			this._report(await model.snooze(item.itemId, null));
 		} else {
 			const until = await this._pickSnoozeUntil();
 			if (until) {
@@ -259,15 +360,16 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 
 	/** @returns true if a chat was opened and the list should close. */
 	private async _openWorker(project: ICloudProject, model: CloudProjectsWorkersModel, worker: ICloudProjectSessionSummary): Promise<boolean> {
-		type Action = 'open' | 'message' | 'rename' | 'archive' | 'close';
+		type Action = 'open' | 'message' | 'rename' | 'archive' | 'unarchive';
 		const picks: IValueItem<Action>[] = [{ label: localize('cloudProjects.worker.open', "Open Chat"), value: 'open' }];
 		if (model.view === 'active') {
 			picks.push(
 				{ label: localize('cloudProjects.worker.message', "Send Message…"), value: 'message' },
 				{ label: localize('cloudProjects.worker.rename', "Rename…"), value: 'rename' },
 				{ label: model.isRunning(worker) ? localize('cloudProjects.worker.archiveRunning', "Cancel and Archive") : localize('cloudProjects.worker.archive', "Archive"), value: 'archive' },
-				{ label: localize('cloudProjects.worker.close', "Close"), value: 'close' },
 			);
+		} else {
+			picks.push({ label: localize('cloudProjects.worker.unarchive', "Unarchive"), value: 'unarchive' });
 		}
 		const picked = await this._quickInputService.pick(picks, { placeHolder: worker.title || worker.sessionId, ignoreFocusLost: true });
 		switch (picked?.value) {
@@ -292,8 +394,8 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 			case 'archive':
 				this._report(await model.archive(worker));
 				return false;
-			case 'close':
-				this._report(await model.close(worker.sessionId));
+			case 'unarchive':
+				this._report(await model.unarchive(worker.sessionId));
 				return false;
 			default:
 				return false;
@@ -304,3 +406,13 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 }
 
 registerWorkbenchContribution2(CloudProjectsInboxWorkersContribution.ID, CloudProjectsInboxWorkersContribution, WorkbenchPhase.AfterRestored);
+
+function responseLabel(kind: string, response: CloudProjectInboxResponse): string {
+	if (kind === 'task') {
+		return response === 'accept' ? localize('cloudProjects.inbox.taskDone', "Mark Done")
+			: response === 'decline' ? localize('cloudProjects.inbox.taskWontDo', "Won't Do")
+				: localize('cloudProjects.inbox.taskDismiss', "Dismiss");
+	}
+	return response === 'decline' ? localize('cloudProjects.inbox.decline', "Decline") : localize('cloudProjects.inbox.dismiss', "Dismiss");
+}
+
