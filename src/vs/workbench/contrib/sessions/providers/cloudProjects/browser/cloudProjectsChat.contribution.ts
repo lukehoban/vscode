@@ -37,6 +37,7 @@ import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsCha
 import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { buildCloudProjectModelPicker, CLOUD_PROJECTS_EFFORT_OPTION_GROUP_ID as EFFORT_OPTION_GROUP_ID, CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID as MODEL_OPTION_GROUP_ID, getCloudProjectModelChangeBlock } from '../common/cloudProjectsModelPicker.js';
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
+import { CloudProjectsNeedsYou } from '../common/cloudProjectsNeedsYou.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from './cloudProjectsChatSession.js';
 import { ICloudProject } from '../common/cloudProjects.js';
@@ -169,6 +170,20 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					},
 					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),
 					pickRecovery: recovery => this._pickRecovery(recovery),
+					needsYou: new CloudProjectsNeedsYou(
+						async () => {
+							const project = this._findProject(sessionId);
+							if (!project) {
+								throw new Error('The project is not known.');
+							}
+							return (await this._cloudProjectsService.data.getInboxSummary()).projects.find(entry => entry.projectId === project.projectId)?.open ?? 0;
+						},
+						() => {
+							const project = this._findProject(sessionId);
+							if (project) {
+								this._cloudProjectsService.sections.find(section => section.id === 'inbox')?.open(project);
+							}
+						}),
 					logService: this._logService,
 				});
 				this._sessions.set(sessionResource, session);
