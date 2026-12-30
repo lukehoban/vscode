@@ -6,6 +6,45 @@
 .cloud-project-settings {
 	overflow-y: auto;
 	box-sizing: border-box;
+	font-family: var(--vscode-font-family);
+	font-size: var(--vscode-font-size);
+}
+
+.cloud-project-settings ul {
+	list-style: none;
+	margin: 4px 0;
+	padding: 0;
+}
+
+.cloud-project-settings li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 4px 0;
+}
+
+.cloud-project-settings li .name {
+	min-width: 0;
+}
+
+.cloud-project-settings .section .section:last-child {
+	margin-bottom: 0;
+	padding-bottom: 0;
+	border-bottom: none;
+}
+
+.cloud-project-settings .section h3 {
+	margin: 8px 0 4px;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.cloud-project-settings .row.toggle {
+	margin: 4px 0 8px;
+}
+
+.cloud-project-settings .select .monaco-select-box {
+	padding: 2px 8px;
 }
 
 .cloud-project-settings .cloud-project-settings-page {
@@ -91,6 +130,13 @@
 .cloud-project-settings .monaco-button {
 	width: auto;
 	padding: 4px 12px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	font-family: inherit;
+	font-size: inherit;
+	line-height: 18px;
 }
 
 .cloud-project-settings .section .monaco-inputbox {
