@@ -68,7 +68,21 @@ function parseRetryAfterMs(value: string | null): number | undefined {
 	return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
 }
 
+/** An unknown outcome is resent at most twice, each time after at least this long, within this total wait. */
+const maxResends = 2;
+const minResendDelayMs = 400;
+const maxResendWaitMs = 10_000;
+const maxGatewayMissRetries = 2;
+
 function createHttpError(response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
+	if (response.status === 403 && getErrorEnvelope(body)?.code === 'person_token_required') {
+		return new CloudProjectsApiError(
+			localize('cloudProjects.personTokenRequired', "This can't be done from VS Code yet. Use the web."),
+			'person_token_required',
+			response.status,
+			false,
+		);
+	}
 	if (response.status === 401 || response.status === 403) {
 		return new CloudProjectsApiError(
 			localize('cloudProjects.notAuthorized', "Not authorized to access Cloud Projects. Check that your signed-in GitHub account has access."),
@@ -141,12 +155,7 @@ export class CloudProjectsApiClient {
 	) { }
 
 	async get<T>(path: string): Promise<T> {
-		const token = await this.getAccessToken();
-		const response = await this.fetcher(this._url(path), {
-			method: 'GET',
-			headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-		});
-		const { body, invalid } = await parseResponseBody(response);
+		const { response, body, invalid } = await this._readJson(path);
 		if (!response.ok) {
 			throw createHttpError(response, body, false);
 		}
@@ -226,12 +235,7 @@ export class CloudProjectsApiClient {
 
 	/** Reads a resource together with its `ETag`, which a later conditional write sends as `If-Match`. */
 	async getWithEtag<T>(path: string): Promise<{ readonly body: T; readonly etag: string | undefined }> {
-		const token = await this.getAccessToken();
-		const response = await this.fetcher(this._url(path), {
-			method: 'GET',
-			headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-		});
-		const { body, invalid } = await parseResponseBody(response);
+		const { response, body, invalid } = await this._readJson(path);
 		if (!response.ok) {
 			throw createHttpError(response, body, false);
 		}
@@ -259,8 +263,23 @@ export class CloudProjectsApiClient {
 		const serializedBody = options.omitBody ? undefined : JSON.stringify(body);
 		const requestedRetries = options.retries;
 		const retries = requestedRetries !== undefined && Number.isSafeInteger(requestedRetries) && requestedRetries >= 0
-			? Math.min(requestedRetries, 3)
-			: 1;
+			? Math.min(requestedRetries, maxResends)
+			: maxResends;
+		let waited = 0;
+		let gatewayMisses = 0;
+		/** Waits before resending an unknown outcome; `false` when the budget of resends or time is used up. */
+		const waitToResend = async (attempt: number, retryAfterMs: number | undefined): Promise<boolean> => {
+			if (attempt >= retries) {
+				return false;
+			}
+			const delay = Math.max(minResendDelayMs, retryAfterMs ?? 0);
+			if (waited + delay > maxResendWaitMs) {
+				return false;
+			}
+			waited += delay;
+			await new Promise<void>(resolve => setTimeout(resolve, delay));
+			return true;
+		};
 		const token = await this.getAccessToken();
 		const headers = new Headers(options.headers);
 		headers.set('Accept', 'application/json');
@@ -283,7 +302,7 @@ export class CloudProjectsApiClient {
 				if (!(error instanceof TypeError)) {
 					throw error;
 				}
-				if (attempt < retries) {
+				if (await waitToResend(attempt, undefined)) {
 					continue;
 				}
 				throw new CloudProjectsApiError(
@@ -303,7 +322,7 @@ export class CloudProjectsApiClient {
 						response.status,
 						true,
 					);
-					if (attempt < retries) {
+					if (await waitToResend(attempt, undefined)) {
 						continue;
 					}
 					throw error;
@@ -323,7 +342,13 @@ export class CloudProjectsApiClient {
 
 			const unknownOutcome = response.status === 408 || response.status >= 500;
 			const error = createHttpError(response, responseBody, unknownOutcome);
-			if (error.outcomeUnknown && attempt < retries && !options.refusalCodes?.includes(error.code)) {
+			if (error.code === 'gateway_miss' && gatewayMisses < maxGatewayMissRetries) {
+				// A 404 without an error body never reached the service, so it is sent again at once.
+				gatewayMisses++;
+				attempt--;
+				continue;
+			}
+			if (error.outcomeUnknown && !options.refusalCodes?.includes(error.code) && await waitToResend(attempt, error.retryAfterMs)) {
 				continue;
 			}
 			throw error;
@@ -350,6 +375,22 @@ export class CloudProjectsApiClient {
 			);
 		}
 		return responseBody as T;
+	}
+
+	/** A JSON read; a 404 without an error body is a gateway miss and is read again at once, up to twice. */
+	private async _readJson(path: string): Promise<{ response: Response; body: unknown; invalid: boolean }> {
+		const token = await this.getAccessToken();
+		for (let misses = 0; ; misses++) {
+			const response = await this.fetcher(this._url(path), {
+				method: 'GET',
+				headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+			});
+			const parsed = await parseResponseBody(response);
+			if (response.status === 404 && !getErrorEnvelope(parsed.body) && misses < maxGatewayMissRetries) {
+				continue;
+			}
+			return { response, ...parsed };
+		}
 	}
 
 	private _url(path: string): string {
