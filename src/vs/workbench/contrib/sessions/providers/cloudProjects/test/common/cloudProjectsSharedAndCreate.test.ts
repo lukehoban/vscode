@@ -10,7 +10,7 @@ import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { presentCloudProjectsMessages } from '../../common/cloudProjectsChatVisibility.js';
 import { CloudProjectsCommandKind, deriveCloudProjectsChatState } from '../../common/cloudProjectsChat.js';
 import { CloudProjectsOutbox, type ICloudProjectsOutboxEntry } from '../../common/cloudProjectsOutbox.js';
-import { createCloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName, type ICloudProjectCreatePlan, type ICloudProjectCreateSteps } from '../../common/cloudProjectsCreateFlow.js';
+import { createCloudProjectCreatePlan, getCloudProjectNameFromMessage, runCloudProjectCreate, validateCloudProjectName, type ICloudProjectCreatePlan, type ICloudProjectCreateSteps } from '../../common/cloudProjectsCreateFlow.js';
 import { CloudProjectsMockManagement } from '../../common/cloudProjectsManagement.js';
 import { CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../common/cloudProjectsRepositoryRules.js';
 import { getCloudProjectActionAvailability } from '../../common/cloudProjectsModel.js';
@@ -28,6 +28,23 @@ suite('Cloud Projects create flow', () => {
 			getCloudProjectRepositoryAddProblem([], many),
 			getCloudProjectRepositoryAddProblem([], [repository('a'), repository('b', 'other')]),
 		], [undefined, undefined, CloudProjectRepositoryAddProblem.TooMany, CloudProjectRepositoryAddProblem.MixedOwners]);
+	});
+
+	test('a project is named after the first line of its first message, or else numbered', () => {
+		assert.deepStrictEqual([
+			getCloudProjectNameFromMessage('\n  Plan the release \nand more', [], 100),
+			getCloudProjectNameFromMessage('abcdefghij', [], 4),
+			getCloudProjectNameFromMessage('', [], 100),
+			getCloudProjectNameFromMessage(' \n\t\n', ['New project'], 100),
+			getCloudProjectNameFromMessage('\u0007', ['new project', 'New project 2'], 100),
+		], ['Plan the release', 'abcd', 'New project', 'New project 2', 'New project 3']);
+	});
+
+	test('a pending plan saved without a first message still runs to the end', async () => {
+		const { steps, storage, saved } = setup();
+		const legacy = createCloudProjectCreatePlan({ name: 'Old', repositoryIds: [] });
+		const outcome = await runCloudProjectCreate(JSON.parse(JSON.stringify(legacy)), steps, storage);
+		assert.deepStrictEqual({ kind: outcome.kind, remaining: saved() }, { kind: 'done', remaining: undefined });
 	});
 
 	ensureNoDisposablesAreLeakedInTestSuite();
