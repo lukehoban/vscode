@@ -7,6 +7,7 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { IAction, Separator, toAction } from '../../../../../base/common/actions.js';
+import { disposableTimeout } from '../../../../../base/common/async.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
 import { IContextMenuService } from '../../../../../platform/contextview/browser/contextView.js';
@@ -25,6 +26,7 @@ import {
 	CloudProjectAutomationsModel,
 	describeCloudProjectTrigger,
 	getAutomationKey,
+	shouldRestoreFocusAfterMenu,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
@@ -32,6 +34,17 @@ import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
+
+/** What started a run, in plain words. A value this client does not know is shown as the service sent it. */
+function describeRunOrigin(origin: string): string {
+	switch (origin) {
+		case 'cron': return localize('cloudProjects.automations.origin.schedule', "Schedule");
+		case 'manual': return localize('cloudProjects.automations.origin.manual', "Manual");
+		case 'event': return localize('cloudProjects.automations.origin.event', "Event");
+		case 'unknown': return localize('cloudProjects.automations.origin.unknown', "Unknown Trigger");
+		default: return sanitizeCloudProjectsText(origin);
+	}
+}
 
 function formatTime(value: string | undefined): string | undefined {
 	if (!value) {
@@ -119,6 +132,8 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _expandedInsights = new Set<string>();
 	private readonly _expandedRevisions = new Set<string>();
 	private readonly _runStatusFilter = new Map<string, string>();
+	private readonly _runOriginFilter = new Map<string, string>();
+	private readonly _expandedRuns = new Set<string>();
 	private _editing: { readonly automation: ICloudProjectAutomation | undefined } | undefined;
 
 	constructor(
@@ -522,21 +537,35 @@ export class CloudProjectAutomationsView extends Disposable {
 	private _showMoreActions(anchor: Button, automation: ICloudProjectAutomation, state: { readonly busy: boolean; readonly executionEnabled: boolean; readonly insightsOpen: boolean; readonly revisionsOpen: boolean }): void {
 		const key = getAutomationKey(automation);
 		const readOnly = this._readOnly;
+		let actionRan = false;
+		const act = (run: () => unknown) => () => {
+			actionRan = true;
+			return run();
+		};
 		const actions: IAction[] = [
-			toAction({ id: 'runWithInstructions', label: localize('cloudProjects.automations.runWithInstructions', "Run With Instructions…"), enabled: !state.busy && !readOnly && state.executionEnabled, run: () => this._runWithInstructions(automation) }),
-			toAction({ id: 'insights', label: state.insightsOpen ? localize('cloudProjects.automations.hideInsights', "Hide Insights") : localize('cloudProjects.automations.showInsights', "Insights"), run: () => this._toggleInsights(automation) }),
-			toAction({ id: 'revisions', label: state.revisionsOpen ? localize('cloudProjects.automations.hideRevisions', "Hide Changes") : localize('cloudProjects.automations.showRevisions', "Changes"), run: () => this._toggleRevisions(automation) }),
+			toAction({ id: 'runWithInstructions', label: localize('cloudProjects.automations.runWithInstructions', "Run With Instructions…"), enabled: !state.busy && !readOnly && state.executionEnabled, run: act(() => this._runWithInstructions(automation)) }),
+			toAction({ id: 'insights', label: state.insightsOpen ? localize('cloudProjects.automations.hideInsights', "Hide Insights") : localize('cloudProjects.automations.showInsights', "Insights"), run: act(() => this._toggleInsights(automation)) }),
+			toAction({ id: 'revisions', label: state.revisionsOpen ? localize('cloudProjects.automations.hideRevisions', "Hide Changes") : localize('cloudProjects.automations.showRevisions', "Changes"), run: act(() => this._toggleRevisions(automation)) }),
 		];
 		if (this._model.canManageCredentials) {
-			actions.push(toAction({ id: 'credentials', label: localize('cloudProjects.automations.credentials.open', "Credentials…"), run: () => this._openCredentials(automation) }));
+			actions.push(toAction({ id: 'credentials', label: localize('cloudProjects.automations.credentials.open', "Credentials…"), run: act(() => this._openCredentials(automation)) }));
 		}
 		if (this._model.canAuthor) {
-			actions.push(new Separator(), toAction({ id: 'delete', label: localize('cloudProjects.automations.delete', "Delete"), enabled: !state.busy && !readOnly, run: () => this._delete(automation) }));
+			actions.push(new Separator(), toAction({ id: 'delete', label: localize('cloudProjects.automations.delete', "Delete"), enabled: !state.busy && !readOnly, run: act(() => this._delete(automation)) }));
 		}
 		this._contextMenuService.showContextMenu({
 			getAnchor: () => anchor.element,
 			getActions: () => actions,
-			onHide: () => this._buttons.get(`more:${key}`)?.focus(),
+			// An action may have opened a form or panel that has the focus now.
+			onHide: () => {
+				// The action may run after the menu is hidden, so the focus is checked afterwards.
+				this._register(disposableTimeout(() => {
+					const active = dom.getActiveElement();
+					if (shouldRestoreFocusAfterMenu(actionRan, !active || active === active.ownerDocument.body)) {
+						this._buttons.get(`more:${key}`)?.focus();
+					}
+				}, 0, this._store));
+			},
 		});
 	}
 
@@ -691,7 +720,24 @@ export class CloudProjectAutomationsView extends Disposable {
 				}, { secondary: value !== filter });
 			}
 		}
-		const shown = filter ? runs.runs.filter(run => (run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)) === filter) : runs.runs;
+		const origins = [...new Set(runs.runs.map(run => run.origin))];
+		const originFilter = this._runOriginFilter.get(key);
+		if (origins.length > 1 || originFilter) {
+			const bar = dom.append(history, dom.$('.automation-actions', { role: 'group', 'aria-label': localize('cloudProjects.automations.history.filterOrigin', "Filter runs by trigger") }));
+			for (const value of [undefined, ...origins]) {
+				const label = value === undefined ? localize('cloudProjects.automations.history.allTriggers', "All Triggers") : describeRunOrigin(value);
+				this._button(bar, label, `origin:${key}:${value ?? ''}`, () => {
+					if (value === undefined) {
+						this._runOriginFilter.delete(key);
+					} else {
+						this._runOriginFilter.set(key, value);
+					}
+					status(value === undefined ? localize('cloudProjects.automations.history.showingAllTriggers', "Showing runs from all triggers.") : localize('cloudProjects.automations.history.showingTrigger', "Showing runs started by {0}.", label));
+					this._render();
+				}, { secondary: value !== originFilter });
+			}
+		}
+		const shown = runs.runs.filter(run => (!filter || (run.blocked && !run.outcome ? 'blocked' : (run.outcome ?? run.state)) === filter) && (!originFilter || run.origin === originFilter));
 		if (!shown.length) {
 			dom.append(history, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.history.noMatch', "No loaded runs match this filter.")));
 		}
@@ -710,12 +756,68 @@ export class CloudProjectAutomationsView extends Disposable {
 			if (sessionId) {
 				this._button(row, localize('cloudProjects.automations.history.openSession', "Open Session"), `session:${run.runId}`, () => this._cloudProjectsService.requestOpenSession({ project: this._currentProject, sessionId }));
 			}
+			dom.append(row, dom.$('span', undefined, describeRunOrigin(run.origin)));
+			if (this._model.canReadRunOutputs) {
+				const expanded = this._expandedRuns.has(run.runId);
+				this._button(row, expanded ? localize('cloudProjects.automations.history.hideOutputs', "Hide Outputs") : localize('cloudProjects.automations.history.showOutputs', "Outputs"), `outputs:${run.runId}`, () => {
+					if (this._expandedRuns.delete(run.runId)) {
+						this._render();
+						return;
+					}
+					this._expandedRuns.add(run.runId);
+					this._render();
+					void this._model.loadRunOutputs(automation, run);
+				}, { secondary: true });
+				if (expanded) {
+					this._renderRunOutputs(row, automation, run);
+				}
+			}
 			if (canStopCloudProjectAutomationRun(run)) {
 				this._button(row, localize('cloudProjects.automations.history.stop', "Stop"), `stop:${run.runId}`, () => void this._stop(automation, run), { disabled: this._readOnly || this._model.isBusy(`stop:${run.runId}`) });
 			}
 		}
 		if (!runs.exhausted) {
 			dom.append(history, dom.$('.automation-note', undefined, localize('cloudProjects.automations.history.more', "Older runs are not shown.")));
+		}
+	}
+
+	private _renderRunOutputs(parent: HTMLElement, automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): void {
+		const container = dom.append(parent, dom.$('.automation-run-outputs'));
+		const outputs = this._model.getRunOutputs(run);
+		if (!outputs || outputs.kind === 'loading') {
+			dom.append(container, dom.$('.automation-note', { role: 'status' }, localize('cloudProjects.automations.outputs.loading', "Loading outputs…")));
+			return;
+		}
+		if (outputs.kind === 'error') {
+			dom.append(container, dom.$('.automation-note.error', { role: 'alert' }, outputs.message));
+			this._button(container, localize('cloudProjects.automations.outputs.retry', "Retry"), `outputs-retry:${run.runId}`, () => void this._model.loadRunOutputs(automation, run));
+			return;
+		}
+		if (!outputs.outputs.length) {
+			dom.append(container, dom.$('.automation-note', undefined, localize('cloudProjects.automations.outputs.empty', "This run has no outputs.")));
+			return;
+		}
+		const list = dom.append(container, dom.$('ul', { role: 'list' }));
+		for (const output of outputs.outputs) {
+			const item = dom.append(list, dom.$('li', { role: 'listitem' }));
+			const label = sanitizeCloudProjectsText(output.title);
+			const url = output.url;
+			if (url) {
+				const link = dom.append(item, dom.$('a', { href: '#', role: 'link' }));
+				link.textContent = label;
+				this._rowStore.add(dom.addDisposableListener(link, dom.EventType.CLICK, event => {
+					dom.EventHelper.stop(event);
+					void this._openerService.open(url, { allowCommands: false });
+				}));
+			} else {
+				dom.append(item, dom.$('span')).textContent = label;
+			}
+			if (output.text) {
+				dom.append(item, dom.$('.automation-note')).textContent = sanitizeCloudProjectsText(output.text);
+			}
+		}
+		if (outputs.truncated) {
+			dom.append(container, dom.$('.automation-note', undefined, localize('cloudProjects.automations.outputs.more', "More outputs exist than can be shown.")));
 		}
 	}
 
