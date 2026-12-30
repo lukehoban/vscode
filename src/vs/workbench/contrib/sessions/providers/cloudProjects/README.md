@@ -35,7 +35,7 @@ Each section registers itself with `ICloudProjectsService.registerSection`; the 
 
 ## How requests reach the service
 
-Windows cannot call the service directly, so every client takes an `ICloudProjectsRequestService` and uses its `fetch`. On desktop this is a `fetch` over the `cloudProjectsRequest` channel to the shared process (`platform/cloudProjects/common/cloudProjectsRequestIpc.ts`), which sends the request with `IRequestService`. The channel only accepts URLs under `CLOUD_PROJECTS_API_BASE_URL` (`https://api.github.com/takeoff/api/v1`), does not follow redirects, and reports a missing response as a network error. The window adds the `Authorization` header from the signed-in GitHub account. On the web, requests fail with a "desktop only" error.
+Windows cannot call the service directly, so every client takes an `ICloudProjectsRequestService` and uses its `fetch`. On desktop this is a `fetch` over the `cloudProjectsRequest` channel to the shared process (`platform/cloudProjects/common/cloudProjectsRequestIpc.ts`), which sends the request with `IRequestService`. The channel only accepts URLs under `CLOUD_PROJECTS_API_BASE_URL` (`https://api.github.com/takeoff/api/v1`). Read requests use the request service's default redirect handling and may follow redirects, including for downloads; writes set `followRedirects` to `0` and never follow redirects. A missing response is reported as a network error. The window adds the `Authorization` header from the signed-in GitHub account. On the web, requests fail with a "desktop only" error.
 
 ## Retries and unknown outcomes
 
