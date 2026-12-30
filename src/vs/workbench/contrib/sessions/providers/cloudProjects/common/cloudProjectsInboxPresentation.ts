@@ -45,17 +45,19 @@ export function describeCloudProjectInboxKind(kind: string): string {
 	}
 }
 
-/** The source is an open set; known values are named and any other value is shown as another source. */
-export function describeCloudProjectInboxSource(source: string | undefined): string {
+/** The source is an open set; known values are named and any other value has no name. */
+export function describeCloudProjectInboxSource(source: string | undefined): string | undefined {
 	switch (source) {
-		case 'session_request': return localize('cloudProjects.inbox.source.session', "Worker Request");
+		case 'session_request':
+		case 'session_question':
+		case 'session_review': return localize('cloudProjects.inbox.source.session', "Worker Request");
 		case 'merge_approval': return localize('cloudProjects.inbox.source.merge', "Merge Approval");
 		case 'needs_human':
 		case 'needs_you_raised': return localize('cloudProjects.inbox.source.needsYou', "Needs You");
 		case 'update_inbox': return localize('cloudProjects.inbox.source.update', "Update");
 		case 'watch': return localize('cloudProjects.inbox.source.watch', "Watch");
 		case 'inbox_ask': return localize('cloudProjects.inbox.source.ask', "Coordinator");
-		default: return localize('cloudProjects.inbox.source.other', "Other Sources");
+		default: return undefined;
 	}
 }
 
@@ -92,7 +94,7 @@ function getGroup(item: ICloudProjectInboxEntry, groupBy: CloudProjectInboxGroup
 		case 'repository': return item.repository
 			? { id: `repository:${item.repository}`, label: item.repository }
 			: { id: 'repository:', label: localize('cloudProjects.inbox.noRepository', "No Repository") };
-		case 'source': return { id: `source:${item.source ?? ''}`, label: describeCloudProjectInboxSource(item.source) };
+		case 'source': return { id: `source:${item.source ?? ''}`, label: describeCloudProjectInboxSource(item.source) ?? localize('cloudProjects.inbox.source.other', "Other Sources") };
 		case 'none': return { id: 'all', label: '' };
 	}
 }

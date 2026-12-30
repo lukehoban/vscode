@@ -412,7 +412,10 @@ export class CloudProjectInboxView extends Disposable {
 				if (hasQuestions) {
 					appendButton(row, this._itemStore, localize('cloudProjects.inbox.continue', "Continue"), () => void this._write(item, 'answer', () => this._getModel(item).answer(item, this._getDraft(item).inputs, { freeform: this._getDraft(item).freeform })), { secondary: false, disabled: busy, key: key('continue') });
 				}
-				for (const response of responses) {
+				if (!item.answerable) {
+					dom.append(element, dom.$('.cp-message', undefined, localize('cloudProjects.inbox.notAnswerable', "This can't be answered here. Use the links below or open the session.")));
+				}
+				for (const response of item.answerable ? responses : []) {
 					if (response === 'accept' && (item.kind !== 'task' || hasQuestions)) {
 						continue;
 					}
@@ -459,7 +462,8 @@ export class CloudProjectInboxView extends Disposable {
 		const row = dom.append(element, dom.$('.cp-reply'));
 		const input = dom.append(row, dom.$('textarea.cp-input', { rows: '2', maxlength: '2000' })) as HTMLTextAreaElement;
 		input.value = draft.reply;
-		input.setAttribute('aria-label', localize('cloudProjects.inbox.replyLabel', "Reply"));
+		input.placeholder = localize('cloudProjects.inbox.replyPlaceholder', "Send a message to the worker about this item (this does not answer it)");
+		input.setAttribute('aria-label', localize('cloudProjects.inbox.replyLabel', "Message the Worker About This Item"));
 		input.dataset.focusKey = `${item.itemId}:reply`;
 		this._itemStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => { draft.reply = input.value; }));
 		appendButton(row, this._itemStore, localize('cloudProjects.inbox.sendReply', "Send Reply"), () => void this._write(item, 'reply', () => this._getModel(item).reply(item, draft.reply)), { disabled: this._busy.has(item.itemId), key: `${item.itemId}:sendReply` });

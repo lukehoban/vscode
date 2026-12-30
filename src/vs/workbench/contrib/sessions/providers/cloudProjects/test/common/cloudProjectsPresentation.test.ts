@@ -6,7 +6,8 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectInboxEntry, ICloudProjectSessionSummary, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
-import { CloudProjectInboxNewItemTracker, getCloudProjectSnoozePresets, groupCloudProjectInboxItems } from '../../common/cloudProjectsInboxPresentation.js';
+import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
+import { CloudProjectInboxNewItemTracker, describeCloudProjectInboxSource, getCloudProjectSnoozePresets, groupCloudProjectInboxItems } from '../../common/cloudProjectsInboxPresentation.js';
 import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../common/cloudProjectsWorkersPresentation.js';
 
 function entry(itemId: string, fields: Partial<ICloudProjectInboxEntry> = {}): ICloudProjectInboxEntry {
@@ -16,6 +17,12 @@ function entry(itemId: string, fields: Partial<ICloudProjectInboxEntry> = {}): I
 suite('Cloud Projects inbox and workers presentation', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('an unknown source has no name and sample dates are recent', async () => {
+		const items = (await new CloudProjectsMockDataClient().listInboxEntries('project-aster', 'open')).items;
+		const ages = items.map(item => Date.now() - Date.parse(item.createdAt ?? ''));
+		assert.deepStrictEqual({ unknown: describeCloudProjectInboxSource('mystery'), none: describeCloudProjectInboxSource(undefined), recent: ages.every(age => age >= 0 && age < 24 * 3600_000) }, { unknown: undefined, none: undefined, recent: true });
+	});
 
 	test('items are grouped by the chosen field, sorted, and snoozed items come last under Later', () => {
 		const open = [
