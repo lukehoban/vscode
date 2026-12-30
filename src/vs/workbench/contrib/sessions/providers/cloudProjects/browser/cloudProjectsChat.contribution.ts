@@ -91,7 +91,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 
 		const backend: ICloudProjectsChatBackend = this._configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING)
 			? new CloudProjectsMockChatBackend()
-			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch));
+			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch, undefined, this._logService));
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
 
 		store.add(this._chatSessionsService.registerChatSessionContribution({

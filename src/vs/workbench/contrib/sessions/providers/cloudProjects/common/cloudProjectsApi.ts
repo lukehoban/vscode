@@ -84,6 +84,33 @@ const minResendDelayMs = 400;
 const maxResendWaitMs = 10_000;
 const maxGatewayMissRetries = 2;
 
+/** Only a short identifier is taken from a response, so nothing else the service sent can end up in a log or a label. */
+function getIdentifier(value: unknown): string | undefined {
+	return typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(value) ? value : undefined;
+}
+
+function getServerCode(body: unknown): string | undefined {
+	const error = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
+	return typeof error === 'object' && error !== null ? getIdentifier((error as { code?: unknown }).code) : undefined;
+}
+
+function getRequestId(response: Response): string | undefined {
+	return getIdentifier(response.headers.get('X-GitHub-Request-Id') ?? response.headers.get('X-Request-Id'));
+}
+
+/** The words of the paths of the service. Any other segment is an identifier and is replaced before a path is logged. */
+const knownPathSegments = new Set([
+	'projects', 'repositories', 'automations', 'automation-runs', 'automation-proposals', 'automation-trigger-catalog', 'automation-trigger-validation',
+	'artifacts', 'inbox', 'sessions', 'workers', 'environments', 'credentials', 'revisions', 'runs', 'outputs', 'usage', 'enabled', 'stop', 'dismiss',
+	'settings', 'selectors', 'preview', 'commands', 'copilot-models', 'user', 'memory', 'capacity', 'digest', 'activity', 'archive', 'rename', 'reply',
+	'reconnect', 'open', 'snooze', 'grant', 'live',
+]);
+
+/** The path of a request without its query, with every identifier replaced, for a log line. */
+export function describeCloudProjectsPathForLog(path: string): string {
+	return path.split('?')[0].split('/').filter(segment => segment).map(segment => knownPathSegments.has(segment) ? segment : ':id').join('/');
+}
+
 function createHttpError(response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
 	if (response.status === 403 && getErrorEnvelope(body)?.code === 'person_token_required') {
 		return new CloudProjectsApiError(
@@ -91,6 +118,10 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 			'person_token_required',
 			response.status,
 			false,
+			undefined,
+			undefined,
+			'person_token_required',
+			getRequestId(response),
 		);
 	}
 	if (response.status === 401 || response.status === 403) {
@@ -99,6 +130,10 @@ function createHttpError(response: Response, body: unknown, outcomeUnknown: bool
 			'not_authorized',
 			response.status,
 			false,
+			undefined,
+			undefined,
+			getServerCode(body),
+			getRequestId(response),
 		);
 	}
 	const envelope = getErrorEnvelope(body);
@@ -158,16 +193,33 @@ export function createCloudProjectsAccessTokenProvider(
  * credential or deterministic tests without changing request behavior.
  */
 export class CloudProjectsApiClient {
+	/** The refusal that was logged last, so that a refresh that is refused the same way again does not fill the log. */
+	private _lastLoggedRefusal: string | undefined;
+
 	constructor(
 		private readonly getAccessToken: CloudProjectsAccessTokenProvider,
 		private readonly fetcher: CloudProjectsFetch,
 		private readonly baseUrl = CLOUD_PROJECTS_API_BASE_URL,
+		private readonly logger?: { warn(message: string): void },
 	) { }
+
+	/** Builds the error of a failed response and, for a 401 or 403, logs what was refused without any credential, header value, body or name. */
+	private _httpError(method: string, path: string, response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
+		const error = createHttpError(response, body, outcomeUnknown);
+		if (response.status === 401 || response.status === 403) {
+			const described = `${method} ${describeCloudProjectsPathForLog(path)} status=${response.status} code=${error.serverCode ?? 'none'}${error.requestId ? ` requestId=${error.requestId}` : ''}`;
+			if (described !== this._lastLoggedRefusal) {
+				this._lastLoggedRefusal = described;
+				this.logger?.warn(`Cloud Projects request refused: ${described}`);
+			}
+		}
+		return error;
+	}
 
 	async get<T>(path: string): Promise<T> {
 		const { response, body, invalid } = await this._readJson(path);
 		if (!response.ok) {
-			throw createHttpError(response, body, false);
+			throw this._httpError('GET', path, response, body, false);
 		}
 		if (invalid) {
 			throw new CloudProjectsApiError(
@@ -197,7 +249,7 @@ export class CloudProjectsApiClient {
 		}
 		if (!response.ok) {
 			const { body } = await parseResponseBody(response);
-			throw createHttpError(response, body, false);
+			throw this._httpError('GET', path, response, body, false);
 		}
 		const tooLarge = () => new CloudProjectsApiError(
 			localize('cloudProjects.tooLarge', "This file is too large to open here."),
@@ -247,7 +299,7 @@ export class CloudProjectsApiClient {
 	async getWithEtag<T>(path: string): Promise<{ readonly body: T; readonly etag: string | undefined }> {
 		const { response, body, invalid } = await this._readJson(path);
 		if (!response.ok) {
-			throw createHttpError(response, body, false);
+			throw this._httpError('GET', path, response, body, false);
 		}
 		if (invalid) {
 			throw new CloudProjectsApiError(
@@ -351,7 +403,7 @@ export class CloudProjectsApiClient {
 			}
 
 			const unknownOutcome = response.status === 408 || response.status >= 500;
-			const error = createHttpError(response, responseBody, unknownOutcome);
+			const error = this._httpError(method, path, response, responseBody, unknownOutcome);
 			if (error.code === 'gateway_miss' && retries > 0 && gatewayMisses < maxGatewayMissRetries) {
 				// A 404 without an error body never reached the service, so it is sent again at once (unless the caller asked for a single send).
 				gatewayMisses++;
@@ -374,7 +426,7 @@ export class CloudProjectsApiClient {
 		});
 		const { body: responseBody, invalid } = await parseResponseBody(response);
 		if (!response.ok) {
-			throw createHttpError(response, responseBody, false);
+			throw this._httpError('POST', path, response, responseBody, false);
 		}
 		if (invalid) {
 			throw new CloudProjectsApiError(
@@ -398,6 +450,9 @@ export class CloudProjectsApiClient {
 			const parsed = await parseResponseBody(response);
 			if (response.status === 404 && !getErrorEnvelope(parsed.body) && misses < maxGatewayMissRetries) {
 				continue;
+			}
+			if (response.ok) {
+				this._lastLoggedRefusal = undefined;
 			}
 			return { response, ...parsed };
 		}

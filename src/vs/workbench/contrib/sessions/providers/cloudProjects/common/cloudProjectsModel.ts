@@ -5,8 +5,25 @@
 
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
+import { localize } from '../../../../../../nls.js';
+import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProject } from './cloudProjects.js';
 import { classifyCloudProjectsError, CloudProjectErrorKind, ICloudProjectsManagement, ICloudProjectWorkerSession } from './cloudProjectsManagement.js';
+
+/** What a refused request says: the text, and the status and code of the answer as small detail text when there is one. */
+export function describeCloudProjectsRefusal(state: { readonly status?: number; readonly code?: string }): { readonly text: string; readonly detail?: string } {
+	const detail = state.status !== undefined ? (state.code ? localize('cloudProjects.refusal.detailCode', "Status {0}, code {1}", state.status, state.code) : localize('cloudProjects.refusal.detail', "Status {0}", state.status)) : undefined;
+	if (state.code === 'person_token_required') {
+		return { text: localize('cloudProjects.refusal.personToken', "This can't be done from VS Code with this sign-in yet. Use the web."), detail };
+	}
+	if (state.status === 401) {
+		return { text: localize('cloudProjects.refusal.signInAgain', "Your GitHub sign-in was not accepted. Sign in again, then retry."), detail };
+	}
+	if (state.status === 403) {
+		return { text: localize('cloudProjects.refusal.notAllowed', "This GitHub account or app isn't allowed to use Cloud Projects."), detail };
+	}
+	return { text: localize('cloudProjects.notAuthorizedOrExpired', "Your sign-in expired or your account isn't authorized for Cloud Projects."), detail };
+}
 
 /** What the project tree shows in place of, or above, its projects. */
 export type CloudProjectsViewState =
@@ -14,7 +31,8 @@ export type CloudProjectsViewState =
 	| { readonly kind: 'signedOut' }
 	/** The account was signed in before but its authorization must be renewed. */
 	| { readonly kind: 'reauthorize' }
-	| { readonly kind: 'notAuthorized' }
+	/** `status` and `code` are what the service answered, kept so the refusal can be told apart. */
+	| { readonly kind: 'notAuthorized'; readonly status?: number; readonly code?: string }
 	| { readonly kind: 'error'; readonly message: string }
 	| {
 		readonly kind: 'ready';
@@ -201,7 +219,7 @@ export class CloudProjectsModel extends Disposable {
 			case CloudProjectErrorKind.SignedOut:
 				return { kind: 'signedOut' };
 			case CloudProjectErrorKind.NotAuthorized:
-				return { kind: 'notAuthorized' };
+				return error instanceof CloudProjectsApiError ? { kind: 'notAuthorized', status: error.status, code: error.serverCode ?? error.code } : { kind: 'notAuthorized' };
 			default:
 				return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
 		}
