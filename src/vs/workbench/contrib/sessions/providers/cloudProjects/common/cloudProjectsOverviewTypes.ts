@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { asRecord, asRepositoryId, asString } from './cloudProjects.js';
-import { parseCloudProjectsList, parseCloudProjectsPage, sanitizeCloudProjectsText, sanitizeGitHubUrl } from './cloudProjectsDataModels.js';
+import { ICloudProjectsPage, parseCloudProjectsList, parseCloudProjectsPage, sanitizeCloudProjectsText, sanitizeGitHubUrl } from './cloudProjectsDataModels.js';
 
 /** The largest artifact that is downloaded. The service allows up to this size. */
 export const CLOUD_PROJECTS_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
@@ -23,35 +23,99 @@ function num(value: unknown): number | undefined {
 
 //#region State, capacity, digest
 
-/** What the service reports about one project. Values are open: unknown ones are kept and shown generically. */
+function bool(value: unknown): boolean | undefined {
+	return typeof value === 'boolean' ? value : undefined;
+}
+
+export interface ICloudProjectConcurrentWorkers {
+	readonly limit?: number;
+	readonly source?: string;
+	readonly running?: number;
+	/** Whether `running` is a complete count. */
+	readonly complete?: boolean;
+	/** True only when the service says so; it is never computed from the other fields. */
+	readonly atCapacity: boolean;
+}
+
+function parseConcurrentWorkers(value: unknown): ICloudProjectConcurrentWorkers {
+	const record = asRecord(value);
+	return { limit: num(record?.limit), source: title(record?.source), running: num(record?.running), complete: bool(record?.complete), atCapacity: record?.atCapacity === true };
+}
+
+/** What the service reports about the work in one project. Whether it is stopped is taken from the project itself. */
 export interface ICloudProjectState {
-	readonly status?: string;
-	readonly stopped: boolean;
-	/** `undefined` when the service did not say. */
-	readonly coordinatorStarted?: boolean;
+	readonly version?: string;
+	readonly inProgress?: number;
+	readonly inProgressComplete?: boolean;
+	readonly repositories: readonly { readonly repositoryId: string; readonly inProgress?: number; readonly workers?: number }[];
+	readonly concurrentWorkers: ICloudProjectConcurrentWorkers;
 }
 
 export function parseCloudProjectState(value: unknown): ICloudProjectState {
 	const record = asRecord(value);
-	const status = title(record?.status);
-	const coordinator = asRecord(record?.coordinator);
+	const version = record?.version;
 	return {
-		status,
-		stopped: record?.stopped === true || status === 'stopped',
-		coordinatorStarted: typeof coordinator?.started === 'boolean' ? coordinator.started : typeof record?.coordinatorStarted === 'boolean' ? record.coordinatorStarted : undefined,
+		version: typeof version === 'string' || typeof version === 'number' ? String(version) : undefined,
+		inProgress: num(record?.inProgress),
+		inProgressComplete: bool(record?.inProgressComplete),
+		repositories: parseCloudProjectsList(record?.repositories, [], entry => {
+			const repository = asRecord(entry);
+			const repositoryId = asRepositoryId(repository?.repositoryId);
+			return repository && repositoryId ? { repositoryId, inProgress: num(repository.inProgress), workers: num(repository.workers) } : undefined;
+		}),
+		concurrentWorkers: parseConcurrentWorkers(record?.concurrentWorkers),
 	};
 }
 
 export interface ICloudProjectCapacity {
-	readonly running?: number;
-	readonly limit?: number;
-	/** True when `concurrentWorkers.atCapacity` is true; nothing else decides it. */
-	readonly atCapacity: boolean;
+	readonly ownerConcurrency?: { readonly limit?: number; readonly inUse?: number };
+	/** A gate such as a rate limit that holds runs back, and when it is expected to lift. Both are open values. */
+	readonly ownerWait?: { readonly gate?: string; readonly resetAt?: string };
+	readonly concurrentWorkers: ICloudProjectConcurrentWorkers;
+	readonly totals: { readonly queued?: number; readonly waiting?: number; readonly blocked?: number; readonly complete?: boolean };
+	readonly repositories: readonly {
+		readonly quotaLimiting: boolean;
+		readonly quotaResetAt?: string;
+		/** The reasons of the backlog items, open values. */
+		readonly backlogReasons: readonly string[];
+	}[];
+	readonly repositoriesComplete?: boolean;
 }
 
 export function parseCloudProjectCapacity(value: unknown): ICloudProjectCapacity {
-	const workers = asRecord(asRecord(value)?.concurrentWorkers);
-	return { running: num(workers?.running), limit: num(workers?.limit), atCapacity: workers?.atCapacity === true };
+	const record = asRecord(value);
+	const owner = asRecord(record?.ownerConcurrency);
+	const wait = asRecord(record?.ownerWait);
+	const totals = asRecord(record?.totals);
+	return {
+		ownerConcurrency: owner ? { limit: num(owner.limit), inUse: num(owner.inUse) } : undefined,
+		ownerWait: wait ? { gate: title(wait.gate), resetAt: title(wait.resetAt) } : undefined,
+		concurrentWorkers: parseConcurrentWorkers(record?.concurrentWorkers),
+		totals: { queued: num(totals?.queued), waiting: num(totals?.waiting), blocked: num(totals?.blocked), complete: bool(totals?.complete) },
+		repositories: parseCloudProjectsList(record?.repositories, [], entry => {
+			const repository = asRecord(entry);
+			if (!repository) {
+				return undefined;
+			}
+			const quota = asRecord(repository.quota);
+			const items = asRecord(repository.backlog)?.items;
+			return {
+				quotaLimiting: quota?.limiting === true,
+				quotaResetAt: title(quota?.resetAt),
+				backlogReasons: parseCloudProjectsList(items, [], item => title(asRecord(item)?.reason)),
+			};
+		}),
+		repositoriesComplete: bool(record?.repositoriesComplete),
+	};
+}
+
+/** The digest is opaque. Only whether it differs from the previous one matters. */
+export interface ICloudProjectDigest {
+	readonly fingerprint: string;
+}
+
+export function parseCloudProjectDigest(value: unknown): ICloudProjectDigest {
+	return { fingerprint: JSON.stringify(value ?? null) };
 }
 
 export interface ICloudProjectLink {
@@ -63,10 +127,11 @@ export interface ICloudProjectLink {
 	readonly repository?: string;
 }
 
-/** One entry of what happened in a project. */
-export interface ICloudProjectReceipt {
+/** One output of a project, such as a pull request it opened. Field names are read leniently. */
+export interface ICloudProjectOutput {
 	readonly id: string;
 	readonly kind: string;
+	readonly action?: string;
 	readonly text: string;
 	readonly createdAt?: string;
 	readonly sessionId?: string;
@@ -74,49 +139,64 @@ export interface ICloudProjectReceipt {
 	readonly links: readonly ICloudProjectLink[];
 }
 
-function parseLink(value: unknown): ICloudProjectLink | undefined {
+export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | undefined {
 	const record = asRecord(value);
-	const url = sanitizeGitHubUrl(record?.url);
-	if (!record || !url) {
-		return undefined;
-	}
-	return { kind: title(record.kind) ?? 'link', url, title: title(record.title), number: num(record.number), repository: title(record.repository) };
-}
-
-export function parseCloudProjectReceipt(value: unknown): ICloudProjectReceipt | undefined {
-	const record = asRecord(value);
-	const id = asRepositoryId(record?.receiptId ?? record?.id);
+	const id = asRepositoryId(record?.outputId ?? record?.id);
 	if (!record || !id) {
 		return undefined;
 	}
-	const links = parseCloudProjectsList(record.links, [], parseLink);
-	const ownUrl = sanitizeGitHubUrl(record.url);
-	if (ownUrl && !links.some(link => link.url === ownUrl)) {
-		links.push({ kind: title(record.kind) ?? 'link', url: ownUrl, title: title(record.title), number: num(record.number), repository: title(record.repository) });
-	}
+	const kind = title(record.kind) ?? 'unknown';
+	const url = sanitizeGitHubUrl(record.url);
+	const links: ICloudProjectLink[] = url ? [{ kind, url, title: title(record.title), number: num(record.number), repository: title(record.repository) }] : [];
 	return {
 		id,
-		kind: title(record.kind) ?? 'unknown',
+		kind,
+		action: title(record.action),
 		text: sanitizeCloudProjectsText(asString(record.summary) ?? asString(record.text) ?? asString(record.title) ?? '', maxTextLength),
 		createdAt: title(record.createdAt),
-		sessionId: title(record.sessionId),
+		sessionId: title(record.sessionId ?? record.sourceSessionId),
 		links,
 	};
 }
 
-export function parseCloudProjectReceiptPage(value: unknown) {
-	return parseCloudProjectsPage(value, ['receipts', 'items'], parseCloudProjectReceipt);
+/** A page of outputs. `partial` means the service could not list everything. */
+export interface ICloudProjectOutputsPage extends ICloudProjectsPage<ICloudProjectOutput> {
+	readonly partial: boolean;
 }
 
-/** What changed since the overview was last looked at. */
-export interface ICloudProjectDigest {
-	readonly summary?: string;
-	readonly items: readonly ICloudProjectReceipt[];
+export function parseCloudProjectOutputsPage(value: unknown): ICloudProjectOutputsPage {
+	return { ...parseCloudProjectsPage(value, ['items', 'outputs'], parseCloudProjectOutput), partial: asRecord(value)?.partial === true };
 }
 
-export function parseCloudProjectDigest(value: unknown): ICloudProjectDigest {
-	const summary = asString(asRecord(value)?.summary);
-	return { summary: summary === undefined ? undefined : sanitizeCloudProjectsText(summary, maxTextLength), items: parseCloudProjectsList(value, ['items', 'receipts'], parseCloudProjectReceipt) };
+/** Counts of outputs, for a chart. The shape of the per-bucket counts is not verified, so only numbers are kept. */
+export interface ICloudProjectOutputCounts {
+	readonly total?: number;
+	readonly byKindAction: readonly { readonly kind: string; readonly action: string; readonly outputs: number }[];
+	readonly buckets: readonly { readonly start: string; readonly counts: Readonly<Record<string, number>> }[];
+	readonly partial: boolean;
+}
+
+export function parseCloudProjectOutputCounts(value: unknown): ICloudProjectOutputCounts {
+	const aggregation = asRecord(asRecord(value)?.aggregation);
+	const totals = asRecord(aggregation?.totals);
+	return {
+		total: num(totals?.outputs),
+		byKindAction: parseCloudProjectsList(totals?.byKindAction, [], entry => {
+			const record = asRecord(entry);
+			const outputs = num(record?.outputs);
+			return record && outputs !== undefined ? { kind: title(record.kind) ?? 'unknown', action: title(record.action) ?? 'unknown', outputs } : undefined;
+		}),
+		buckets: parseCloudProjectsList(aggregation?.buckets, [], entry => {
+			const record = asRecord(entry);
+			const start = title(record?.start);
+			if (!record || !start) {
+				return undefined;
+			}
+			const counts = asRecord(record.counts);
+			return { start, counts: counts ? Object.fromEntries(Object.entries(counts).flatMap(([key, count]) => typeof count === 'number' && Number.isFinite(count) ? [[key, count]] : [])) : {} };
+		}),
+		partial: asRecord(aggregation?.coverage)?.partial === true,
+	};
 }
 
 /** The number of inbox items waiting for the user, per project, from the inbox summary. */
@@ -129,36 +209,84 @@ export function parseCloudProjectNeedsYou(value: unknown, projectId: string): nu
 
 //#region Artifacts
 
+/**
+ * A file in the library. `tag`, `name` and `etag` are the values the service sent, unchanged, because they address the
+ * file; sanitize them only for display.
+ */
 export interface ICloudProjectArtifact {
-	/** With the name, addresses the artifact for download; neither is scoped to a project. */
 	readonly tag: string;
 	readonly name: string;
 	readonly etag?: string;
-	readonly contentType?: string;
-	readonly bytes?: number;
+	/** `saved` is in the library; `reported` was reported by an agent; `missing` could not be saved. */
+	readonly state: 'saved' | 'reported' | 'missing';
+	/** Why a missing file was not saved. An open value. */
+	readonly reason?: string;
+	readonly size?: number;
+	/** The limit a missing file exceeded. */
+	readonly maxBytes?: number;
+	readonly path?: string;
 	readonly createdAt?: string;
+	readonly updatedAt?: string;
 	readonly sessionId?: string;
 }
 
-export function parseCloudProjectArtifact(value: unknown): ICloudProjectArtifact | undefined {
+function raw(value: unknown): string | undefined {
+	return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+function parseArtifactRow(value: unknown, pageTag: string | undefined, state: ICloudProjectArtifact['state']): ICloudProjectArtifact | undefined {
 	const record = asRecord(value);
-	const tag = title(record?.tag);
-	const name = title(record?.name);
-	if (!record || !tag || !name) {
+	// Saved files take the tag of the page; reported ones carry their own.
+	const tag = state === 'reported' ? raw(record?.tag) : pageTag ?? raw(record?.tag);
+	const name = raw(record?.name);
+	if (!record || !name || (tag === undefined && state !== 'missing')) {
 		return undefined;
 	}
 	return {
-		tag, name,
-		etag: title(record.etag),
-		contentType: title(record.contentType),
-		bytes: num(record.bytes) ?? num(record.size),
-		createdAt: title(record.createdAt) ?? title(record.updatedAt),
-		sessionId: title(record.sessionId),
+		tag: tag ?? '',
+		name,
+		etag: raw(record.etag),
+		state,
+		reason: title(record.reason),
+		size: num(record.size),
+		maxBytes: num(record.maxBytes),
+		path: title(record.path),
+		createdAt: title(record.createdAt) ?? title(record.reportedAt),
+		updatedAt: title(record.updatedAt),
+		sessionId: title(record.sourceSessionId ?? record.sessionId),
 	};
 }
 
-export function parseCloudProjectArtifactPage(value: unknown) {
-	return parseCloudProjectsPage(value, ['artifacts', 'items'], parseCloudProjectArtifact);
+/** Parses one page of the library. The cursor is `cursor`, or `nextCursor`. Null lists are empty. */
+export function parseCloudProjectArtifactPage(value: unknown): ICloudProjectsPage<ICloudProjectArtifact> {
+	const record = asRecord(value);
+	const pageTag = raw(record?.tag);
+	const rows = (key: string, state: ICloudProjectArtifact['state']) => parseCloudProjectsList(record?.[key], [], entry => parseArtifactRow(entry, pageTag, state));
+	return {
+		items: [...rows('artifacts', 'saved'), ...rows('reported', 'reported'), ...rows('missing', 'missing')],
+		nextCursor: raw(record?.cursor) ?? raw(record?.nextCursor),
+	};
+}
+
+const typesByExtension: Readonly<Record<string, string>> = {
+	md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', log: 'text/plain', json: 'application/json', csv: 'text/csv',
+	html: 'text/html', htm: 'text/html', svg: 'image/svg+xml',
+	png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+};
+
+/** The type a file name suggests, for listing it. The type of the bytes decides how it is opened. */
+export function getCloudProjectArtifactTypeFromName(name: string): string | undefined {
+	const dot = name.lastIndexOf('.');
+	return dot < 0 ? undefined : typesByExtension[name.slice(dot + 1).toLowerCase()];
+}
+
+/** Whether the listed etag and the one the download answered with name the same version. Missing values match. */
+export function isSameArtifactVersion(listed: string | undefined, served: string | undefined): boolean {
+	if (!listed || !served) {
+		return true;
+	}
+	const normalize = (etag: string) => etag.trim().replace(/^W\//u, '').replace(/^"|"$/gu, '');
+	return normalize(listed) === normalize(served);
 }
 
 /** How a downloaded artifact is presented. Anything not known to be safe is only saved, never rendered. */
@@ -224,7 +352,12 @@ export interface ICloudProjectArtifactContent {
 }
 
 /** Applies the size cap and decides the presentation. The text is sanitized and bounded. */
-export function createCloudProjectArtifactContent(bytes: Uint8Array, contentType: string | undefined): ICloudProjectArtifactContent {
+export function createCloudProjectArtifactContent(bytes: Uint8Array, contentType: string | undefined, name?: string): ICloudProjectArtifactContent {
+	// A missing or generic type falls back to what the file name suggests.
+	const declared = normalizeContentType(contentType);
+	if (name && (!declared || declared === 'application/octet-stream' || declared === 'binary/octet-stream')) {
+		contentType = getCloudProjectArtifactTypeFromName(name) ?? contentType;
+	}
 	if (bytes.byteLength > CLOUD_PROJECTS_MAX_ARTIFACT_BYTES) {
 		throw new RangeError('The artifact is larger than the download limit.');
 	}

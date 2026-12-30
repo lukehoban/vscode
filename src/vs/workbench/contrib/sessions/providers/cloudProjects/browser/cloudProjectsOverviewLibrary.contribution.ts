@@ -21,8 +21,8 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { IEditorService } from '../../../../../services/editor/common/editorService.js';
 import { ICloudProject } from '../common/cloudProjects.js';
 import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
-import { sanitizeGitHubUrl } from '../common/cloudProjectsDataModels.js';
-import { CloudProjectArtifactPresentation, ICloudProjectArtifact, ICloudProjectLink, ICloudProjectReceipt } from '../common/cloudProjectsOverviewTypes.js';
+import { sanitizeCloudProjectsText, sanitizeGitHubUrl } from '../common/cloudProjectsDataModels.js';
+import { CloudProjectArtifactPresentation, ICloudProjectArtifact, ICloudProjectLink, ICloudProjectOutput, getCloudProjectArtifactTypeFromName } from '../common/cloudProjectsOverviewTypes.js';
 import { CloudProjectCondition } from '../common/cloudProjectsModel.js';
 import { CloudProjectsLibraryModel, CloudProjectsOverviewModel } from '../common/cloudProjectsOverviewModel.js';
 import { ICloudProjectOverviewProvider } from '../common/cloudProjectsOverviewClient.js';
@@ -248,14 +248,11 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 				items.push({ id: 'condition', label: localize('cloudProjects.overview.coordinatorPending', "The coordinator has not started yet. Activity appears once it does."), iconClass: ThemeIcon.asClassName(Codicon.clock), alwaysShow: true });
 				break;
 		}
-		if (model.capacity?.atCapacity) {
+		if (model.capacity?.concurrentWorkers.atCapacity) {
 			items.push({ id: 'capacity', label: localize('cloudProjects.overview.atCapacity', "At capacity. New workers wait for a running one to finish."), iconClass: ThemeIcon.asClassName(Codicon.warning), alwaysShow: true });
 		}
 		if (model.needsYou) {
 			items.push({ id: 'needsYou', label: localize('cloudProjects.overview.needsYou', "{0} waiting for you in the inbox", model.needsYou), iconClass: ThemeIcon.asClassName(Codicon.bell), alwaysShow: true });
-		}
-		if (model.digest?.summary) {
-			items.push({ id: 'digest', label: singleLine(model.digest.summary), iconClass: ThemeIcon.asClassName(Codicon.sparkle), alwaysShow: true });
 		}
 		if (pushState(items, model, localize('cloudProjects.overview.loading', "Loading activity…"), localize('cloudProjects.overview.error', "Couldn't load activity."), localize('cloudProjects.overview.empty', "No activity yet."))) {
 			return items;
@@ -285,7 +282,7 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 		return items;
 	}
 
-	private _activityItem(row: ICloudProjectReceipt): ITargetItem {
+	private _activityItem(row: ICloudProjectOutput): ITargetItem {
 		const text = singleLine(row.text) || localize('cloudProjects.overview.untitled', "Activity");
 		const time = relativeTime(row.createdAt);
 		return {
@@ -314,8 +311,15 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 	}
 
 	private _libraryItem(item: ICloudProjectArtifact): ITargetItem {
-		const label = singleLine(item.name) || item.tag;
-		const details = [item.contentType && singleLine(item.contentType), item.bytes !== undefined ? formatBytes(item.bytes) : undefined, relativeTime(item.createdAt)].filter((part): part is string => !!part);
+		// The name and tag are untrusted: shown cleaned and on one line, while the request keeps the values as they are.
+		const label = singleLine(sanitizeCloudProjectsText(item.name)) || localize('cloudProjects.library.unnamed', "Unnamed file");
+		const kind = getCloudProjectArtifactTypeFromName(item.name);
+		if (item.state === 'missing') {
+			const reason = item.reason ? singleLine(item.reason) : undefined;
+			const description = reason ? localize('cloudProjects.library.notSavedReason', "Not saved · {0}", reason) : localize('cloudProjects.library.notSaved', "Not saved");
+			return { id: `missing:${item.name}`, label, description, iconClass: ThemeIcon.asClassName(Codicon.warning), ariaLabel: localize('cloudProjects.library.missingAria', "{0}, {1}", label, description) };
+		}
+		const details = [kind, item.size !== undefined ? formatBytes(item.size) : undefined, relativeTime(item.updatedAt ?? item.createdAt)].filter((part): part is string => !!part);
 		return {
 			id: `artifact:${item.tag}/${item.name}`,
 			label,
@@ -347,9 +351,12 @@ class CloudProjectsOverviewLibraryContribution extends Disposable implements IWo
 				await this._editorService.openEditor({ resource: target });
 			}
 		} catch (error) {
+			// Only messages written here are shown; service text is not.
 			alert(error instanceof CloudProjectsApiError && error.code === 'content_too_large'
 				? localize('cloudProjects.library.tooLarge', "This file is too large to open here.")
-				: localize('cloudProjects.library.openFailed', "Couldn't open the file."));
+				: error instanceof CloudProjectsApiError && error.code === 'artifact_changed'
+					? localize('cloudProjects.library.changedAnnouncement', "This file changed. Refresh and try again.")
+					: localize('cloudProjects.library.openFailed', "Couldn't open the file."));
 		}
 	}
 

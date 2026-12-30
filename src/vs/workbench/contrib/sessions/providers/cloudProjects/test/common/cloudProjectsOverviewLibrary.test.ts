@@ -16,11 +16,13 @@ import {
 	classifyCloudProjectArtifact,
 	CloudProjectArtifactPresentation,
 	createCloudProjectArtifactContent,
-	ICloudProjectReceipt,
+	ICloudProjectOutput,
 	parseCloudProjectArtifactPage,
 	parseCloudProjectCapacity,
 	parseCloudProjectNeedsYou,
-	parseCloudProjectReceiptPage,
+	parseCloudProjectState,
+	isSameArtifactVersion,
+	parseCloudProjectOutputsPage,
 } from '../../common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../common/cloudProjectsPagedModel.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
@@ -32,7 +34,7 @@ function project(overrides: Partial<ICloudProject> = {}): ICloudProject {
 	};
 }
 
-function receipt(id: string, links: ICloudProjectReceipt['links'] = []): ICloudProjectReceipt {
+function output(id: string, links: ICloudProjectOutput['links'] = []): ICloudProjectOutput {
 	return { id, kind: 'worker', text: id, links };
 }
 
@@ -62,28 +64,75 @@ suite('Cloud Projects overview and library', () => {
 
 		test('lists that are null or missing are empty, and bad entries are skipped', () => {
 			assert.deepStrictEqual({
-				receipts: parseCloudProjectReceiptPage({ receipts: null }),
-				artifacts: parseCloudProjectArtifactPage(null),
-				mixed: parseCloudProjectReceiptPage({ receipts: [{ id: 'a', summary: 'One\u0000', links: null }, 7, { id: 'b', links: [{ url: 'https://github.com/octo/r/pull/1' }, { url: 'javascript:alert(1)' }] }], nextCursor: 'n' }),
+				outputs: parseCloudProjectOutputsPage({ items: null }),
+				artifacts: parseCloudProjectArtifactPage({ tag: 't', artifacts: null, reported: null, missing: null }),
+				nothing: parseCloudProjectArtifactPage(null),
+				mixed: parseCloudProjectOutputsPage({ items: [{ id: 'a', summary: 'One\u0000', url: 'javascript:alert(1)' }, 7, { id: 'b', kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1' }], nextCursor: 'n', partial: true }),
 			}, {
-				receipts: { items: [], nextCursor: undefined },
+				outputs: { items: [], nextCursor: undefined, partial: false },
 				artifacts: { items: [], nextCursor: undefined },
+				nothing: { items: [], nextCursor: undefined },
 				mixed: {
 					items: [
-						{ id: 'a', kind: 'unknown', text: 'One', createdAt: undefined, sessionId: undefined, links: [] },
-						{ id: 'b', kind: 'unknown', text: '', createdAt: undefined, sessionId: undefined, links: [{ kind: 'link', url: 'https://github.com/octo/r/pull/1', title: undefined, number: undefined, repository: undefined }] },
+						{ id: 'a', kind: 'unknown', action: undefined, text: 'One', createdAt: undefined, sessionId: undefined, links: [] },
+						{ id: 'b', kind: 'pullRequest', action: undefined, text: '', createdAt: undefined, sessionId: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: undefined, repository: undefined }] },
 					],
 					nextCursor: 'n',
+					partial: true,
 				},
 			});
 		});
 
-		test('capacity is only atCapacity of concurrentWorkers, and unknown shapes are not at capacity', () => {
-			assert.deepStrictEqual([
-				parseCloudProjectCapacity({ concurrentWorkers: { running: 3, limit: 3, atCapacity: true } }).atCapacity,
-				parseCloudProjectCapacity({ concurrentWorkers: { running: 3, limit: 3 } }).atCapacity,
-				parseCloudProjectCapacity(null).atCapacity,
-			], [true, false, false]);
+		test('an artifacts page takes its tag from the top level, lists reported and missing files, and pages on cursor', () => {
+			const page = parseCloudProjectArtifactPage({
+				tag: 'run-1', cursor: 'next',
+				artifacts: [{ name: 'a.md', sourceSessionId: 's1', path: '/x/a.md', size: 3, etag: '"e1"', createdAt: 'c', updatedAt: 'u' }, { size: 1 }],
+				reported: [{ tag: 'other', name: 'r.txt', size: 2, etag: 'e2', updatedAt: 'u', reportedAt: 'r' }, { name: 'no-tag' }],
+				missing: [{ name: 'big.bin', path: '/x/big.bin', size: 9, maxBytes: 5, reason: 'too_large' }],
+			});
+			assert.deepStrictEqual({
+				items: page.items.map(item => [item.state, item.tag, item.name, item.etag, item.sessionId, item.reason]),
+				nextCursor: page.nextCursor,
+				nextCursorAlias: parseCloudProjectArtifactPage({ tag: 't', nextCursor: 'n2' }).nextCursor,
+			}, {
+				items: [
+					['saved', 'run-1', 'a.md', '"e1"', 's1', undefined],
+					['reported', 'other', 'r.txt', 'e2', undefined, undefined],
+					['missing', 'run-1', 'big.bin', undefined, undefined, 'too_large'],
+				],
+				nextCursor: 'next',
+				nextCursorAlias: 'n2',
+			});
+		});
+
+		test('tag, name and etag keep their raw values, however long or odd', () => {
+			const name = `${'a'.repeat(600)}\n é/ü.md`;
+			const [item] = parseCloudProjectArtifactPage({ tag: 't'.repeat(700), artifacts: [{ name, etag: 'e'.repeat(600) }] }).items;
+			assert.deepStrictEqual([item.tag.length, item.name === name, item.etag?.length], [700, true, 600]);
+		});
+
+		test('state and capacity follow the service shapes and take atCapacity as given', () => {
+			const state = parseCloudProjectState({ version: 3, inProgress: 2, inProgressComplete: true, repositories: [{ repositoryId: 7, inProgress: 1, workers: 1 }], concurrentWorkers: { limit: 3, source: 'plan', running: 3, complete: true, atCapacity: false } });
+			const capacity = parseCloudProjectCapacity({
+				ownerConcurrency: { limit: 5, inUse: 5 }, ownerWait: { gate: 'github_quota', resetAt: '2025-01-01T00:00:00Z' },
+				concurrentWorkers: { running: 3, limit: 3 }, totals: { queued: 1, waiting: 2, blocked: 0, complete: false },
+				repositories: [{ quota: { limiting: true, resetAt: 'r' }, backlog: { items: [{ state: 'waiting', reason: 'concurrency_cap' }, 5] } }, null], repositoriesComplete: false,
+			});
+			assert.deepStrictEqual({ state, capacity, none: parseCloudProjectCapacity(null).concurrentWorkers.atCapacity }, {
+				state: { version: '3', inProgress: 2, inProgressComplete: true, repositories: [{ repositoryId: '7', inProgress: 1, workers: 1 }], concurrentWorkers: { limit: 3, source: 'plan', running: 3, complete: true, atCapacity: false } },
+				capacity: {
+					ownerConcurrency: { limit: 5, inUse: 5 }, ownerWait: { gate: 'github_quota', resetAt: '2025-01-01T00:00:00Z' },
+					concurrentWorkers: { limit: 3, source: undefined, running: 3, complete: undefined, atCapacity: false },
+					totals: { queued: 1, waiting: 2, blocked: 0, complete: false },
+					repositories: [{ quotaLimiting: true, quotaResetAt: 'r', backlogReasons: ['concurrency_cap'] }],
+					repositoriesComplete: false,
+				},
+				none: false,
+			});
+		});
+
+		test('versions compare by etag ignoring quotes and weak markers', () => {
+			assert.deepStrictEqual([isSameArtifactVersion('"a"', 'W/"a"'), isSameArtifactVersion('a', 'b'), isSameArtifactVersion(undefined, 'b')], [true, false, true]);
 		});
 
 		test('the needs-you count comes from the inbox summary of the project', () => {
@@ -142,27 +191,30 @@ suite('Cloud Projects overview and library', () => {
 
 	suite('client', () => {
 
-		test('requests use the contract routes, and receipts never send an order with merge', async () => {
+		test('requests use the service routes', async () => {
 			const { client: overview, requests } = client(url => url.startsWith('artifacts') ? new Response('hi', { headers: { 'Content-Type': 'text/plain' } }) : new Response('{}'));
 			await overview.getState('p/1');
 			await overview.getCapacity('p');
 			await overview.getDigest('p', '2025-01-01T00:00:00Z');
+			await overview.listOutputs('p', { limit: 100, cursor: 'c' });
 			await overview.markLooked('p');
 			await overview.downloadArtifact({ tag: 'a b', name: 'n.txt', etag: 'e' });
+			const odd = `${'x'.repeat(600)}/ü?&.md`;
+			await overview.downloadArtifact({ tag: 't', name: odd });
 			assert.deepStrictEqual({
 				requests: requests.map(request => `${request.method} ${request.url}${request.body ? ` ${request.body}` : ''}`),
-				merge: cloudProjectsPaths.projectReceipts('p', { kind: 'merge', order: 'desc', limit: 5 }),
-				other: cloudProjectsPaths.projectReceipts('p', { kind: 'worker', order: 'desc' }),
+				counts: cloudProjectsPaths.projectOutputs('p', { order: 'newest', limit: 1, bucket: 'hour', since: 's', until: 'u' }),
 			}, {
 				requests: [
 					'GET projects/p%2F1/state',
 					'GET projects/p/capacity',
 					'GET projects/p/digest?since=2025-01-01T00%3A00%3A00Z',
+					'GET projects/p/outputs?order=newest&limit=100&cursor=c',
 					'PUT projects/p/looked {}',
 					'GET artifacts?tag=a%20b&name=n.txt&etag=e',
+					`GET artifacts?tag=t&name=${encodeURIComponent(odd)}`,
 				],
-				merge: 'projects/p/receipts?kind=merge&limit=5',
-				other: 'projects/p/receipts?kind=worker&order=desc',
+				counts: 'projects/p/outputs?order=newest&limit=1&bucket=hour&since=s&until=u',
 			});
 		});
 
@@ -178,6 +230,13 @@ suite('Cloud Projects overview and library', () => {
 			await assert.rejects(() => overview.downloadArtifact({ tag: 't', name: 'n' }), (error: CloudProjectsApiError) => error.code === 'content_too_large');
 		});
 
+		test('a download whose etag differs from the listing is refused, and an empty answer to a range read is an empty file', async () => {
+			const { client: changed } = client(() => new Response('x', { headers: { ETag: '"new"' } }));
+			await assert.rejects(() => changed.downloadArtifact({ tag: 't', name: 'n', etag: '"old"' }), (error: CloudProjectsApiError) => error.code === 'artifact_changed');
+			const { client: empty } = client(() => new Response(null, { status: 416 }));
+			assert.strictEqual((await empty.downloadArtifact({ tag: 't', name: 'n.txt' })).bytes.byteLength, 0);
+		});
+
 		test('a declared size over the cap is refused before reading', async () => {
 			const { client: overview } = client(() => new Response('x', { headers: { 'Content-Length': String(CLOUD_PROJECTS_MAX_ARTIFACT_BYTES + 1) } }));
 			await assert.rejects(() => overview.downloadArtifact({ tag: 't', name: 'n' }), (error: CloudProjectsApiError) => error.code === 'content_too_large');
@@ -188,13 +247,13 @@ suite('Cloud Projects overview and library', () => {
 
 		test('receipts page on nextCursor and not on the number of rows', async () => {
 			const requests: (string | undefined)[] = [];
-			const pages: Record<string, { items: ICloudProjectReceipt[]; nextCursor?: string }> = {
-				'': { items: [], nextCursor: 'a' },
-				'a': { items: [receipt('1'), receipt('2')], nextCursor: 'b' },
-				'b': { items: [receipt('2'), receipt('3')] },
+			const pages: Record<string, { items: ICloudProjectOutput[]; nextCursor?: string; partial: boolean }> = {
+				'': { items: [], nextCursor: 'a', partial: false },
+				'a': { items: [output('1'), output('2')], nextCursor: 'b', partial: false },
+				'b': { items: [output('2'), output('3')], partial: false },
 			};
 			const model = store.add(new CloudProjectsOverviewModel(provider({
-				async listReceipts(_projectId, options) {
+				async listOutputs(_projectId, options) {
 					requests.push(options?.cursor);
 					return pages[options?.cursor ?? ''];
 				},
@@ -206,20 +265,15 @@ suite('Cloud Projects overview and library', () => {
 			assert.deepStrictEqual({ ids: model.items.map(item => item.id), hasMore: model.hasMore, requests }, { ids: ['1', '2', '3'], hasMore: false, requests: [undefined, 'a', 'b'] });
 		});
 
-		test('state, capacity, needs-you count and linked items come from the service', async () => {
+		test('state, needs-you count and linked items come from the service', async () => {
 			const model = store.add(new CloudProjectsOverviewModel(provider({
-				async getCapacity() { return { atCapacity: true }; },
+				async getState() { return { repositories: [], concurrentWorkers: { atCapacity: true } }; },
 				async getNeedsYouCount() { return 3; },
+				async listOutputs() { return { items: [output('1', [{ kind: 'pullRequest', url: 'https://github.com/o/r/pull/1' }])], partial: false }; },
 			}), project()));
 			await model.refresh();
-			assert.deepStrictEqual({
-				atCapacity: model.capacity?.atCapacity,
-				needsYou: model.needsYou,
-				links: model.linkedItems.map(link => link.url),
-			}, {
-				atCapacity: true,
-				needsYou: 3,
-				links: ['https://github.com/octo/aster-editor/pull/42', 'https://github.com/octo/aster-editor/issues/7'],
+			assert.deepStrictEqual({ atCapacity: model.state?.concurrentWorkers.atCapacity, needsYou: model.needsYou, links: model.linkedItems.map(link => link.url) }, {
+				atCapacity: true, needsYou: 3, links: ['https://github.com/o/r/pull/1'],
 			});
 		});
 
@@ -239,25 +293,41 @@ suite('Cloud Projects overview and library', () => {
 			assert.deepStrictEqual({ status: model.status, needsYou: model.needsYou }, { status: CloudProjectsListStatus.Ready, needsYou: undefined });
 		});
 
-		test('a stopped state or a coordinator that has not started is reported and not polled', async () => {
+		test('stopped and pending projects are reported from the project and not polled', async () => {
 			let reads = 0;
-			const stopped = provider({ async getState() { return { stopped: true }; }, async listReceipts() { reads++; return { items: [receipt('1')] }; } });
-			const model = store.add(new CloudProjectsOverviewModel(stopped, project()));
+			const counting = provider({ async listOutputs() { reads++; return { items: [output('1')], partial: false }; } });
+			const stopped = store.add(new CloudProjectsOverviewModel(counting, project({ status: 'stopped' })));
+			await stopped.refresh();
+			await stopped.poll();
+			const pending = store.add(new CloudProjectsOverviewModel(counting, project({ coordinator: null })));
+			assert.deepStrictEqual({ reads, stopped: stopped.condition, pending: pending.condition }, { reads: 1, stopped: 'stopped', pending: 'coordinatorPending' });
+		});
+
+		test('an unchanged digest means the list is not read again, and a changed one reads it', async () => {
+			let fingerprint = 'a';
+			let reads = 0;
+			const model = store.add(new CloudProjectsOverviewModel(provider({
+				async getDigest() { return { fingerprint }; },
+				async listOutputs() { reads++; return { items: [output('1')], partial: false }; },
+			}), project()));
 			await model.refresh();
 			await model.poll();
-			const pending = store.add(new CloudProjectsOverviewModel(provider({ async getState() { return { stopped: false, coordinatorStarted: false }; } }), project()));
-			await pending.refresh();
-			assert.deepStrictEqual({ reads, stopped: model.condition, pending: pending.condition }, { reads: 1, stopped: 'stopped', pending: 'coordinatorPending' });
+			const afterFirst = reads;
+			await model.poll();
+			const afterUnchanged = reads;
+			fingerprint = 'b';
+			await model.poll();
+			assert.deepStrictEqual([afterFirst, afterUnchanged, reads], [1, 1, 2]);
 		});
 
 		test('failures map to states and retry recovers', async () => {
 			let error: Error | undefined = new CloudProjectsApiError('denied', 'forbidden', 403, false);
 			const model = store.add(new CloudProjectsOverviewModel(provider({
-				async listReceipts() {
+				async listOutputs() {
 					if (error) {
 						throw error;
 					}
-					return { items: [receipt('1')] };
+					return { items: [output('1')], partial: false };
 				},
 			}), project()));
 			const statuses: CloudProjectsListStatus[] = [];
@@ -272,14 +342,14 @@ suite('Cloud Projects overview and library', () => {
 		test('a failed page keeps the loaded rows and can be retried', async () => {
 			let fail = true;
 			const model = store.add(new CloudProjectsOverviewModel(provider({
-				async listReceipts(_projectId, options) {
+				async listOutputs(_projectId, options) {
 					if (!options?.cursor) {
-						return { items: [receipt('1')], nextCursor: 'a' };
+						return { items: [output('1')], nextCursor: 'a', partial: false };
 					}
 					if (fail) {
 						throw new Error('boom');
 					}
-					return { items: [receipt('2')] };
+					return { items: [output('2')], partial: false };
 				},
 			}), project()));
 			await model.refresh();
@@ -300,7 +370,7 @@ suite('Cloud Projects overview and library', () => {
 					if (misses-- > 0) {
 						throw miss();
 					}
-					return { items: [{ tag: 't', name: 'n' }] };
+					return { items: [{ tag: 't', name: 'n', state: 'saved' as const }] };
 				},
 			}), project()));
 			await model.refresh();
