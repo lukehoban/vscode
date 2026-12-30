@@ -12,13 +12,12 @@ import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock
 import { CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
 import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectWaitingExplanation } from '../../common/cloudProjectsOverviewPresentation.js';
 import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
-import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
 import { CloudProjectsMockChatBackend } from '../../common/cloudProjectsChatMock.js';
 import { CloudProjectsCommandKind } from '../../common/cloudProjectsChat.js';
 import { getCloudProjectSessionTabTitle } from '../../common/cloudProjectsWorkersPresentation.js';
 import { describeCloudProjectFilesLoaded, describeCloudProjectPreviewLabel, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../common/cloudProjectsAccessibility.js';
-import { describeCloudProjectOutputAction, getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
+import { describeCloudProjectOutputAction, parseCloudProjectCapacity, getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
 
 const testProject: ICloudProject = {
 	projectId: 'project-1', name: 'Aster', createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-01T00:00:00Z',
@@ -63,10 +62,14 @@ suite('Cloud Projects wording and chart', () => {
 	});
 
 	test('a chart bucket with a total uses it alone and else sums', () => {
-		const counts = parseCloudProjectOutputCounts({ aggregation: { buckets: [
-			{ start: '2025-01-02T01:00:00', counts: { total: 5, opened: 3, merged: 2 } },
-			{ start: '2025-01-03T01:00:00', counts: { opened: 3, merged: 2 } },
-		] } });
+		const counts = parseCloudProjectOutputCounts({
+			aggregation: {
+				buckets: [
+					{ start: '2025-01-02T01:00:00', counts: { total: 5, opened: 3, merged: 2 } },
+					{ start: '2025-01-03T01:00:00', counts: { opened: 3, merged: 2 } },
+				]
+			}
+		});
 		assert.deepStrictEqual(getCloudProjectChartDays(counts), [{ date: '2025-01-02', outputs: 5 }, { date: '2025-01-03', outputs: 5 }]);
 	});
 

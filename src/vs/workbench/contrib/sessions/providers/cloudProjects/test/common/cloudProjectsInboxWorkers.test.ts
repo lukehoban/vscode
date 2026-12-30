@@ -259,11 +259,15 @@ suite('Cloud Projects inbox and workers', () => {
 
 	test('freeform input and defaults are parsed leniently and used when answering', () => {
 		const entry = parseCloudProjectInboxEntry({
-			id: 'i', kind: 'question', state: 'open', elicitation: { kind: 'inputRequest', request: { id: 'r', questions: [
-				{ id: 'pick', kind: 'single-select', allowFreeformInput: true, defaultValue: 'b', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
-				{ id: 'n', kind: 'number', min: 1, max: 5, defaultValue: 3 },
-				{ id: 'bad', kind: 'text', defaultValue: 7, allowFreeformInput: 'yes' },
-			] } },
+			id: 'i', kind: 'question', state: 'open', elicitation: {
+				kind: 'inputRequest', request: {
+					id: 'r', questions: [
+						{ id: 'pick', kind: 'single-select', allowFreeformInput: true, defaultValue: 'b', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
+						{ id: 'n', kind: 'number', min: 1, max: 5, defaultValue: 3 },
+						{ id: 'bad', kind: 'text', defaultValue: 7, allowFreeformInput: 'yes' },
+					]
+				}
+			},
 		})!;
 		const questions = entry.questions;
 		const defaults = getCloudProjectInboxDefaultInputs(questions);
@@ -298,11 +302,15 @@ suite('Cloud Projects inbox and workers', () => {
 
 	test('text limits bound the length and defaults naming unknown options are dropped', () => {
 		const entry = parseCloudProjectInboxEntry({
-			id: 'i', kind: 'question', state: 'open', elicitation: { kind: 'inputRequest', request: { id: 'r', questions: [
-				{ id: 't', kind: 'text', min: 3, max: 5 },
-				{ id: 'one', kind: 'single-select', defaultValue: 'gone', options: [{ id: 'a', label: 'A' }] },
-				{ id: 'many', kind: 'multi-select', defaultValue: ['a', 'gone'], options: [{ id: 'a', label: 'A' }] },
-			] } },
+			id: 'i', kind: 'question', state: 'open', elicitation: {
+				kind: 'inputRequest', request: {
+					id: 'r', questions: [
+						{ id: 't', kind: 'text', min: 3, max: 5 },
+						{ id: 'one', kind: 'single-select', defaultValue: 'gone', options: [{ id: 'a', label: 'A' }] },
+						{ id: 'many', kind: 'multi-select', defaultValue: ['a', 'gone'], options: [{ id: 'a', label: 'A' }] },
+					]
+				}
+			},
 		})!;
 		const tooShort = buildCloudProjectInboxAnswers(entry.questions, { t: 'ab' });
 		const tooLong = buildCloudProjectInboxAnswers(entry.questions, { t: 'abcdef' });

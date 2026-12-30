@@ -332,12 +332,14 @@ suite('Cloud Projects automations', () => {
 
 	test('revisions keep long cursors whole, tell created from tags-only and unknown, and usage can be a lower bound', () => {
 		const cursor = 'c'.repeat(8000);
-		const page = parseCloudProjectAutomationRevisions({ nextCursor: cursor, revisions: [
-			{ revisionId: 'r1', changedFields: ['name', 'prompt', 'tags'] },
-			{ revisionId: 'r2', baseRevisionId: 'r1', changedFields: ['tags'] },
-			{ revisionId: 'r3', baseRevisionId: 'r2', changedFields: null },
-			{ revisionId: 'r4', baseRevisionId: 'r3', changedFields: ['prompt'] },
-		] });
+		const page = parseCloudProjectAutomationRevisions({
+			nextCursor: cursor, revisions: [
+				{ revisionId: 'r1', changedFields: ['name', 'prompt', 'tags'] },
+				{ revisionId: 'r2', baseRevisionId: 'r1', changedFields: ['tags'] },
+				{ revisionId: 'r3', baseRevisionId: 'r2', changedFields: null },
+				{ revisionId: 'r4', baseRevisionId: 'r3', changedFields: ['prompt'] },
+			]
+		});
 		const kinds = (partial: boolean) => page.revisions.map(revision => classifyCloudProjectRevision(revision, partial));
 		const usage = parseCloudProjectAutomationUsage({ runs: 3, lowerBound: true, turns: { notRecorded: 2 } });
 		assert.deepStrictEqual({
@@ -671,10 +673,12 @@ suite('Cloud Projects automations', () => {
 		});
 
 		test('the trigger catalog hides unsupported events and actions', () => {
-			const catalog = parseCloudProjectTriggerCatalog({ entries: [
-				{ event: 'issues', label: 'Issues', actions: ['opened', 'edited'], unsupportedActions: [{ action: 'edited', supported: false }] },
-				{ event: 'deployment', label: 'Deployment', supported: false, actions: ['created'] },
-			] });
+			const catalog = parseCloudProjectTriggerCatalog({
+				entries: [
+					{ event: 'issues', label: 'Issues', actions: ['opened', 'edited'], unsupportedActions: [{ action: 'edited', supported: false }] },
+					{ event: 'deployment', label: 'Deployment', supported: false, actions: ['created'] },
+				]
+			});
 			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'], conclusions: new Map() }]);
 		});
 

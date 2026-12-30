@@ -136,11 +136,13 @@ suite('Cloud Projects overview and library', () => {
 		});
 
 		test('output rows read the service field names, build a label without a title, and keep rows without an id', () => {
-			const page = parseCloudProjectOutputsPage({ items: [
-				{ id: 'o1', reportedAt: '2025-01-01T00:00:00Z', reportedBySessionId: 's1', kind: 'pullRequest', action: 'opened', url: 'https://github.com/o/r/pull/18' },
-				{ id: 'o2', createdAt: 'old', reportedBySessionId: 's2', kind: 'issue', title: 'Titled' },
-				{ reportedAt: 't', kind: 'pullRequest', action: 'merged', url: 'https://github.com/o/r/pull/19' },
-			] });
+			const page = parseCloudProjectOutputsPage({
+				items: [
+					{ id: 'o1', reportedAt: '2025-01-01T00:00:00Z', reportedBySessionId: 's1', kind: 'pullRequest', action: 'opened', url: 'https://github.com/o/r/pull/18' },
+					{ id: 'o2', createdAt: 'old', reportedBySessionId: 's2', kind: 'issue', title: 'Titled' },
+					{ reportedAt: 't', kind: 'pullRequest', action: 'merged', url: 'https://github.com/o/r/pull/19' },
+				]
+			});
 			assert.deepStrictEqual(page.items.map(item => [item.id, item.text, item.createdAt, item.sessionId]), [
 				['o1', 'Pull request #18 opened', '2025-01-01T00:00:00Z', 's1'],
 				['o2', 'Titled', 'old', 's2'],

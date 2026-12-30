@@ -28,7 +28,7 @@ import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/ses
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProjectOutputSource, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
-import { appendIcon, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
+import { appendIcon, findCloudProjectElements, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
 /** The overview re-reads on this interval while it is visible. Reads never resume a sandbox. */
 const pollIntervalMs = 30_000;
@@ -80,7 +80,7 @@ export class CloudProjectOverviewView extends Disposable {
 	}
 
 	focus(): void {
-		(this._root.querySelector<HTMLElement>('button, a[href], [tabindex="0"]') ?? this._root).focus();
+		(findCloudProjectElements(this._root, element => element.tagName === 'BUTTON' || element.tagName === 'A' && element.hasAttribute('href') || element.getAttribute('tabindex') === '0')[0] ?? this._root).focus();
 	}
 
 	private async _refresh(): Promise<void> {
@@ -129,7 +129,7 @@ export class CloudProjectOverviewView extends Disposable {
 		this._container.scrollTop = scrollTop;
 		if (hadFocus) {
 			// An element that is gone must not drop focus to the page; the view keeps it.
-			const restored = focusedKey ? this._root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`) : undefined;
+			const restored = focusedKey ? findCloudProjectElements(this._root, element => element.dataset.key === focusedKey)[0] : undefined;
 			(restored ?? this._root).focus({ preventScroll: true });
 		}
 		this._announce();

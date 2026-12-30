@@ -24,7 +24,7 @@ import { CloudProjectsLibraryModel } from '../../../../../workbench/contrib/sess
 import { filterCloudProjectArtifacts, getCloudProjectArtifactKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { CloudProjectArtifactPresentation, describeCloudProjectArtifactNotSaved, ICloudProjectArtifact, ICloudProjectArtifactContent } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
-import { appendIcon, canRetryListStatus, formatBytes, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
+import { appendIcon, findCloudProjectElements, canRetryListStatus, formatBytes, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 
 /** The library re-reads on this interval while it is visible. */
@@ -71,7 +71,7 @@ export class CloudProjectLibraryView extends Disposable {
 	}
 
 	focus(): void {
-		(this._root.querySelector<HTMLElement>('input, button') ?? this._root).focus();
+		(findCloudProjectElements(this._root, element => element.tagName === 'INPUT' || element.tagName === 'BUTTON')[0] ?? this._root).focus();
 	}
 
 	private _releaseImage(): void {
@@ -124,7 +124,7 @@ export class CloudProjectLibraryView extends Disposable {
 		}
 
 		this._container.scrollTop = scrollTop;
-		const restored = focusedKey ? this._root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`) : undefined;
+		const restored = focusedKey ? findCloudProjectElements(this._root, element => element.dataset.key === focusedKey)[0] : undefined;
 		if (hadFocus) {
 			// An element that is gone must not drop focus to the page; the view keeps it.
 			(restored ?? this._root).focus({ preventScroll: true });

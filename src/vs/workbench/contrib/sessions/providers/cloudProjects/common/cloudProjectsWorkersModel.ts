@@ -166,7 +166,7 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 			}
 			const result = await this._pendingWrites.run(`archive:${sessionId}`, commandId => this._provider.archiveSession(worker, { commandId }));
 			sinceRead++;
-			if ('error' in result) {
+			if (hasKey(result, { error: true })) {
 				failed.push({ sessionId, outcome: toCloudProjectsWriteOutcome(result.error) });
 			} else {
 				archived++;
@@ -185,7 +185,7 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 
 	private async _write(key: string, write: (commandId: string) => Promise<unknown>): Promise<CloudProjectsWriteOutcome> {
 		const result = await this._pendingWrites.run(key, write);
-		if ('error' in result) {
+		if (hasKey(result, { error: true })) {
 			const outcome = toCloudProjectsWriteOutcome(result.error);
 			if (outcome.kind !== 'unknown') {
 				await this.refresh();

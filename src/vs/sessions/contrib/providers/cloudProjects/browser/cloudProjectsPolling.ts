@@ -12,8 +12,8 @@ import { Disposable } from '../../../../../base/common/lifecycle.js';
  * is shown, not behind another editor tab or in a closed part. Views read again when they become active.
  */
 export function isCloudProjectsViewActive(element: HTMLElement): boolean {
-	const document = dom.getWindow(element).document;
-	return !document.hidden && document.hasFocus() && element.isConnected && element.getClientRects().length > 0;
+	const targetDocument = dom.getWindow(element).document;
+	return !targetDocument.hidden && targetDocument.hasFocus() && element.isConnected && element.getClientRects().length > 0;
 }
 
 /**
