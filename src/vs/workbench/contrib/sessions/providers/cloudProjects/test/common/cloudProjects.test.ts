@@ -272,6 +272,15 @@ suite('Cloud Projects foundation', () => {
 			assert.deepStrictEqual({ times, writeCode: (writeError as CloudProjectsApiError).code, readCalls: readTimes.length, readCode: (readError as CloudProjectsApiError).code, withBody }, { times: [0, 0, 0], writeCode: 'gateway_miss', readCalls: 3, readCode: 'gateway_miss', withBody: 1 });
 		}));
 
+		test('a write with retries 0 is sent exactly once, even on a gateway miss or server failure', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
+			const calls: string[] = [];
+			const miss = new CloudProjectsApiClient(async () => 't', async () => { calls.push('miss'); return new Response('', { status: 404 }); });
+			const missError = await miss.write('/x', { commandId: 'c' }, { retries: 0 }).catch(e => e as CloudProjectsApiError);
+			const failing = new CloudProjectsApiClient(async () => 't', async () => { calls.push('5xx'); return json(503, { error: { code: 'busy', message: 'x' } }); });
+			const failError = await failing.write('/x', { commandId: 'c' }, { retries: 0 }).catch(e => e as CloudProjectsApiError);
+			assert.deepStrictEqual({ calls, codes: [(missError as CloudProjectsApiError).code, (failError as CloudProjectsApiError).code] }, { calls: ['miss', '5xx'], codes: ['gateway_miss', 'busy'] });
+		}));
+
 		test('person_token_required has its own message and is not retried', async () => {
 			let calls = 0;
 			const client = new CloudProjectsApiClient(async () => 't', async () => { calls++; return json(403, { error: { code: 'person_token_required', message: 'x' } }); });

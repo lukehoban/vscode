@@ -342,8 +342,8 @@ export class CloudProjectsApiClient {
 
 			const unknownOutcome = response.status === 408 || response.status >= 500;
 			const error = createHttpError(response, responseBody, unknownOutcome);
-			if (error.code === 'gateway_miss' && gatewayMisses < maxGatewayMissRetries) {
-				// A 404 without an error body never reached the service, so it is sent again at once.
+			if (error.code === 'gateway_miss' && retries > 0 && gatewayMisses < maxGatewayMissRetries) {
+				// A 404 without an error body never reached the service, so it is sent again at once (unless the caller asked for a single send).
 				gatewayMisses++;
 				attempt--;
 				continue;
