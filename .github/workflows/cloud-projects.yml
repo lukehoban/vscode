@@ -98,11 +98,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Hygiene and Oxlint
         env:
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           BASE_SHA="$EVENT_BASE_SHA"
-          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            echo "Event base '$BASE_SHA' is unavailable; comparing with the merge base of origin/main."
+          # A push run compares with main, not the previous push, so an earlier failure stays in view.
+          if [[ "$EVENT_NAME" == "push" || -z "$BASE_SHA" ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "Comparing with the merge base of origin/main."
             git fetch --no-tags origin main
             BASE_SHA="$(git merge-base HEAD origin/main)"
           fi

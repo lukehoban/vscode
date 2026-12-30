@@ -278,7 +278,6 @@ export function describeCloudProjectTrigger(trigger: CloudProjectAutomationTrigg
 	return parts.length ? `${event} (${parts.join('; ')})` : event;
 }
 
-/** Whether a run is still going and so can be stopped. Run states are an open set, so only the known active one counts. */
 /**
  * Whether an automation belongs to the project. The automation's own project wins over the selector preview;
  * one without a project is a member only when the preview lists it.
@@ -295,6 +294,7 @@ export function isCloudProjectAutomationCreatedBy(automation: { readonly creator
 	return !!currentUserId && !!automation.creatorId && automation.creatorId === currentUserId;
 }
 
+/** Whether a run is still going and so can be stopped. Run states are an open set, so only the known active one counts. */
 export function canStopCloudProjectAutomationRun(run: ICloudProjectAutomationRun): boolean {
 	return run.outcome === undefined && (run.state === 'running' || run.state === 'started');
 }

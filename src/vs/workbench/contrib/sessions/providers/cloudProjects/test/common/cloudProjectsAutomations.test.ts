@@ -265,7 +265,7 @@ suite('Cloud Projects automations', () => {
 				return json(reads === 1 ? head({ text: '["a"]', encoding: 'json', nextCursor: 'n' }) : { id: 'p', comparisonComplete: true, changedFields: ['tags'], changes: { tags: { before: { text: '["a","project:x"]', encoding: 'json' }, after: { text: '["a","project:x"]', encoding: 'text' } } } });
 			});
 			const detail = await client.getProposal(proposal);
-			assert.deepStrictEqual({ reads, changes: detail.changes.map(c => [c.field, c.json]) }, { reads: 2, changes: [['tags', false]] });
+			assert.deepStrictEqual({ reads, changes: detail.changes.map(c => [c.field, c.json, c.before, c.after]) }, { reads: 2, changes: [['tags', false, undefined, undefined]] });
 		});
 	});
 
