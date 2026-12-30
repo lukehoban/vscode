@@ -122,4 +122,39 @@ suite('Cloud Projects chat visibility', () => {
 			message('b', 'user', 'a question'), message('n2', 'assistant', 'No response was returned.'),
 		], false), ['b:a question', 'n2:No response was returned.']);
 	});
+
+	test('a data block cut off before any closing line is hidden unless a person sent it or it holds Unicode line breaks', () => {
+		const open = (tag: string, data: string) => `<${tag}>\nitem: ${uuid}\nkind: note\n<untrusted_data_abcdef012345 kind="untrusted">${data}`;
+		const cut = (tag: string) => open(tag, '{"reply":"par');
+		assert.deepStrictEqual(shown([
+			message('a', 'user', cut('inbox_reply'), { source: 'inbox' }),
+			message('b', 'user', cut('inbox_response')),
+			message('c', 'user', cut('inbox_question')),
+			message('d', 'user', cut('inbox_reply'), { source: 'person' }),
+			message('e', 'user', open('inbox_reply', '{"reply":"a\u2028b')),
+			message('f', 'user', open('inbox_reply', '{"reply":"a\u0085b')),
+			message('g', 'user', open('inbox_reply', '{"reply":"a\u2029b')),
+			message('h', 'user', `${cut('inbox_reply')}\n</untrusted_data_000000000000>`),
+			message('i', 'user', `${envelope('inbox_response', '{}')}\ntrailing`),
+		], false).map(line => line.split(':')[0]), ['d', 'e', 'f', 'g', 'h', 'i']);
+	});
+
+	test('a message from another agent session is ordinary, but a quiet one is still hidden', () => {
+		const source = 'agent-copilot-session:abc';
+		assert.deepStrictEqual(shown([
+			message('a', 'user', envelope('inbox_response', '{}'), { source }),
+			message('b', 'user', '<local_work_ready>x', { source }),
+			message('c', 'user', 'quiet', { source, quiet: true }),
+			message('d', 'user', envelope('inbox_response', '{}'), { source: 'agent-copilot-sessions' }),
+		], false), [`a:${envelope('inbox_response', '{}')}`, 'b:<local_work_ready>x']);
+	});
+
+	test('the person\'s own first message is shown even when it starts with the setup text', () => {
+		assert.deepStrictEqual({
+			person: shown([message('s', 'user', setupText, { source: 'person' }), message('g', 'assistant', 'Hi')]),
+			user: shown([message('s', 'user', setupText, { source: 'user' })]),
+			shortened: shown([message('s', 'user', setupText, { source: 'person', content: { cursor: 'c', bytes: 9, digest: 'd' } })]),
+			other: shown([message('s', 'user', setupText, { source: 'followup' }), message('g', 'assistant', 'Hi')]),
+		}, { person: [`s:${setupText}`, 'g:Hi'], user: [`s:${setupText}`], shortened: [`s:${setupText}`], other: ['g:Hi'] });
+	});
 });

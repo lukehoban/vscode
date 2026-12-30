@@ -12,6 +12,7 @@ import { ICloudProjectsDataProvider, versionHeaders } from './cloudProjectsDataC
 import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
 import { cloudProjectsPaths } from './cloudProjectsPaths.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+import { parseCloudProjectsCommandReceipt } from './cloudProjectsChatApi.js';
 import { parseCloudProjectsSharedProjectList } from './cloudProjectsShared.js';
 import { CloudProjectsMockProvider, ICloudProject, ICloudProjectRepository, ICloudProjectsIndex, parseCloudProject, parseCloudProjectRepository, parseCloudProjectsIndex } from './cloudProjects.js';
 
@@ -84,7 +85,7 @@ export interface ICloudProjectsManagement {
 	/** Makes the autonomy of the project the given level: reads the project's settings and writes only when they differ. Needs no repository and no coordinator. */
 	ensureProjectAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void>;
 	/** Whether the service already accepted a command: `true` when it did, `false` when it never saw it, `undefined` when that can't be told. */
-	wasCommandAccepted(commandId: string): Promise<boolean | undefined>;
+	wasCommandAccepted(commandId: string): Promise<boolean | 'rejected' | undefined>;
 	createProject(request: ICloudProjectCreateRequest): Promise<ICloudProject | undefined>;
 	renameProject(projectId: string, name: string, commandId: string): Promise<void>;
 	setAppearance(projectId: string, appearance: ICloudProjectAppearance, commandId: string): Promise<void>;
@@ -220,7 +221,10 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 	}
 
 	async sendFirstMessage(coordinatorSessionId: string, commandId: string, text: string): Promise<void> {
-		await this.api.write(cloudProjectsPaths.sessionCommands(coordinatorSessionId), { commandId, kind: 'send', payload: { text } });
+		const receipt = parseCloudProjectsCommandReceipt(commandId, await this.api.write<unknown>(cloudProjectsPaths.sessionCommands(coordinatorSessionId), { commandId, kind: 'send', payload: { text } }));
+		if (receipt.status === 'rejected') {
+			throw new CloudProjectsApiError(receipt.error ?? '', receipt.errorCode ?? 'rejected', 200, false);
+		}
 	}
 
 	async ensureProjectAutonomy(projectId: string, autonomy: string, commandId: string): Promise<void> {
@@ -230,10 +234,10 @@ export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 		}
 	}
 
-	async wasCommandAccepted(commandId: string): Promise<boolean | undefined> {
+	async wasCommandAccepted(commandId: string): Promise<boolean | 'rejected' | undefined> {
 		try {
 			const status = asString(asRecord(await this.api.get<unknown>(`commands/${pathSegment(commandId)}`))?.status)?.toLowerCase();
-			return status === undefined ? undefined : status !== 'rejected';
+			return status === undefined ? undefined : status === 'rejected' ? 'rejected' : true;
 		} catch (error) {
 			return error instanceof CloudProjectsApiError && error.status === 404 ? false : undefined;
 		}
@@ -374,7 +378,7 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 		}
 	}
 
-	async wasCommandAccepted(commandId: string): Promise<boolean | undefined> {
+	async wasCommandAccepted(commandId: string): Promise<boolean | 'rejected' | undefined> {
 		return this.acceptedCommands.has(commandId);
 	}
 

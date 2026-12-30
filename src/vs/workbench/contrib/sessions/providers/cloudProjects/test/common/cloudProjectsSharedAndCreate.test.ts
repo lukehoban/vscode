@@ -130,6 +130,32 @@ suite('Cloud Projects create flow', () => {
 		assert.deepStrictEqual({ kind: outcome.kind, projectId: saved()?.projectId }, { kind: 'failed', projectId: 'p1' });
 	});
 
+	test('a stored refusal of the first message is retried with a new identifier, a lost answer with the same one', async () => {
+		const { calls, steps, storage, plan, saved } = setup();
+		let refuse = true;
+		steps.sendFirstMessage = async (_session, commandId) => {
+			calls.push(`send:${commandId}`);
+			if (refuse) {
+				refuse = false;
+				throw new CloudProjectsApiError('refused', 'rejected', 200, false);
+			}
+		};
+		const first = await runCloudProjectCreate(plan, steps, storage);
+		const newId = saved()!.sendCommandId;
+		const second = await runCloudProjectCreate(saved()!, steps, storage);
+		assert.deepStrictEqual({ first: first.kind, second: second.kind, changed: newId !== plan.sendCommandId, sends: calls.filter(call => call.startsWith('send')) }, {
+			first: 'failed', second: 'done', changed: true, sends: [`send:${plan.sendCommandId}`, `send:${newId}`],
+		});
+	});
+
+	test('a message whose lookup shows a stored refusal is sent again under a new identifier', async () => {
+		const { calls, steps, storage, plan, saved } = setup({ send: 1 });
+		steps.wasCommandAccepted = async () => 'rejected';
+		await runCloudProjectCreate(plan, steps, storage);
+		const newId = (await (async () => { await runCloudProjectCreate(saved()!, steps, storage); return calls.filter(call => call.startsWith('send')).map(call => call.slice(5)); })());
+		assert.deepStrictEqual({ ids: newId.length, differs: newId[1] !== plan.sendCommandId }, { ids: 2, differs: true });
+	});
+
 	test('runs on the sample data to the end', async () => {
 		const management = new CloudProjectsMockManagement();
 		let saved: ICloudProjectCreatePlan | undefined;
