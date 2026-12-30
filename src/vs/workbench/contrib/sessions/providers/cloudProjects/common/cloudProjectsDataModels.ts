@@ -13,7 +13,6 @@ const maxTextLength = 100_000;
 
 /** Removes control characters and bounds the length of text received from the service or from agents. */
 export function sanitizeCloudProjectsText(value: string, maxLength = maxTextLength): string {
-	// eslint-disable-next-line no-control-regex
 	const cleaned = value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, '');
 	return cleaned.length > maxLength ? cleaned.slice(0, maxLength) : cleaned;
 }
