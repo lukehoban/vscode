@@ -417,7 +417,7 @@ export class CloudProjectInboxView extends Disposable {
 					appendButton(row, this._itemStore, localize('cloudProjects.inbox.continue', "Continue"), () => void this._write(item, 'answer', () => this._getModel(item).answer(item, this._getDraft(item).inputs, { freeform: this._getDraft(item).freeform })), { secondary: false, disabled: busy, key: key('continue') });
 				}
 				if (!item.answerable) {
-					dom.append(element, dom.$('.cp-message', undefined, localize('cloudProjects.inbox.notAnswerable', "This can't be answered here. Use the links below or open the session.")));
+					dom.append(element, dom.$('.cp-message', undefined, localize('cloudProjects.inbox.notAnswerable', "This can't be answered here. Use the actions on this item or open the session.")));
 				}
 				for (const response of item.answerable ? responses : []) {
 					if (response === 'accept' && (item.kind !== 'task' || hasQuestions)) {

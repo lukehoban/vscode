@@ -423,6 +423,14 @@ export interface ICloudProjectArtifact {
 	readonly sessionId?: string;
 }
 
+/** A sentence for a file that could not be saved. The reason code is never shown as it is; `limit` is the size limit as text. */
+export function describeCloudProjectArtifactNotSaved(reason: string | undefined, limit?: string): string {
+	if (reason?.toLowerCase().replace(/[_\s-]/gu, '') === 'toolarge') {
+		return limit ? localize('cloudProjects.library.tooLargeLimit', "Not saved because it is larger than {0}.", limit) : localize('cloudProjects.library.tooLarge', "Not saved because it is too large.");
+	}
+	return localize('cloudProjects.library.notSavedGeneric', "Not saved.");
+}
+
 function raw(value: unknown): string | undefined {
 	return typeof value === 'string' && value !== '' ? value : undefined;
 }
