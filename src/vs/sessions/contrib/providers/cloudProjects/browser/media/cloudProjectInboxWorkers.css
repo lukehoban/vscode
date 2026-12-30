@@ -53,6 +53,42 @@
 	gap: 4px;
 }
 
+.cloud-project-inbox .cp-select span {
+	white-space: nowrap;
+}
+
+.cloud-project-inbox .cp-header-actions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.cloud-project-inbox input[type="radio"],
+.cloud-project-inbox input[type="checkbox"] {
+	appearance: none;
+	-webkit-appearance: none;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	box-sizing: border-box;
+	background: var(--vscode-checkbox-background);
+	border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, currentColor));
+	border-radius: 50%;
+	vertical-align: middle;
+}
+
+.cloud-project-inbox input[type="checkbox"] {
+	border-radius: 3px;
+}
+
+.cloud-project-inbox input[type="radio"]:checked {
+	background: radial-gradient(circle, var(--vscode-checkbox-foreground) 0 3px, var(--vscode-checkbox-background) 4px);
+}
+
+.cloud-project-inbox input[type="checkbox"]:checked {
+	background: linear-gradient(var(--vscode-checkbox-foreground), var(--vscode-checkbox-foreground)) center / 8px 8px no-repeat var(--vscode-checkbox-background);
+}
+
 .cloud-project-inbox select,
 .cloud-project-inbox .cp-input,
 .cloud-project-workers .cp-input {

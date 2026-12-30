@@ -35,38 +35,44 @@ import {
 const mockProjectId = 'project-aster';
 const mockCoordinatorSessionId = 'session-coordinator';
 
-function createMockSessions(): ICloudProjectSessionSummary[] {
+/** An ISO time the given number of minutes before `now`, so sample data always reads as recent. */
+function minutesAgo(now: number, minutes: number): string {
+	return new Date(now - minutes * 60_000).toISOString();
+}
+
+function createMockSessions(now: number): ICloudProjectSessionSummary[] {
 	return [
-		{ sessionId: mockCoordinatorSessionId, projectId: mockProjectId, title: 'Improve keyboard navigation', status: 'waiting', updatedAt: '2025-01-18T16:30:00Z' },
-		{ sessionId: 'session-review', projectId: mockProjectId, title: 'Keyboard review', status: 'running', activeTurnId: 'turn-1', parentSessionId: mockCoordinatorSessionId, updatedAt: '2025-01-18T16:22:00Z' },
-		{ sessionId: 'session-tests', projectId: mockProjectId, title: 'Run focused tests', status: 'completed', parentSessionId: mockCoordinatorSessionId, updatedAt: '2025-01-18T16:24:00Z' },
-		{ sessionId: 'session-old', projectId: mockProjectId, title: 'Old spike', status: 'completed', archived: true, parentSessionId: mockCoordinatorSessionId, updatedAt: '2025-01-10T10:00:00Z' },
-		{ sessionId: 'session-other', projectId: 'project-other', title: 'Unrelated coordinator', status: 'waiting', updatedAt: '2025-01-17T10:00:00Z' },
+		{ sessionId: mockCoordinatorSessionId, projectId: mockProjectId, title: 'Improve keyboard navigation', status: 'waiting', updatedAt: minutesAgo(now, 30) },
+		{ sessionId: 'session-review', projectId: mockProjectId, title: 'Keyboard review', status: 'running', activeTurnId: 'turn-1', parentSessionId: mockCoordinatorSessionId, updatedAt: minutesAgo(now, 38) },
+		{ sessionId: 'session-tests', projectId: mockProjectId, title: 'Run focused tests', status: 'completed', parentSessionId: mockCoordinatorSessionId, updatedAt: minutesAgo(now, 36) },
+		{ sessionId: 'session-old', projectId: mockProjectId, title: 'Old spike', status: 'completed', archived: true, parentSessionId: mockCoordinatorSessionId, updatedAt: minutesAgo(now, 10080) },
+		{ sessionId: 'session-other', projectId: 'project-other', title: 'Unrelated coordinator', status: 'waiting', updatedAt: minutesAgo(now, 1200) },
 	];
 }
 
-function createMockInbox(): ICloudProjectInboxEntry[] {
+function createMockInbox(now: number): ICloudProjectInboxEntry[] {
 	return [
 		{
 			itemId: 'inbox-question', projectId: mockProjectId, sessionId: 'session-review', kind: 'question', state: 'open',
 			title: 'Which shortcut scheme should the review follow?', body: 'The editor and the docs describe two schemes.',
 			requestId: 'request-scheme', source: 'session_question',
 			questions: [{ id: 'scheme', kind: 'single-select', required: true, text: 'Which shortcut scheme should the review follow?', choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], multiple: false, allowFreeformInput: false }],
-			choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], requestTextComplete: false, answerable: true, actions: [], createdAt: '2025-01-18T16:26:00Z',
+			choices: [{ id: 'editor', label: 'Editor scheme' }, { id: 'docs', label: 'Docs scheme' }], requestTextComplete: false, answerable: true, actions: [], createdAt: minutesAgo(now, 34),
 		},
 		{
 			itemId: 'inbox-review', projectId: mockProjectId, sessionId: 'session-tests', kind: 'review', state: 'open',
-			title: 'Review the proposed changes', requestId: 'request-review', source: 'session_review', questions: [], choices: [], requestTextComplete: false, answerable: false, createdAt: '2025-01-18T16:27:00Z',
+			title: 'Review the proposed changes', requestId: 'request-review', source: 'session_review', questions: [], choices: [], requestTextComplete: false, answerable: false, createdAt: minutesAgo(now, 33),
 			actions: [{ kind: 'approve', url: 'https://github.com/octo/aster-editor/pull/42' }, { kind: 'merge', url: 'https://github.com/octo/aster-editor/pull/42' }],
 		},
-		{ itemId: 'inbox-done', projectId: mockProjectId, kind: 'task', state: 'resolved', title: 'Update the changelog', questions: [], choices: [], requestTextComplete: false, answerable: false, actions: [], createdAt: '2025-01-17T09:00:00Z' },
+		{ itemId: 'inbox-done', projectId: mockProjectId, kind: 'task', state: 'resolved', title: 'Update the changelog', questions: [], choices: [], requestTextComplete: false, answerable: false, actions: [], createdAt: minutesAgo(now, 1260) },
 	];
 }
 
 /** A deterministic, stateful in-memory implementation of the data surface for developing and testing views. */
 export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
-	private readonly _sessions = createMockSessions();
-	private readonly _inbox = createMockInbox();
+	private readonly _now = Date.now();
+	private readonly _sessions = createMockSessions(this._now);
+	private readonly _inbox = createMockInbox(this._now);
 	private _workerLimit: number | undefined = 3;
 	private _memory = 'Prefer small, focused pull requests.';
 	private _stopped = false;
