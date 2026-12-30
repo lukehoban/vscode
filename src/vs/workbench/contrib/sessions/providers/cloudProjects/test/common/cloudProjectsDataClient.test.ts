@@ -146,12 +146,12 @@ suite('Cloud Projects data layer', () => {
 			if (request.url.endsWith('/stop') && ++stopAttempts <= 2) {
 				return json({ error: { code: 'project_stop_incomplete', message: 'Still stopping.' } }, 503);
 			}
-			return json({ status: 'accepted' });
+			return request.method === 'GET' ? json({ session: { activeTurnId: 't1' } }) : json({ status: 'accepted' });
 		});
 		await client.stopProject('p', { runningSessionIds: ['s1'], commandId: 'stop-1' });
 		const stops = requests.filter(request => request.url.endsWith('/stop'));
-		assert.deepStrictEqual({ first: requests[0].url, stops: stops.length, identical: stops.every(stop => JSON.stringify(stop.body) === JSON.stringify(stops[0].body)), body: stops[0].body }, {
-			first: 'sessions/s1/commands', stops: 3, identical: true, body: { commandId: 'stop-1', stopped: true },
+		assert.deepStrictEqual({ first: requests[1].url, cancel: requests[1].body, stops: stops.length, identical: stops.every(stop => JSON.stringify(stop.body) === JSON.stringify(stops[0].body)), body: stops[0].body }, {
+			first: 'sessions/s1/commands', cancel: { commandId: (requests[1].body as { commandId: string }).commandId, kind: 'cancel', payload: { turnId: 't1' } }, stops: 3, identical: true, body: { commandId: 'stop-1', stopped: true },
 		});
 	});
 
@@ -170,8 +170,17 @@ suite('Cloud Projects data layer', () => {
 	test('commands use kind and payload', async () => {
 		const { client, requests } = createClient(() => json({ status: 'accepted' }));
 		await client.sendSessionMessage('s', 'hi', { commandId: 'c1' });
-		await client.cancelSession('s', { commandId: 'c2' });
-		assert.deepStrictEqual(requests.map(request => request.body), [{ commandId: 'c1', kind: 'send', payload: { text: 'hi' } }, { commandId: 'c2', kind: 'cancel', payload: {} }]);
+		await client.cancelSession('s', { commandId: 'c2', turnId: 't1' });
+		assert.deepStrictEqual(requests.map(request => request.body), [{ commandId: 'c1', kind: 'send', payload: { text: 'hi' } }, { commandId: 'c2', kind: 'cancel', payload: { turnId: 't1' } }]);
+	});
+
+	test('cancel reads the active turn when none is given and sends nothing when there is none', async () => {
+		let activeTurnId: string | null = 't9';
+		const { client, requests } = createClient(request => request.method === 'GET' ? json({ session: { activeTurnId } }) : json({ status: 'accepted' }));
+		await client.cancelSession('s', { commandId: 'c1' });
+		activeTurnId = null;
+		const idle = await client.cancelSession('s', { commandId: 'c2' });
+		assert.deepStrictEqual({ writes: requests.filter(request => request.method !== 'GET').map(request => request.body), idle: idle.status }, { writes: [{ commandId: 'c1', kind: 'cancel', payload: { turnId: 't9' } }], idle: 'no_active_turn' });
 	});
 
 	test('worker sessions are listed through the coordinator filter across paged sessions', async () => {

@@ -9,6 +9,8 @@ export class CloudProjectsApiError extends Error {
 		readonly code: string,
 		readonly status: number | undefined,
 		readonly outcomeUnknown: boolean,
+		/** How long the service asked to wait before another request, from `Retry-After`. */
+		readonly retryAfterMs?: number,
 	) {
 		super(message);
 		this.name = 'CloudProjectsApiError';

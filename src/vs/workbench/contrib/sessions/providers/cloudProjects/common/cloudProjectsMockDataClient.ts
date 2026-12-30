@@ -8,6 +8,7 @@ import {
 	ICloudProjectsDataProvider,
 	ICloudProjectsInboxSettleResult,
 	ICloudProjectsStopOptions,
+	ICloudProjectsCancelOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
 import {
@@ -84,14 +85,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		return { commandId: options?.commandId ?? createCloudProjectsCommandId(), status: 'accepted', sessionId, turnId: `turn-${this._nextId++}` };
 	}
 
-	async startWorker(coordinatorSessionId: string, prompt: string, _repositoryId?: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		const sessionId = `session-worker-${this._nextId++}`;
-		const coordinator = this._sessions.find(session => session.sessionId === coordinatorSessionId);
-		this._sessions.push({ sessionId, projectId: coordinator?.projectId, title: prompt.slice(0, 80), status: 'running', activeTurnId: `turn-${this._nextId++}`, parentSessionId: coordinatorSessionId });
-		return { commandId: options?.commandId ?? createCloudProjectsCommandId(), status: 'accepted', sessionId };
-	}
-
-	async cancelSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
+	async cancelSession(sessionId: string, options?: ICloudProjectsCancelOptions): Promise<ICloudProjectCommandResult> {
 		this._update(this._sessions, session => session.sessionId === sessionId, { activeTurnId: undefined, status: 'cancelled' });
 		return { commandId: options?.commandId ?? createCloudProjectsCommandId(), status: 'accepted', sessionId };
 	}

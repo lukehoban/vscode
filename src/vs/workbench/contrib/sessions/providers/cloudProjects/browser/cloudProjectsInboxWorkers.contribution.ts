@@ -229,11 +229,10 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 		try {
 			await model.refresh();
 			for (; ;) {
-				type Pick = IValueItem<{ view: 'active' | 'archived' } | { start: true } | { worker: ICloudProjectSessionSummary }>;
+				type Pick = IValueItem<{ view: 'active' | 'archived' } | { worker: ICloudProjectSessionSummary }>;
 				const picks: (Pick | IQuickPickSeparator)[] = [
 					{ label: localize('cloudProjects.workers.active', "Active"), description: model.view === 'active' ? localize('cloudProjects.workers.current', "Current") : undefined, value: { view: 'active' } },
 					{ label: localize('cloudProjects.workers.archived', "Archived"), description: model.view === 'archived' ? localize('cloudProjects.workers.current', "Current") : undefined, value: { view: 'archived' } },
-					{ label: localize('cloudProjects.workers.start', "Start Worker…"), value: { start: true } },
 					{ type: 'separator', label: model.loadError ?? (model.workers.length ? undefined : localize('cloudProjects.workers.empty', "No workers.")) },
 				];
 				for (const worker of model.workers) {
@@ -249,11 +248,6 @@ class CloudProjectsInboxWorkersContribution extends Disposable implements IWorkb
 				const value = picked.value;
 				if ('view' in value) {
 					await model.setView(value.view);
-				} else if ('start' in value) {
-					const prompt = await this._quickInputService.input({ prompt: localize('cloudProjects.workers.startPrompt', "What should the worker do?"), ignoreFocusLost: true });
-					if (prompt) {
-						this._report(await model.startWorker(prompt));
-					}
 				} else if (await this._openWorker(project, model, value.worker)) {
 					return;
 				}

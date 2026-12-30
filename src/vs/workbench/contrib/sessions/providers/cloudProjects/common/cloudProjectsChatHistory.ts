@@ -17,6 +17,12 @@ export interface ICloudProjectsPermissionConfirmationData {
 	readonly permissionId: string;
 }
 
+/** Data the Decline button of a question carries back; the other button means the user replies in the input instead. */
+export interface ICloudProjectsQuestionConfirmationData {
+	readonly kind: 'cloudProjectsQuestion';
+	readonly requestId: string;
+}
+
 const inlineImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/u;
 
@@ -100,9 +106,21 @@ export function createCloudProjectsQuestionPart(input: ICloudProjectPendingInput
 		lines.push('', ...input.choices.map(choice => `- ${choice.replace(/\n/gu, ' ')}`));
 	}
 	lines.push('', input.allowFreeform
-		? localize('cloudProjects.chat.answerFreeform', "Reply to answer.")
-		: localize('cloudProjects.chat.answerChoice', "Reply with one of the choices to answer."));
-	return { kind: 'markdownContent', content: createCloudProjectsMarkdown(lines.join('\n')) };
+		? localize('cloudProjects.chat.answerFreeform', "Reply to answer, or decline to answer.")
+		: localize('cloudProjects.chat.answerChoice', "Reply with one of the choices to answer, or decline to answer."));
+	const data: ICloudProjectsQuestionConfirmationData = { kind: 'cloudProjectsQuestion', requestId: input.id };
+	return {
+		kind: 'confirmation',
+		title: localize('cloudProjects.chat.questionTitle', "Question from the coordinator"),
+		message: createCloudProjectsMarkdown(lines.join('\n')),
+		data,
+		buttons: [localize('cloudProjects.chat.decline', "Decline"), localize('cloudProjects.chat.replyInstead', "Reply Instead")],
+	};
+}
+
+export function isCloudProjectsQuestionConfirmationData(value: unknown): value is ICloudProjectsQuestionConfirmationData {
+	return typeof value === 'object' && value !== null && (value as ICloudProjectsQuestionConfirmationData).kind === 'cloudProjectsQuestion'
+		&& typeof (value as ICloudProjectsQuestionConfirmationData).requestId === 'string';
 }
 
 export function createCloudProjectsPermissionPart(permission: ICloudProjectPendingPermission): IChatProgress {
@@ -110,7 +128,9 @@ export function createCloudProjectsPermissionPart(permission: ICloudProjectPendi
 	return {
 		kind: 'confirmation',
 		title: permission.title || localize('cloudProjects.chat.permissionTitle', "Permission requested"),
-		message: createCloudProjectsMarkdown(permission.description ?? ''),
+		message: createCloudProjectsMarkdown(permission.descriptionShortened
+			? `${permission.description ?? ''}\n\n${localize('cloudProjects.chat.permissionShortened', "_This request was shortened, so it can't be allowed here. You can still deny it._")}`
+			: permission.description ?? ''),
 		data,
 		buttons: [localize('cloudProjects.chat.allow', "Allow"), localize('cloudProjects.chat.deny', "Deny")],
 	};

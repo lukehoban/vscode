@@ -23,17 +23,26 @@ export interface ICloudProjectsCommand {
 	readonly payload: Readonly<Record<string, unknown>>;
 }
 
-export type CloudProjectsCommandReceiptStatus = 'accepted' | 'delivered' | 'rejected' | 'unknown';
+/** `notFound` is the service's `command_not_found`: the command never arrived, so resending it is safe. */
+export type CloudProjectsCommandReceiptStatus = 'accepted' | 'delivered' | 'rejected' | 'unknown' | 'notFound';
 
 export interface ICloudProjectsCommandReceipt {
 	readonly commandId: string;
 	readonly status: CloudProjectsCommandReceiptStatus;
 	readonly error?: string;
+	readonly errorCode?: string;
 }
 
 export type CloudProjectsRecoveryAction = 'reconnect' | 'fresh' | 'replacement';
 
 /** The coordinator conversation operations the chat needs. Reads never wake a sandbox; only {@link sendCommand} may. */
+/** The reply to an ensure-ready request. Unknown states count as unavailable; `replaced` means the project's coordinator changed. */
+export interface ICloudProjectsEnsureReady {
+	readonly state: 'ready' | 'recovering' | 'unavailable';
+	readonly retryAfterMs?: number;
+	readonly replaced: boolean;
+}
+
 export interface ICloudProjectsChatBackend {
 	getSnapshot(sessionId: string): Promise<ICloudProjectChatSnapshot | undefined>;
 	getHistoryPage(sessionId: string, cursor: string): Promise<ICloudProjectHistoryPage | undefined>;
@@ -43,7 +52,10 @@ export interface ICloudProjectsChatBackend {
 	runRecovery(sessionId: string, action: CloudProjectsRecoveryAction): Promise<void>;
 	/** Restores an archived session. */
 	restore(sessionId: string): Promise<void>;
+	/** Resolves once the service accepted the command; a refusal, even one reported with HTTP 200, is thrown. */
 	sendCommand(sessionId: string, command: ICloudProjectsCommand): Promise<void>;
+	/** Asks whether the session's coordinator can take commands. Waking a sandbox is the service's decision. */
+	ensureReady(sessionId: string): Promise<ICloudProjectsEnsureReady>;
 	getCommandReceipt(commandId: string): Promise<ICloudProjectsCommandReceipt>;
 	uploadAttachment(contentType: string, data: Uint8Array): Promise<string>;
 }
@@ -64,8 +76,8 @@ function parseSlice(value: unknown): ICloudProjectsHistorySlice {
 	};
 }
 
-const deliveredStatuses = new Set(['delivered', 'consumed', 'applied', 'completed', 'processed']);
-const rejectedStatuses = new Set(['rejected', 'failed', 'refused', 'expired']);
+const deliveredStatuses = new Set(['completed', 'delivered']);
+const rejectedStatuses = new Set(['rejected']);
 
 export function parseCloudProjectsCommandReceipt(commandId: string, value: unknown): ICloudProjectsCommandReceipt {
 	const record = asRecord(value);
@@ -76,6 +88,7 @@ export function parseCloudProjectsCommandReceipt(commandId: string, value: unkno
 		commandId,
 		status: deliveredStatuses.has(status) ? 'delivered' : rejectedStatuses.has(status) ? 'rejected' : status === 'accepted' ? 'accepted' : 'unknown',
 		error: typeof error?.message === 'string' ? error.message : typeof receipt?.error === 'string' ? receipt.error : undefined,
+		errorCode: typeof error?.code === 'string' ? error.code : undefined,
 	};
 }
 
@@ -118,15 +131,29 @@ export class CloudProjectsChatClient implements ICloudProjectsChatBackend {
 	}
 
 	async sendCommand(sessionId: string, command: ICloudProjectsCommand): Promise<void> {
-		await this.api.write(`sessions/${encodeURIComponent(sessionId)}/commands`, { commandId: command.commandId, kind: command.kind, payload: command.payload });
+		const response = await this.api.write<unknown>(`sessions/${encodeURIComponent(sessionId)}/commands`, { commandId: command.commandId, kind: command.kind, payload: command.payload });
+		const receipt = parseCloudProjectsCommandReceipt(command.commandId, response);
+		if (receipt.status === 'rejected') {
+			throw new CloudProjectsApiError(receipt.error ?? '', receipt.errorCode ?? 'rejected', 200, false);
+		}
+	}
+
+	async ensureReady(sessionId: string): Promise<ICloudProjectsEnsureReady> {
+		const record = asRecord(await this.api.write<unknown>(`sessions/${encodeURIComponent(sessionId)}/ensure-ready`, {}, { idField: 'none' }));
+		const state = typeof record?.state === 'string' ? record.state : 'unavailable';
+		return {
+			state: state === 'ready' || state === 'recovering' ? state : 'unavailable',
+			retryAfterMs: typeof record?.retryAfterMs === 'number' && record.retryAfterMs >= 0 ? record.retryAfterMs : undefined,
+			replaced: record?.replaced === true,
+		};
 	}
 
 	async getCommandReceipt(commandId: string): Promise<ICloudProjectsCommandReceipt> {
 		try {
 			return parseCloudProjectsCommandReceipt(commandId, await this.api.get<unknown>(`commands/${encodeURIComponent(commandId)}`));
 		} catch (error) {
-			if (error instanceof CloudProjectsApiError && error.status === 404) {
-				return { commandId, status: 'unknown' };
+			if (error instanceof CloudProjectsApiError && (error.code === 'command_not_found' || error.status === 404)) {
+				return { commandId, status: 'notFound' };
 			}
 			throw error;
 		}
@@ -134,7 +161,7 @@ export class CloudProjectsChatClient implements ICloudProjectsChatBackend {
 
 	async uploadAttachment(contentType: string, data: Uint8Array): Promise<string> {
 		const result = asRecord(await this.api.postRaw<unknown>('attachments', contentType, data));
-		const id = result?.attachmentId ?? result?.id;
+		const id = result?.id ?? result?.attachmentId;
 		if (typeof id !== 'string' || !id) {
 			throw new CloudProjectsApiError('The Cloud Projects attachment response was invalid.', 'invalid_response', undefined, false);
 		}
