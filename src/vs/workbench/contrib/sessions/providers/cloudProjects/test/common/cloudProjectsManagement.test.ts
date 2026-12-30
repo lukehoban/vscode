@@ -6,6 +6,8 @@
 import assert from 'assert';
 import { Codicon } from '../../../../../../../base/common/codicons.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import type { ICloudProject } from '../../common/cloudProjects.js';
+import { getRecentCloudProjects, parseCloudProjectIdList, recordOpenedCloudProject, sortPinnedCloudProjectsFirst, togglePinnedCloudProject } from '../../common/cloudProjectsPins.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
@@ -297,6 +299,40 @@ suite('Cloud Projects coordinator info', () => {
 			held: { hold: { resetAt: 'later' }, projectName: 'held', projectStopped: false },
 			stopped: { hold: undefined, projectName: 'stopped', projectStopped: true },
 			unknown: undefined,
+		});
+	});
+});
+
+suite('Cloud Projects pins and recent projects', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	const project = (projectId: string) => ({ projectId } as ICloudProject);
+
+	test('pinned projects come first in the order they were pinned and unknown stored values are ignored', () => {
+		const projects = ['a', 'b', 'c', 'd'].map(project);
+		assert.deepStrictEqual({
+			sorted: sortPinnedCloudProjectsFirst(projects, ['c', 'gone', 'a']).map(p => p.projectId),
+			toggled: [togglePinnedCloudProject(['a'], 'b'), togglePinnedCloudProject(['a', 'b'], 'a')],
+			parsed: [parseCloudProjectIdList('["a",1,"a","b"]'), parseCloudProjectIdList('nonsense'), parseCloudProjectIdList(undefined)],
+		}, {
+			sorted: ['c', 'a', 'b', 'd'],
+			toggled: [['a', 'b'], ['b']],
+			parsed: [['a', 'b'], [], []],
+		});
+	});
+
+	test('the last ten opened projects are kept, newest first and without repeats', () => {
+		let recent: readonly string[] = [];
+		for (let i = 0; i < 12; i++) {
+			recent = recordOpenedCloudProject(recent, `p${i}`);
+		}
+		recent = recordOpenedCloudProject(recent, 'p5');
+		assert.deepStrictEqual({
+			recent,
+			listed: getRecentCloudProjects(['p5', 'p11'].map(project), recent).map(p => p.projectId),
+		}, {
+			recent: ['p5', 'p11', 'p10', 'p9', 'p8', 'p7', 'p6', 'p4', 'p3', 'p2'],
+			listed: ['p5', 'p11'],
 		});
 	});
 });

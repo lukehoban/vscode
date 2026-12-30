@@ -24,6 +24,7 @@ import { IOpenerService } from '../../../../../platform/opener/common/opener.js'
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { IViewPaneOptions, ViewPane } from '../../../../../workbench/browser/parts/views/viewPane.js';
 import { IViewDescriptorService } from '../../../../../workbench/common/views.js';
+import { getRecentCloudProjects, ICloudProjectsPinState, sortPinnedCloudProjectsFirst } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
@@ -191,6 +192,7 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 		private readonly service: ICloudProjectsService,
 		private readonly retry: () => void,
 		private readonly createProject: () => void,
+		private readonly getPins: () => ICloudProjectsPinState,
 	) { }
 
 	hasChildren(element: Root | CloudProjectsTreeElement): boolean {
@@ -213,7 +215,10 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 						? [...projects, { type: 'message', id: 'shared/unavailable', icon: Codicon.warning, text: localize('cloudProjects.sharedUnavailable', "Shared projects couldn't be loaded."), action: { label: localize('cloudProjects.retry', "Retry"), run: this.retry } }]
 						: projects;
 				}
-				return state.projects.map<IProjectElement>(project => ({ type: 'project', id: `mine/${project.projectId}`, project, shared: false }));
+				if (element.id === 'recent') {
+					return getRecentCloudProjects(state.projects, this.getPins().recent).map<IProjectElement>(project => ({ type: 'project', id: `recent/${project.projectId}`, project, shared: false }));
+				}
+				return sortPinnedCloudProjectsFirst(state.projects, this.getPins().pinned).map<IProjectElement>(project => ({ type: 'project', id: `mine/${project.projectId}`, project, shared: false }));
 			}
 			case 'project': {
 				const details = await this.service.model.getDetails(element.project);
@@ -260,6 +265,9 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 			case 'ready': {
 				const elements: CloudProjectsTreeElement[] = [];
 				if (state.projects.length) {
+					if (getRecentCloudProjects(state.projects, this.getPins().recent).length) {
+						elements.push({ type: 'group', id: 'recent', label: localize('cloudProjects.recent', "Recent"), shared: false });
+					}
 					elements.push({ type: 'group', id: 'mine', label: localize('cloudProjects.myProjects', "My Projects"), shared: false });
 				} else {
 					elements.push({
@@ -311,7 +319,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			treeContainer,
 			new CloudProjectsDelegate(),
 			[new CloudProjectsRenderer()],
-			new CloudProjectsDataSource(this.cloudProjectsService, () => void this.refresh(true), () => void this.actionsService.createProject()),
+			new CloudProjectsDataSource(this.cloudProjectsService, () => void this.refresh(true), () => void this.actionsService.createProject(), () => this.actionsService.getPinState()),
 			{
 				identityProvider: { getId: element => element.id },
 				accessibilityProvider: {
@@ -327,6 +335,7 @@ export class CloudProjectsViewPane extends ViewPane {
 		void tree.setInput(ROOT);
 		this._register(this.cloudProjectsService.model.onDidChange(() => void this._update()));
 		this._register(this.cloudProjectsService.onDidChangeSections(() => void this._update()));
+		this._register(this.actionsService.onDidChangePins(() => void this._update()));
 
 		this._register(this.onDidChangeBodyVisibility(visible => {
 			if (visible) {
@@ -361,6 +370,7 @@ export class CloudProjectsViewPane extends ViewPane {
 				element.action?.run();
 				break;
 			case 'project': {
+				this.actionsService.recordOpened(element.project);
 				if (element.shared) {
 					// A shared project has one conversation, addressed by the project.
 					this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.project.projectId, shared: true });
@@ -393,7 +403,16 @@ export class CloudProjectsViewPane extends ViewPane {
 		const availability = getCloudProjectActionAvailability(this.cloudProjectsService.model.writable, element.shared);
 		const canChange = availability.rename;
 		const action = (id: string, label: string, run: () => Promise<void>, enabled = canChange): IAction => toAction({ id, label, enabled, run });
+		const pinned = this.actionsService.getPinState().pinned.includes(project.projectId);
 		const actions: IAction[] = [
+			...(element.shared ? [] : [
+				toAction({
+					id: 'cloudProjects.pin',
+					label: pinned ? localize('cloudProjects.action.unpin', "Unpin") : localize('cloudProjects.action.pin', "Pin"),
+					run: () => this.actionsService.togglePinned(project),
+				}),
+				new Separator(),
+			]),
 			action('cloudProjects.rename', localize('cloudProjects.action.rename', "Rename…"), () => this.actionsService.renameProject(project)),
 			action('cloudProjects.appearance', localize('cloudProjects.action.appearance', "Change Icon and Color…"), () => this.actionsService.changeAppearance(project)),
 			new Separator(),

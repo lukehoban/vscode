@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Emitter, Event } from '../../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
@@ -17,11 +18,14 @@ import { canEditCloudProjectRepositories, canRemoveCloudProjectRepository, Cloud
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
 import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
 import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { ICloudProjectsPinState, parseCloudProjectIdList, recordOpenedCloudProject, togglePinnedCloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
 
 const MAX_PROJECT_NAME_LENGTH = 100;
+const PINNED_STORAGE_KEY = 'cloudProjects.pinned';
+const RECENT_STORAGE_KEY = 'cloudProjects.recent';
 const CREATE_PLAN_STORAGE_KEY = 'cloudProjects.pendingCreate';
 const colorChoices: readonly string[] = ['#e5534b', '#e0823d', '#c69026', '#57ab5a', '#39c5cf', '#539bf5', '#986ee2', '#e275ad'];
 
@@ -37,6 +41,11 @@ export interface ICloudProjectsActionsService {
 	addRepositories(project: ICloudProject): Promise<void>;
 	/** Removes the given repository, or asks which one to remove when none is given. */
 	removeRepository(project: ICloudProject, repository?: ICloudProjectRepository): Promise<void>;
+	/** The projects pinned and recently opened on this device. */
+	readonly onDidChangePins: Event<void>;
+	getPinState(): ICloudProjectsPinState;
+	togglePinned(project: ICloudProject): void;
+	recordOpened(project: ICloudProject): void;
 }
 
 interface IRepositoryItem extends IQuickPickItem {
@@ -53,6 +62,9 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 
 	private readonly _ui: ICloudProjectsWriteUi;
 
+	private readonly _onDidChangePins = this._register(new Emitter<void>());
+	readonly onDidChangePins = this._onDidChangePins.event;
+
 	constructor(
 		@ICloudProjectsService private readonly cloudProjectsService: ICloudProjectsService,
 		@IQuickInputService private readonly quickInputService: IQuickInputService,
@@ -62,6 +74,26 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 	) {
 		super();
 		this._ui = createCloudProjectsWriteUi(this.dialogService, this.notificationService);
+	}
+
+	getPinState(): ICloudProjectsPinState {
+		return {
+			pinned: parseCloudProjectIdList(this.storageService.get(PINNED_STORAGE_KEY, StorageScope.PROFILE)),
+			recent: parseCloudProjectIdList(this.storageService.get(RECENT_STORAGE_KEY, StorageScope.PROFILE)),
+		};
+	}
+
+	togglePinned(project: ICloudProject): void {
+		this._storeIds(PINNED_STORAGE_KEY, togglePinnedCloudProject(this.getPinState().pinned, project.projectId));
+	}
+
+	recordOpened(project: ICloudProject): void {
+		this._storeIds(RECENT_STORAGE_KEY, recordOpenedCloudProject(this.getPinState().recent, project.projectId));
+	}
+
+	private _storeIds(key: string, ids: readonly string[]): void {
+		this.storageService.store(key, JSON.stringify(ids), StorageScope.PROFILE, StorageTarget.MACHINE);
+		this._onDidChangePins.fire();
 	}
 
 	private get _management(): ICloudProjectsManagement {
