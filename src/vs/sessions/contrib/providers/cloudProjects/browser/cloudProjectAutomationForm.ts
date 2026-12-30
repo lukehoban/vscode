@@ -13,7 +13,7 @@ import { localize } from '../../../../../nls.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation, withCloudProjectScheduleCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { describeCloudProjectCron, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 
 const keepModel = '\u0000keep';
@@ -52,6 +52,9 @@ export class CloudProjectAutomationForm extends Disposable {
 	private readonly _saveButton: Button;
 	private readonly _rowStore = this._register(new DisposableStore());
 	private _eventTriggers: CloudProjectAutomationTrigger[];
+	/** Triggers this client cannot read. They are shown, can be removed, and are otherwise sent back unchanged. */
+	private _otherTriggers: CloudProjectAutomationTrigger[];
+	private readonly _currentEffort: string | undefined;
 	private readonly _eventsContainer: HTMLElement;
 	private readonly _eventsStore = this._register(new DisposableStore());
 	private readonly _modelSection: HTMLElement;
@@ -69,13 +72,15 @@ export class CloudProjectAutomationForm extends Disposable {
 		container: HTMLElement,
 		project: ICloudProject,
 		_automation: ICloudProjectAutomation | undefined,
-		initialPrompt: string | undefined,
+		original: ICloudProjectAutomationOriginal | undefined,
 		private readonly _callbacks: ICloudProjectAutomationFormCallbacks,
 		@IContextViewService private readonly _contextViewService: IContextViewService,
 	) {
 		super();
 		this._eventTriggers = _automation?.triggers.filter(trigger => trigger.kind === 'event') ?? [];
-		this._currentModelId = _automation?.modelId;
+		this._otherTriggers = _automation?.triggers.filter(trigger => trigger.kind === 'other') ?? [];
+		this._currentModelId = original?.modelId ?? _automation?.modelId;
+		this._currentEffort = original?.reasoningEffort;
 
 		this.element = dom.append(container, dom.$('form.cloud-project-automation-form', { novalidate: '' }));
 		this._register(dom.addDisposableListener(this.element, dom.EventType.SUBMIT, event => {
@@ -103,7 +108,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			flexibleMaxHeight: 240,
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
-		this._prompt.value = initialPrompt ?? '';
+		this._prompt.value = original?.prompt ?? '';
 		this._promptError = promptLabel.error;
 
 		const schedulesSection = dom.append(this.element, dom.$('.form-section'));
@@ -227,13 +232,14 @@ export class CloudProjectAutomationForm extends Disposable {
 	private _renderEvents(): void {
 		this._eventsStore.clear();
 		dom.clearNode(this._eventsContainer);
-		for (const trigger of this._eventTriggers) {
+		for (const trigger of [...this._eventTriggers, ...this._otherTriggers]) {
 			const item = dom.append(this._eventsContainer, dom.$('li'));
-			dom.append(item, dom.$('span', undefined, trigger.kind === 'event' ? trigger.event : ''));
+			dom.append(item, dom.$('span', undefined, trigger.kind === 'event' ? trigger.event : localize('cloudProjects.automations.form.otherTrigger', "Other trigger")));
 			const remove = this._eventsStore.add(new Button(item, { ...defaultButtonStyles, secondary: true }));
 			remove.label = localize('cloudProjects.automations.form.removeEvent', "Remove");
 			this._eventsStore.add(remove.onDidClick(() => {
 				this._eventTriggers = this._eventTriggers.filter(candidate => candidate !== trigger);
+				this._otherTriggers = this._otherTriggers.filter(candidate => candidate !== trigger);
 				this._renderEvents();
 				this._schedulePreview();
 			}));
@@ -310,6 +316,7 @@ export class CloudProjectAutomationForm extends Disposable {
 		}
 		select.value = this._currentModelId && models.some(model => model.id === this._currentModelId) ? this._currentModelId : keepModel;
 		const effort = dom.append(this._modelSection, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.effort', "Reasoning effort") }));
+		const currentEffort = this._currentEffort;
 		const refreshEfforts = () => {
 			const efforts = models.find(model => model.id === select.value)?.reasoningEfforts ?? [];
 			dom.clearNode(effort);
@@ -318,6 +325,8 @@ export class CloudProjectAutomationForm extends Disposable {
 				dom.append(effort, dom.$<HTMLOptionElement>('option', { value }, value));
 			}
 			effort.style.display = efforts.length ? '' : 'none';
+			// The current effort is kept while the model supports it; otherwise it goes back to the default.
+			effort.value = currentEffort !== undefined && efforts.includes(currentEffort) && select.value === this._currentModelId ? currentEffort : '';
 		};
 		this._register(dom.addDisposableListener(select, dom.EventType.CHANGE, refreshEfforts));
 		refreshEfforts();
@@ -364,8 +373,9 @@ export class CloudProjectAutomationForm extends Disposable {
 
 	private _collect(): ICloudProjectAutomationInput {
 		const triggers: CloudProjectAutomationTrigger[] = [
-			...this._schedules.map((row): CloudProjectAutomationTrigger => row.trigger?.kind === 'schedule' && row.trigger.cron === row.input.value.trim() ? row.trigger : { kind: 'schedule', cron: row.input.value.trim() }),
+			...this._schedules.map((row): CloudProjectAutomationTrigger => row.trigger?.kind === 'schedule' && row.trigger.cron === row.input.value.trim() ? row.trigger : { kind: 'schedule', cron: row.input.value.trim(), raw: withCloudProjectScheduleCron(row.trigger?.raw, row.input.value.trim()) }),
 			...this._eventTriggers,
+			...this._otherTriggers,
 		];
 		// Nothing is sent for the model unless one was chosen or cleared: the service then keeps what it has.
 		const modelValue = this._modelSelect?.value;
@@ -392,7 +402,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			this._triggerPreview.classList.add('form-error');
 			this._triggerPreview.textContent = errors.triggers;
 		}
-		this._promptError.textContent = errors.prompt ?? '';
+		this._promptError.textContent = errors.prompt ?? errors.record ?? '';
 		this._schedules.forEach(row => this._updateScheduleHint(row, true));
 		if (errors.hasErrors) {
 			const firstInvalid = errors.name ? this._name : errors.prompt ? this._prompt : this._schedules.find((_, index) => errors.cron[index] !== undefined)?.input;

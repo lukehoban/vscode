@@ -23,7 +23,7 @@ import {
 	describeCloudProjectTrigger,
 	getAutomationKey,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
-import { ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
@@ -159,10 +159,11 @@ export class CloudProjectAutomationsView extends Disposable {
 		if (this._readOnly || !this._model.canAuthor) {
 			return;
 		}
-		let prompt: string | undefined;
+		let original: ICloudProjectAutomationOriginal | undefined;
 		if (automation) {
 			try {
-				prompt = (await this._cloudProjectsService.automations.getAutomation(automation.repositoryId, automation.automationId)).prompt;
+				const details = await this._cloudProjectsService.automations.getAutomation(automation.repositoryId, automation.automationId);
+				original = { name: automation.name, triggers: automation.triggers, prompt: details.prompt, modelId: details.modelId, reasoningEffort: details.reasoningEffort };
 			} catch (error) {
 				this._notificationService.error(error instanceof Error ? error.message : String(error));
 				return;
@@ -172,13 +173,13 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._formContainer.style.display = '';
 		this._list.style.display = 'none';
 		dom.clearNode(this._formContainer);
-		this._form.value = this._instantiationService.createInstance(CloudProjectAutomationForm, this._formContainer, this._currentProject, automation, prompt, {
+		this._form.value = this._instantiationService.createInstance(CloudProjectAutomationForm, this._formContainer, this._currentProject, automation, original, {
 			save: async (input: ICloudProjectAutomationInput) => {
 				// After a conflict the list is read again; the next save is then based on the current version while the form keeps what was typed.
 				const current = automation && this._model.state.kind === 'ready'
 					? this._model.state.automations.find(candidate => getAutomationKey(candidate) === getAutomationKey(automation)) ?? automation
 					: undefined;
-				const result = await this._model.save(input, current);
+				const result = await this._model.save(input, current, original);
 				if (result.status === CloudProjectsWriteStatus.Succeeded) {
 					status(localize('cloudProjects.automations.saved', "Automation saved."));
 					this._closeForm();
@@ -243,7 +244,7 @@ export class CloudProjectAutomationsView extends Disposable {
 					this._message(localize('cloudProjects.automations.partial', "Some repositories could not be read, so this list may be incomplete."));
 				}
 				if (!state.executionEnabled) {
-					this._message(localize('cloudProjects.automations.executionOff', "Automations are not running right now, so they cannot be run by hand either."));
+					this._message(localize('cloudProjects.automations.executionOff', "Cloud Projects is not starting runs right now, so automations cannot be run by hand either."));
 				}
 				if (state.proposalsPartial) {
 					this._message(localize('cloudProjects.automations.proposalsPartial', "Some proposals could not be read, so that list may be incomplete."));

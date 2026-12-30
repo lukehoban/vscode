@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-import { validateCloudProjectCron } from './cloudProjectsAutomationsModel.js';
+import { getAutomationKey, validateCloudProjectCron } from './cloudProjectsAutomationsModel.js';
 import { ICloudProjectAutomationAuthoring, ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
 import {
 	ICloudProjectAutomation,
@@ -17,11 +17,13 @@ import {
 	ICloudProjectAutomationRun,
 	ICloudProjectAutomationRunsPage,
 	ICloudProjectAutomationStopResult,
+	ICloudProjectAutomationSelection,
 } from './cloudProjectsAutomationsTypes.js';
 
 interface IMockAutomation {
 	automation: ICloudProjectAutomation;
 	prompt: string;
+	reasoningEffort?: string;
 	runs: ICloudProjectAutomationRun[];
 }
 
@@ -65,8 +67,9 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 				}
 				entry.automation = this._toAutomation(request.definitionId, request.input, entry.automation.generation + 1, entry.automation);
 				entry.prompt = request.input.prompt;
+				entry.reasoningEffort = request.input.modelId === '' ? undefined : request.input.reasoningEffort ?? entry.reasoningEffort;
 			} else {
-				this._automations.push({ automation: this._toAutomation(request.definitionId, request.input, 1), prompt: request.input.prompt, runs: [] });
+				this._automations.push({ automation: this._toAutomation(request.definitionId, request.input, 1), prompt: request.input.prompt, reasoningEffort: request.input.modelId ? request.input.reasoningEffort : undefined, runs: [] });
 			}
 			this._appliedCommands.add(request.commandId);
 		},
@@ -119,9 +122,13 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 		};
 	}
 
+	async getProjectSelection(_projectId: string): Promise<ICloudProjectAutomationSelection> {
+		return { members: new Set(this._automations.map(entry => getAutomationKey(entry.automation))), partial: false, tags: [], includesProjectTag: true };
+	}
+
 	async getAutomation(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails> {
 		const entry = this._find(automationId);
-		return { automation: entry.automation, prompt: entry.prompt, scheduleStartsAt: entry.automation.enabled ? '2025-01-20T09:00:00Z' : undefined, executionEnabled: this.executionEnabled };
+		return { automation: entry.automation, prompt: entry.prompt, modelId: entry.automation.modelId, reasoningEffort: entry.reasoningEffort, scheduleStartsAt: entry.automation.enabled ? '2025-01-20T09:00:00Z' : undefined, executionEnabled: this.executionEnabled };
 	}
 
 	async listRuns(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationRunsPage> {
@@ -170,7 +177,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 			comparisonComplete: true,
 			changes: proposal.isNew
 				? [{ field: 'name', before: '', after: proposal.name }, { field: 'prompt', before: '', after: 'Triage new issues.' }]
-				: [{ field: 'triggers', before: current?.automation.triggers.map(trigger => trigger.kind === 'schedule' ? trigger.cron : trigger.event).join(', ') ?? '', after: '0 9 * * 1-5' }],
+				: [{ field: 'triggers', before: current?.automation.triggers.map(trigger => trigger.kind === 'schedule' ? trigger.cron : trigger.kind === 'event' ? trigger.event : '').join(', ') ?? '', after: '0 9 * * 1-5' }],
 		};
 	}
 
