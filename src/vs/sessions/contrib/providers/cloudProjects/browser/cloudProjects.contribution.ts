@@ -14,13 +14,14 @@ import { IViewContainersRegistry, IViewsRegistry, Extensions as ViewContainerExt
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
-import { ChatViewPaneTarget, IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
+import { IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
 import { getCloudProjectsSharedResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsShared.js';
 import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
 import './cloudProjectInboxWorkers.contribution.js';
 import './cloudProjectSettings.contribution.js';
+import { ACTIVE_GROUP } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import './cloudProjectAutomations.contribution.js';
 import './cloudProjectOverviewLibrary.contribution.js';
@@ -95,7 +96,8 @@ class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchCon
 		super();
 		this._register(cloudProjectsService.onDidRequestOpenSession(request => {
 			// Coordinator and worker conversations share the chat resource; opening one only reads it.
-			void chatWidgetService.openSession(request.shared ? getCloudProjectsSharedResource(request.sessionId) : getCloudProjectsCoordinatorResource(request.sessionId), ChatViewPaneTarget);
+			// The Agents Window has no Chat view, so the conversation opens in a chat editor.
+			void chatWidgetService.openSession(request.shared ? getCloudProjectsSharedResource(request.sessionId) : getCloudProjectsCoordinatorResource(request.sessionId), ACTIVE_GROUP, { pinned: true, title: { fallback: request.project.name } });
 		}));
 	}
 }

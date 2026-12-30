@@ -82,6 +82,8 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 			icon: '$(organization)',
 			canDelegate: false,
 			supportsDelegation: false,
+			// The service picks the model, so sending must not depend on models being available in VS Code.
+			supportsAutoModel: true,
 		}));
 
 		store.add(this._chatSessionsService.registerChatSessionContentProvider(CLOUD_PROJECTS_SHARED_SESSION_TYPE, {
