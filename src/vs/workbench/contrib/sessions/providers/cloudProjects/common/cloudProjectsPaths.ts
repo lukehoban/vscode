@@ -91,6 +91,11 @@ export const cloudProjectsPaths = {
 	stop: (projectId: string) => `projects/${segment(projectId)}/stop`,
 	repositoryAutonomy: (projectId: string, repositoryId: string) => `projects/${segment(projectId)}/repositories/${segment(repositoryId)}/autonomy`,
 	accountSettings: () => 'settings',
+	systemAgents: (projectId: string) => `projects/${segment(projectId)}/system-agents`,
+	systemAgent: (projectId: string, role: string) => `projects/${segment(projectId)}/system-agents/${segment(role)}`,
+	systemAgentRestore: (projectId: string, role: string) => `projects/${segment(projectId)}/system-agents/${segment(role)}/restore`,
+	connectors: () => 'connectors',
+	connectorConnection: (name: string) => `connectors/${segment(name)}/connection`,
 
 	// Account
 	userGrant: () => 'user/grant',
