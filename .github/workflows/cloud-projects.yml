@@ -33,7 +33,7 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
       - name: Install native dependencies
-        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
+        run: sudo apt-get update -y && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbfile-dev libkrb5-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -62,7 +62,7 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
       - name: Install native dependencies
-        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
+        run: sudo apt-get update -y && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbfile-dev libkrb5-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -89,7 +89,7 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
       - name: Install native dependencies
-        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
+        run: sudo apt-get update -y && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbfile-dev libkrb5-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -147,6 +147,8 @@ jobs:
         run: pnpm exec npm-run-all2 -l 'electron x64'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Configure Electron sandbox
+        run: sudo chown root .build/electron/chrome-sandbox && sudo chmod 4755 .build/electron/chrome-sandbox
       - name: Transpile sources
         run: pnpm run transpile-client
       - name: Run Cloud Projects unit tests
