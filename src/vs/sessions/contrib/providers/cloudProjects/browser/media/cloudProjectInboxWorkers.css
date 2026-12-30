@@ -47,6 +47,14 @@
 	gap: 8px;
 }
 
+.cloud-project-inbox .cp-header-actions .monaco-button,
+.cloud-project-workers .cp-header-actions .monaco-button {
+	width: auto;
+	flex: none;
+	padding: 3px 10px;
+	white-space: nowrap;
+}
+
 .cloud-project-inbox .cp-select {
 	display: flex;
 	align-items: center;

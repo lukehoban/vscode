@@ -22,7 +22,7 @@ import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions
 import { sanitizeCloudProjectsText, sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsLibraryModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { filterCloudProjectArtifacts, getCloudProjectArtifactKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
-import { CloudProjectArtifactPresentation, ICloudProjectArtifact, ICloudProjectArtifactContent } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
+import { CloudProjectArtifactPresentation, describeCloudProjectArtifactNotSaved, ICloudProjectArtifact, ICloudProjectArtifactContent } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { appendIcon, canRetryListStatus, formatBytes, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
@@ -188,13 +188,11 @@ export class CloudProjectLibraryView extends Disposable {
 		const kind = getCloudProjectArtifactKind(artifact);
 		let stateText: string | undefined;
 		if (artifact.state === 'missing') {
-			const reason = artifact.reason ? singleLine(sanitizeCloudProjectsText(artifact.reason)) : undefined;
-			const limit = artifact.maxBytes !== undefined ? localize('cloudProjects.library.limit', "limit {0}", formatBytes(artifact.maxBytes)) : undefined;
-			stateText = [localize('cloudProjects.library.notSaved', "Not saved"), reason, limit].filter(Boolean).join(' · ');
+			stateText = describeCloudProjectArtifactNotSaved(artifact.reason, artifact.maxBytes !== undefined ? formatBytes(artifact.maxBytes) : undefined);
 		} else if (artifact.state === 'reported') {
 			stateText = localize('cloudProjects.library.reported', "Reported");
 		}
-		const details = [kind, artifact.size !== undefined ? formatBytes(artifact.size) : undefined, relativeTime(artifact.updatedAt ?? artifact.createdAt), artifact.sessionId ? localize('cloudProjects.library.fromSession', "From session {0}", singleLine(sanitizeCloudProjectsText(artifact.sessionId))) : undefined, stateText].filter((part): part is string => !!part);
+		const details = [kind, artifact.size !== undefined ? formatBytes(artifact.size) : undefined, relativeTime(artifact.updatedAt ?? artifact.createdAt), stateText].filter((part): part is string => !!part);
 
 		const item = dom.append(list, dom.$('li.cloud-project-row'));
 		const row = dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' }));

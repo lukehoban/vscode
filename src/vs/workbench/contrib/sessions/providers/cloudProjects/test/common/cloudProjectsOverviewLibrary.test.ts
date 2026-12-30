@@ -16,6 +16,7 @@ import {
 	CLOUD_PROJECTS_MAX_ARTIFACT_BYTES,
 	classifyCloudProjectArtifact,
 	describeCloudProjectOutputSource,
+	describeCloudProjectArtifactNotSaved,
 	CloudProjectArtifactPresentation,
 	createCloudProjectArtifactContent,
 	ICloudProjectOutput,
@@ -26,6 +27,7 @@ import {
 	parseCloudProjectDigest,
 	parseCloudProjectOutputsPage,
 } from '../../common/cloudProjectsOverviewTypes.js';
+import { shouldOpenCloudProjectsTreeElement } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsListStatus } from '../../common/cloudProjectsPagedModel.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
 
@@ -179,6 +181,25 @@ suite('Cloud Projects overview and library', () => {
 			const a = parseCloudProjectDigest({ since: '1', until: '2', observedAt: 'x', changes: { a: 1 } });
 			const b = parseCloudProjectDigest({ since: '3', until: '4', observedAt: 'y', changes: { a: 1 } });
 			assert.deepStrictEqual([a.fingerprint === b.fingerprint, a.fingerprint === parseCloudProjectDigest({ since: '3', changes: { a: 2 } }).fingerprint], [true, false]);
+		});
+
+		test('a file that was not saved is explained in a sentence, never by its reason code', () => {
+			assert.deepStrictEqual([
+				describeCloudProjectArtifactNotSaved('too_large', '8.0 MB'),
+				describeCloudProjectArtifactNotSaved('tooLarge'),
+				describeCloudProjectArtifactNotSaved('something_new', '8.0 MB'),
+				describeCloudProjectArtifactNotSaved(undefined),
+			], ['Not saved because it is larger than 8.0 MB.', 'Not saved because it is too large.', 'Not saved.', 'Not saved.']);
+		});
+
+		test('a double-click does not open a section twice, but still opens other rows', () => {
+			assert.deepStrictEqual([
+				shouldOpenCloudProjectsTreeElement('section', 'click'),
+				shouldOpenCloudProjectsTreeElement('section', 'dblclick'),
+				shouldOpenCloudProjectsTreeElement('inbox', 'dblclick'),
+				shouldOpenCloudProjectsTreeElement('project', 'dblclick'),
+				shouldOpenCloudProjectsTreeElement('section', undefined),
+			], [true, false, false, true, true]);
 		});
 
 		test('versions compare by etag ignoring quotes and weak markers', () => {

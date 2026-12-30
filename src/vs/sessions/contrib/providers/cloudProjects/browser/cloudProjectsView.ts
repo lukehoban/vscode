@@ -30,7 +30,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { CloudProjectRowActionId, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { describeCloudProjectWorkerStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
-import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition, describeCloudProjectsRefusal } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
+import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition, describeCloudProjectsRefusal, shouldOpenCloudProjectsTreeElement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 
 export const CLOUD_PROJECTS_VIEW_ID = 'sessions.cloudProjects.view';
@@ -334,7 +334,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			},
 		));
 
-		this._register(tree.onDidOpen(e => e.element && this._open(e.element)));
+		this._register(tree.onDidOpen(e => e.element && shouldOpenCloudProjectsTreeElement(e.element.type, e.browserEvent?.type) && this._open(e.element)));
 		this._register(tree.onContextMenu(e => this._showContextMenu(e)));
 		void tree.setInput(ROOT);
 		this._register(this.cloudProjectsService.model.onDidChange(() => void this._update()));

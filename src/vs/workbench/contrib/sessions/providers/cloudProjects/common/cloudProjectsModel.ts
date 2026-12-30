@@ -230,3 +230,11 @@ export class CloudProjectsModel extends Disposable {
 		this._onDidChange.fire();
 	}
 }
+
+/**
+ * Whether opening a project tree row should act. A double-click raises a second open after the first click already opened a
+ * section, and a section opened twice closes again, so it is ignored for the rows that open a section.
+ */
+export function shouldOpenCloudProjectsTreeElement(elementType: string, eventType: string | undefined): boolean {
+	return !(eventType === 'dblclick' && (elementType === 'section' || elementType === 'inbox'));
+}
