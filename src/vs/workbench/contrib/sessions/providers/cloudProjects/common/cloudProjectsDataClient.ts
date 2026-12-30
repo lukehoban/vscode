@@ -48,6 +48,7 @@ import {
 	parseCloudProjectsUserGrant,
 	parseCloudProjectWorkerLimit,
 } from './cloudProjectsDataModels.js';
+import { ICloudProjectConnector, ICloudProjectConnectorChange, ICloudProjectSystemAgents, parseCloudProjectConnectorChange, parseCloudProjectConnectors, parseCloudProjectSystemAgents } from './cloudProjectsAgentsConnectorsModels.js';
 import { cloudProjectsPaths, ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 
 /**
@@ -171,6 +172,16 @@ export interface ICloudProjectsDataProvider {
 	/** Enables exactly these environments. A changed generation is a conflict (409). There is no command identifier. */
 	setEnabledEnvironments(ids: readonly string[], expectedGeneration: number): Promise<void>;
 	listCopilotModels(): Promise<readonly ICloudProjectsModel[]>;
+
+	// Built-in agents and connectors
+	listSystemAgents(projectId: string): Promise<ICloudProjectSystemAgents>;
+	/** Changes the instructions or whether the agent is on. A stale revision is refused with a conflict. */
+	saveSystemAgent(projectId: string, role: string, change: { readonly prompt: string } | { readonly enabled: boolean }, options: { readonly revisionId: string }): Promise<void>;
+	restoreSystemAgent(projectId: string, role: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
+	listConnectors(): Promise<readonly ICloudProjectConnector[]>;
+	/** The answer can carry the address where the person must give consent. */
+	connectConnector(name: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectConnectorChange>;
+	disconnectConnector(name: string, options?: ICloudProjectsWriteRequestOptions): Promise<void>;
 }
 
 /** Delays, in milliseconds, between re-reads of an inbox item after an answer was accepted but not yet applied. */
@@ -455,6 +466,35 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 			needsYouCap: settings.needsYouCap,
 		}, { method: 'PUT' });
 	}
+
+	//#region Built-in agents and connectors
+
+	async listSystemAgents(projectId: string): Promise<ICloudProjectSystemAgents> {
+		return parseCloudProjectSystemAgents(await this._api.get<unknown>(cloudProjectsPaths.systemAgents(projectId)));
+	}
+
+	// These writes are not resent on their own: the person decides after an unconfirmed outcome.
+	async saveSystemAgent(projectId: string, role: string, change: { readonly prompt: string } | { readonly enabled: boolean }, options: { readonly revisionId: string }): Promise<void> {
+		await this._api.write(cloudProjectsPaths.systemAgent(projectId, role), { ...change, revisionId: options.revisionId }, { method: 'PUT', idField: 'none', retries: 0 });
+	}
+
+	async restoreSystemAgent(projectId: string, role: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
+		await this._api.write(cloudProjectsPaths.systemAgentRestore(projectId, role), { commandId: this._commandId(options) }, { retries: 0 });
+	}
+
+	async listConnectors(): Promise<readonly ICloudProjectConnector[]> {
+		return parseCloudProjectConnectors(await this._api.get<unknown>(cloudProjectsPaths.connectors()));
+	}
+
+	async connectConnector(name: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectConnectorChange> {
+		return parseCloudProjectConnectorChange(await this._api.write<unknown>(cloudProjectsPaths.connectorConnection(name), { commandId: this._commandId(options) }, { method: 'PUT', retries: 0 }));
+	}
+
+	async disconnectConnector(name: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
+		await this._api.write(cloudProjectsPaths.connectorConnection(name), { commandId: this._commandId(options) }, { method: 'DELETE', retries: 0 });
+	}
+
+	//#endregion
 
 	private async _put(path: string, body: Readonly<Record<string, unknown>>, options: ICloudProjectsVersionedWriteOptions | undefined): Promise<void> {
 		await this._api.write(path, { commandId: this._commandId(options), ...body }, { method: 'PUT', headers: versionHeaders(options) });

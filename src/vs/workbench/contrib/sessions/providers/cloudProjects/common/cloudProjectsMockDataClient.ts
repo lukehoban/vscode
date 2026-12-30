@@ -14,6 +14,7 @@ import {
 	ICloudProjectsStopOptions,
 	ICloudProjectsWriteRequestOptions,
 } from './cloudProjectsDataClient.js';
+import { ICloudProjectConnector, ICloudProjectConnectorChange, ICloudProjectSystemAgent, ICloudProjectSystemAgents } from './cloudProjectsAgentsConnectorsModels.js';
 import {
 	filterCoordinatorWorkers,
 	ICloudProjectCommandResult,
@@ -262,6 +263,51 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 		this._enabledEnvironments = [...ids];
 		this._environmentsGeneration++;
 	}
+
+	//#region Built-in agents and connectors
+
+	private _agents: ICloudProjectSystemAgent[] = [
+		{ role: 'reviewer', name: 'Reviewer', description: 'Reviews changes before they merge.', enabled: true, prompt: 'Review changes for correctness and clarity.', customized: false, revisionId: 'a1' },
+		{ role: 'triage', name: 'Triage', description: 'Sorts new work for the project.', enabled: false, prompt: 'Sort new work by urgency.', customized: true, revisionId: 'b1' },
+	];
+	private _connectors: ICloudProjectConnector[] = [
+		{ name: 'chat', displayName: 'Team chat', description: 'Post updates to a chat workspace.', connected: false },
+		{ name: 'tracker', displayName: 'Issue tracker', description: 'Link work to tracked issues.', connected: true },
+	];
+
+	async listSystemAgents(_projectId: string): Promise<ICloudProjectSystemAgents> {
+		return { agents: this._agents.map(agent => ({ ...agent })), maxPromptBytes: 24000 };
+	}
+
+	async saveSystemAgent(_projectId: string, role: string, change: { readonly prompt: string } | { readonly enabled: boolean }, options: { readonly revisionId: string }): Promise<void> {
+		const index = this._agents.findIndex(agent => agent.role === role);
+		if (index < 0) {
+			throw new CloudProjectsApiError('Not found', 'not_found', 404, false);
+		}
+		if (this._agents[index].revisionId !== options.revisionId) {
+			throw new CloudProjectsApiError('The agent changed.', 'revision_conflict', 409, false);
+		}
+		this._agents[index] = { ...this._agents[index], ...change, ...(typeof (change as { prompt?: string }).prompt === 'string' ? { customized: true } : {}), revisionId: `${this._agents[index].revisionId}'` };
+	}
+
+	async restoreSystemAgent(_projectId: string, role: string): Promise<void> {
+		this._agents = this._agents.map(agent => agent.role === role ? { ...agent, prompt: 'The default instructions.', customized: false, revisionId: `${agent.revisionId}'` } : agent);
+	}
+
+	async listConnectors(): Promise<readonly ICloudProjectConnector[]> {
+		return this._connectors.map(connector => ({ ...connector }));
+	}
+
+	async connectConnector(name: string): Promise<ICloudProjectConnectorChange> {
+		this._connectors = this._connectors.map(connector => connector.name === name ? { ...connector, connected: true } : connector);
+		return { consentUrl: `https://example.com/consent/${encodeURIComponent(name)}` };
+	}
+
+	async disconnectConnector(name: string): Promise<void> {
+		this._connectors = this._connectors.map(connector => connector.name === name ? { ...connector, connected: false } : connector);
+	}
+
+	//#endregion
 
 	async listCopilotModels(): Promise<readonly ICloudProjectsModel[]> {
 		return [{ modelId: 'model-default', name: 'Default model' }, { modelId: 'model-fast', name: 'Fast model' }];
