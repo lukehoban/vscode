@@ -200,6 +200,51 @@ export function describeCloudProjectOutputAction(action: string): string {
 	return verb ? verb.charAt(0).toUpperCase() + verb.slice(1) : action;
 }
 
+function describeKind(kind: string, plural: boolean): string {
+	switch (kind.toLowerCase().replace(/[_\s-]/gu, '')) {
+		case 'pullrequest': return plural ? localize('cloudProjects.kind.pullRequests', "Pull requests") : localize('cloudProjects.kind.pullRequest', "Pull request");
+		case 'issue': return plural ? localize('cloudProjects.kind.issues', "Issues") : localize('cloudProjects.kind.issue', "Issue");
+		case 'commit': return plural ? localize('cloudProjects.kind.commits', "Commits") : localize('cloudProjects.kind.commit', "Commit");
+		case 'review': return plural ? localize('cloudProjects.kind.reviews', "Reviews") : localize('cloudProjects.kind.review', "Review");
+		case 'comment': return plural ? localize('cloudProjects.kind.comments', "Comments") : localize('cloudProjects.kind.comment', "Comment");
+		case 'worker': return plural ? localize('cloudProjects.kind.workers', "Workers") : localize('cloudProjects.kind.worker', "Worker");
+		default: {
+			// An unknown kind is split into words, so a name such as "designDoc" reads as "Design doc".
+			const words = kind.replace(/([a-z\d])([A-Z])/gu, '$1 $2').replace(/[_-]+/gu, ' ').trim().toLowerCase();
+			return words ? words.charAt(0).toUpperCase() + words.slice(1) : localize('cloudProjects.kind.other', "Other");
+		}
+	}
+}
+
+/** One line of the counts: what was counted and how many, such as "Pull requests opened: 3". */
+export function describeCloudProjectCount(entry: { readonly kind: string; readonly action: string; readonly outputs: number }): string {
+	const action = getKnownActionVerb(entry.action) ?? (entry.action === 'unknown' ? undefined : entry.action);
+	const noun = describeKind(entry.kind === 'unknown' ? '' : entry.kind, entry.outputs !== 1);
+	return localize('cloudProjects.overview.countEntry', "{0}: {1}", action ? localize('cloudProjects.overview.countKindAction', "{0} {1}", noun, action) : noun, entry.outputs);
+}
+
+/** The lines of the counts. When the parts do not reach the total, the rest is listed as other outputs. */
+export function getCloudProjectCountLines(counts: Pick<ICloudProjectOutputCounts, 'total' | 'byKindAction'>): readonly string[] {
+	const lines = counts.byKindAction.map(describeCloudProjectCount);
+	const listed = counts.byKindAction.reduce((sum, entry) => sum + entry.outputs, 0);
+	if (counts.total !== undefined && counts.total > listed) {
+		lines.push(localize('cloudProjects.overview.countOther', "Other outputs: {0}", counts.total - listed));
+	}
+	return lines;
+}
+
+/** The text of a link: its title, else "Pull request #42" or "Issue #7" from the address, else the address. */
+export function getCloudProjectLinkLabel(url: string, linkTitle?: string): string {
+	if (linkTitle) {
+		return linkTitle;
+	}
+	const match = /\/(?<type>pull|issues)\/(?<number>\d+)/u.exec(url);
+	if (!match?.groups) {
+		return url;
+	}
+	return match.groups.type === 'pull' ? localize('cloudProjects.link.pullRequest', "Pull request #{0}", match.groups.number) : localize('cloudProjects.link.issue', "Issue #{0}", match.groups.number);
+}
+
 /** A readable label for an output that has no title, such as "Pull request #18 opened". */
 function describeOutput(kind: string, action: string | undefined, url: string | undefined): string {
 	const number = url ? /\/(?:pull|issues)\/(?<number>\d+)/.exec(url)?.groups?.number : undefined;

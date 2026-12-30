@@ -24,7 +24,7 @@ import {
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
-import { describeCloudProjectOutputAction, getCloudProjectChartDays, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
+import { getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { appendIcon, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
@@ -289,7 +289,7 @@ export class CloudProjectOverviewView extends Disposable {
 		// Opening shows the conversation only; the sandbox starts when the user sends input.
 		this._renderStore.add(dom.addDisposableListener(content, dom.EventType.CLICK, () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: session.sessionId })));
 		for (const link of session.linkedItems) {
-			this._renderLink(item, `link:${session.sessionId}:${link.url}`, singleLine(link.title ?? link.url), link.url);
+			this._renderLink(item, `link:${session.sessionId}:${link.url}`, singleLine(getCloudProjectLinkLabel(link.url, link.title)), link.url);
 		}
 	}
 
@@ -318,7 +318,7 @@ export class CloudProjectOverviewView extends Disposable {
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, when));
 		}
 		for (const link of output.links) {
-			this._renderLink(item, `output:${output.id}:${link.url}`, singleLine(link.title ?? link.url), link.url);
+			this._renderLink(item, `output:${output.id}:${link.url}`, singleLine(getCloudProjectLinkLabel(link.url, link.title)), link.url);
 		}
 		if (output.sessionId) {
 			const sessionId = output.sessionId;
@@ -352,10 +352,11 @@ export class CloudProjectOverviewView extends Disposable {
 			: localize('cloudProjects.overview.countsTotal', "{0} outputs", counts.total ?? 0);
 		dom.append(section, dom.$('.cloud-project-counts-total', undefined, summary));
 		this._renderBars(section, counts);
-		if (counts.byKindAction.length > 0) {
+		const lines = getCloudProjectCountLines(counts);
+		if (lines.length > 0) {
 			const list = dom.append(section, dom.$('ul.cloud-project-list'));
-			for (const entry of counts.byKindAction) {
-				dom.append(list, dom.$('li.cloud-project-row', undefined, localize('cloudProjects.overview.countEntry', "{0} {1}: {2}", singleLine(entry.kind), singleLine(describeCloudProjectOutputAction(entry.action)), entry.outputs)));
+			for (const line of lines) {
+				dom.append(list, dom.$('li.cloud-project-row', undefined, singleLine(line)));
 			}
 		}
 	}

@@ -14,7 +14,7 @@ import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, g
 import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
 import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
-import { describeCloudProjectOutputAction, getCloudProjectChartDays, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
+import { describeCloudProjectOutputAction, getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
 
 const testProject: ICloudProject = {
 	projectId: 'project-1', name: 'Aster', createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-01T00:00:00Z',
@@ -194,5 +194,37 @@ suite('Cloud Projects wording and chart', () => {
 			Date.now = realNow;
 			model.dispose();
 		}
+	});
+
+	test('counts use readable kinds and plurals, and the parts add up to the total', () => {
+		assert.deepStrictEqual(getCloudProjectCountLines({
+			total: 6,
+			byKindAction: [
+				{ kind: 'pullRequest', action: 'opened', outputs: 1 },
+				{ kind: 'pull_request', action: 'merged', outputs: 2 },
+				{ kind: 'designDoc', action: 'shipped', outputs: 1 },
+			],
+		}), ['Pull request opened: 1', 'Pull requests merged: 2', 'Design doc shipped: 1', 'Other outputs: 2']);
+		assert.deepStrictEqual(getCloudProjectCountLines({ total: 1, byKindAction: [{ kind: 'unknown', action: 'unknown', outputs: 1 }] }), ['Other: 1']);
+	});
+
+	test('a link without a title reads as the item, not as an address', () => {
+		assert.deepStrictEqual([
+			getCloudProjectLinkLabel('https://github.com/octo/aster-editor/pull/42'),
+			getCloudProjectLinkLabel('https://github.com/octo/aster-editor/issues/7'),
+			getCloudProjectLinkLabel('https://github.com/octo/aster-editor/pull/42', 'Improve it'),
+			getCloudProjectLinkLabel('https://github.com/octo'),
+		], ['Pull request #42', 'Issue #7', 'Improve it', 'https://github.com/octo']);
+	});
+
+	test('the sample data is dated relative to the injected clock', async () => {
+		const now = Date.parse('2030-06-01T12:00:00Z');
+		const mock = new CloudProjectOverviewMock(() => now);
+		const page = await mock.listOutputs('p');
+		const files = await mock.listArtifacts('p');
+		assert.deepStrictEqual([page.items.map(item => item.createdAt), files.items.map(file => file.createdAt)], [
+			['2030-06-01T11:10:00.000Z', '2030-06-01T11:20:00.000Z', '2030-06-01T11:30:00.000Z'],
+			['2030-06-01T11:30:00.000Z', '2030-06-01T11:35:00.000Z', '2030-06-01T11:40:00.000Z', '2030-06-01T11:45:00.000Z'],
+		]);
 	});
 });

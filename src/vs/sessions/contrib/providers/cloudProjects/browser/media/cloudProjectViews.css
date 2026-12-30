@@ -106,6 +106,18 @@
 	gap: 8px;
 }
 
+.cloud-project-view .cloud-project-link-button {
+	line-height: inherit;
+	white-space: nowrap;
+}
+
+/* A row without a button (an output) takes the same box, so its text and links line up with the rows of the Activity. */
+.cloud-project-view .cloud-project-row > .cloud-project-row-text {
+	flex: 1;
+	padding: 4px 8px;
+	border: 1px solid transparent;
+}
+
 .cloud-project-view .cloud-project-row-button {
 	flex: 1;
 	display: flex;
