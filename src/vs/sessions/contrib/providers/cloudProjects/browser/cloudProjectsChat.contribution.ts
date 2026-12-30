@@ -4,3 +4,4 @@
  *--------------------------------------------------------------------------------------------*/
 
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsChat.contribution.js';
+import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsSharedChat.contribution.js';

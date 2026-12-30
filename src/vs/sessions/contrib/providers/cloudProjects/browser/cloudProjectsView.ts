@@ -27,7 +27,7 @@ import { IViewDescriptorService } from '../../../../../workbench/common/views.js
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
-import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
+import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 
 export const CLOUD_PROJECTS_VIEW_ID = 'sessions.cloudProjects.view';
@@ -247,6 +247,8 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 				return [{ type: 'message', id: 'loading', icon: ThemeIcon.modify(Codicon.loading, 'spin'), text: localize('cloudProjects.loading', "Loading projects…") }];
 			case 'signedOut':
 				return [{ type: 'message', id: 'signedOut', icon: Codicon.account, text: localize('cloudProjects.signedOut', "Sign in to GitHub in VS Code to use Cloud Projects."), action: retryAction }];
+			case 'reauthorize':
+				return [{ type: 'message', id: 'reauthorize', icon: Codicon.lock, text: localize('cloudProjects.reauthorize', "Your GitHub authorization for Cloud Projects must be renewed. Sign in again, then retry."), action: retryAction }];
 			case 'notAuthorized':
 				return [{ type: 'message', id: 'notAuthorized', icon: Codicon.lock, text: localize('cloudProjects.notAuthorizedOrExpired', "Your sign-in expired or your account isn't authorized for Cloud Projects."), action: retryAction }];
 			case 'error':
@@ -354,6 +356,11 @@ export class CloudProjectsViewPane extends ViewPane {
 				element.action?.run();
 				break;
 			case 'project': {
+				if (element.shared) {
+					// A shared project has one conversation, addressed by the project.
+					this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.project.projectId, shared: true });
+					break;
+				}
 				const coordinatorSessionId = element.project.coordinator?.sessionId;
 				if (coordinatorSessionId) {
 					this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: coordinatorSessionId });
@@ -378,7 +385,8 @@ export class CloudProjectsViewPane extends ViewPane {
 			return;
 		}
 		const project = element.project;
-		const canChange = !element.shared && this.cloudProjectsService.model.writable;
+		const availability = getCloudProjectActionAvailability(this.cloudProjectsService.model.writable, element.shared);
+		const canChange = availability.rename;
 		const action = (id: string, label: string, run: () => Promise<void>, enabled = canChange): IAction => toAction({ id, label, enabled, run });
 		const actions: IAction[] = [
 			action('cloudProjects.rename', localize('cloudProjects.action.rename', "Rename…"), () => this.actionsService.renameProject(project)),
@@ -387,7 +395,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			action('cloudProjects.addRepositories', localize('cloudProjects.action.addRepositories', "Add Repositories…"), () => this.actionsService.addRepositories(project)),
 			action('cloudProjects.removeRepository', localize('cloudProjects.action.removeRepository', "Remove Repository…"), () => this.actionsService.removeRepository(project), canChange && canRemoveCloudProjectRepository(project)),
 			new Separator(),
-			action('cloudProjects.delete', localize('cloudProjects.action.delete', "Delete…"), () => this.actionsService.deleteProject(project)),
+			action('cloudProjects.delete', localize('cloudProjects.action.delete', "Delete…"), () => this.actionsService.deleteProject(project), availability.delete),
 		];
 		this.contextMenuService.showContextMenu({ getAnchor: () => e.anchor, getActions: () => actions });
 	}

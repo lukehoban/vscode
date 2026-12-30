@@ -238,7 +238,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	//#region Account
 
 	async getUserGrant(): Promise<ICloudProjectsUserGrant> {
-		return { granted: true, scopes: ['repo'] };
+		return { state: 'authenticated', granted: true, scopes: ['repo'] };
 	}
 
 	async listEnvironments(): Promise<ICloudProjectsEnvironments> {

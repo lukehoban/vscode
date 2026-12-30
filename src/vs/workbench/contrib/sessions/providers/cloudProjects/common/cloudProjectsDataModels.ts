@@ -682,6 +682,8 @@ export interface ICloudProjectsAccountSettings {
 }
 
 export interface ICloudProjectsUserGrant {
+	/** `authenticated`, `none` or `reauthorization_required`; other values are kept and treated as not granted. */
+	readonly state: string;
 	readonly granted: boolean;
 	readonly scopes: readonly string[];
 }
@@ -789,7 +791,8 @@ export function parseCloudProjectsAccountSettings(value: unknown): ICloudProject
 
 export function parseCloudProjectsUserGrant(value: unknown): ICloudProjectsUserGrant {
 	const record = asRecord(value);
-	return { granted: bool(record?.granted) ?? false, scopes: stringList(record?.scopes) };
+	const state = asString(record?.state) ?? (bool(record?.granted) ? 'authenticated' : 'none');
+	return { state, granted: state === 'authenticated', scopes: stringList(record?.scopes) };
 }
 
 export function parseCloudProjectsEnvironments(value: unknown): ICloudProjectsEnvironments {

@@ -40,6 +40,8 @@ export interface ICloudProjectSection {
 export interface ICloudProjectSessionOpenRequest {
 	readonly project: ICloudProject;
 	readonly sessionId: string;
+	/** Whether the session is the conversation of a project shared with the user, in which case `sessionId` is the project. */
+	readonly shared?: boolean;
 }
 
 export const ICloudProjectsService = createDecorator<ICloudProjectsService>('cloudProjectsService');

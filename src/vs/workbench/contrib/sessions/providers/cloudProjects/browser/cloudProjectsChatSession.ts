@@ -137,6 +137,17 @@ export function describeFailure(failure: CloudProjectsSendFailure): string {
  * surface. Opening it only reads: the transcript is fetched and, while the
  * coordinator works, polled; nothing here starts a sandbox until the user sends.
  */
+function getClosedMessage(reason: 'ended' | 'repositoriesChanged' | 'readOnly'): string {
+	switch (reason) {
+		case 'ended':
+			return localize('cloudProjects.chat.status.closedEnded', "This conversation has ended.");
+		case 'repositoriesChanged':
+			return localize('cloudProjects.chat.status.closedRepositoriesChanged', "This conversation closed because the project's repositories changed.");
+		default:
+			return localize('cloudProjects.chat.status.readOnly', "You can read this conversation but not send messages to it.");
+	}
+}
+
 export class CloudProjectsCoordinatorChatSession extends Disposable implements IChatSession {
 
 	private readonly _onWillDispose = this._register(new Emitter<void>());
@@ -451,6 +462,8 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 					message: localize('cloudProjects.chat.status.archived', "This conversation is archived. Restore it to send a message."),
 					action: { label: localize('cloudProjects.chat.restore', "Restore"), run: () => this._restore() },
 				};
+			case 'closed':
+				return { kind: 'live', message: getClosedMessage(state.reason) };
 			case 'connecting':
 				return { kind: 'live', isLoading: true, message: localize('cloudProjects.chat.status.connecting', "The coordinator is starting. Messages are held until it is ready.") };
 			case 'notStarted':

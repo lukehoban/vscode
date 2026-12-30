@@ -9,7 +9,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../ba
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
-import { canRemoveCloudProjectRepository, CloudProjectAutonomy, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
+import { CloudProjectAutonomy, canRemoveCloudProjectRepository, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
 import { CloudProjectCondition, CloudProjectsModel, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, runCloudProjectsWrite, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
@@ -34,7 +34,7 @@ suite('Cloud Projects project management', () => {
 		const fetcher: CloudProjectsFetch = async input => {
 			requests.push(String(input));
 			return String(input).endsWith('/multiplayer/projects')
-				? json({ projects: [project('shared-1')] })
+				? json({ projects: [{ id: 'shared-1', name: 'Shared', owner: { id: 1, login: 'ann' }, repositories: [], createdAt: '2025-01-01T00:00:00Z' }] })
 				: json({ writable: false, projects: [project('mine-1'), project('hidden', { orchestrator: true })] });
 		};
 		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
@@ -61,25 +61,29 @@ suite('Cloud Projects project management', () => {
 			sent.push({
 				method: init?.method,
 				path: new URL(String(input)).pathname.replace(/^.*\/v1/, ''),
-				body: JSON.parse(String(init?.body)),
+				body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
 				ifMatch: new Headers(init?.headers).get('If-Match'),
 			});
 			return json(project('new'));
 		};
 		const client = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetcher), new CloudProjectsMockDataClient());
 
-		await client.createProject({ commandId: 'c1', name: 'New', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.L3 });
+		await client.createProject({ commandId: 'c1', name: 'New', mode: 'selected', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.L3 });
 		await client.renameProject('p/1', 'Renamed', 'c2');
 		await client.setAppearance('p1', { icon: 'Bug', color: '#ffffff' }, 'c3');
-		await client.removeRepository('p1', '2', '"v2"', 'c4');
+		await client.removeRepository('p1', '2', 'v2', 'c4');
+		await client.removeRepository('p1', '3', '"v3"', 'c6');
+		await client.removeRepository('p1', '4', '', 'c7');
 		await client.deleteProject('p1', 'c5');
 
 		assert.deepStrictEqual(sent, [
-			{ method: 'POST', path: '/projects', body: { commandId: 'c1', name: 'New', selection: { mode: 'selected', repositoryIds: ['1'] }, autonomy: 'L3' }, ifMatch: null },
+			{ method: 'POST', path: '/projects', body: { commandId: 'c1', name: 'New', mode: 'selected', repositoryIds: ['1'], autonomy: 'L3' }, ifMatch: null },
 			{ method: 'PATCH', path: '/projects/p%2F1', body: { commandId: 'c2', name: 'Renamed' }, ifMatch: null },
 			{ method: 'PUT', path: '/projects/p1/appearance', body: { commandId: 'c3', icon: 'Bug', color: '#ffffff' }, ifMatch: null },
 			{ method: 'DELETE', path: '/projects/p1/repositories/2', body: { commandId: 'c4' }, ifMatch: '"v2"' },
-			{ method: 'DELETE', path: '/projects/p1', body: { commandId: 'c5' }, ifMatch: null },
+			{ method: 'DELETE', path: '/projects/p1/repositories/3', body: { commandId: 'c6' }, ifMatch: '"v3"' },
+			{ method: 'DELETE', path: '/projects/p1/repositories/4', body: { commandId: 'c7' }, ifMatch: null },
+			{ method: 'DELETE', path: '/projects/p1', body: undefined, ifMatch: null },
 		]);
 	});
 
@@ -275,8 +279,8 @@ suite('Cloud Projects coordinator info', () => {
 			stopped: model.getCoordinatorInfo('coordinator-stopped'),
 			unknown: model.getCoordinatorInfo('other'),
 		}, {
-			held: { hold: { resetAt: 'later' }, projectStopped: false },
-			stopped: { hold: undefined, projectStopped: true },
+			held: { hold: { resetAt: 'later' }, projectName: 'held', projectStopped: false },
+			stopped: { hold: undefined, projectName: 'stopped', projectStopped: true },
 			unknown: undefined,
 		});
 	});
