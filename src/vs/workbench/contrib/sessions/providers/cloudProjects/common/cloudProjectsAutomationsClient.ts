@@ -24,6 +24,9 @@ import {
 	ICloudProjectAutomationRevision,
 	ICloudProjectAutomationRevisionsPage,
 	parseCloudProjectAutomationUsage,
+	parseCloudProjectAutomationCredentials,
+	CloudProjectAutomationCredentialInput,
+	ICloudProjectAutomationCredentials,
 	parseCloudProjectAutomationRevisions,
 	parseCloudProjectAutomationRevision,
 	parseCloudProjectAutomationSelection,
@@ -81,6 +84,15 @@ export interface ICloudProjectAutomationsProvider {
 	getProposal(proposal: ICloudProjectAutomationProposal): Promise<ICloudProjectAutomationProposalDetail>;
 	/** Dismissing is safe to send again. Applying is not offered: it is decided on GitHub. */
 	dismissProposal(proposal: ICloudProjectAutomationProposal, reason?: string): Promise<void>;
+	/** Present only when the credentials of an automation can be managed. Reading them is for the owner only. */
+	readonly credentials?: ICloudProjectAutomationCredentialsProvider;
+}
+
+export interface ICloudProjectAutomationCredentialsProvider {
+	list(automation: ICloudProjectAutomation): Promise<ICloudProjectAutomationCredentials>;
+	/** A secret is sent once: it is never sent again after an unknown outcome. */
+	save(automation: ICloudProjectAutomation, name: string, input: CloudProjectAutomationCredentialInput, commandId: string): Promise<void>;
+	remove(automation: ICloudProjectAutomation, name: string, commandId: string): Promise<void>;
 }
 
 const maxPages = 40;
@@ -401,6 +413,7 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 				}
 				if (next.complete) {
 					if (first.bytes !== undefined && size !== first.bytes) {
+						budget.truncated = true;
 						return undefined;
 					}
 					budget.bytes += size;
@@ -415,6 +428,17 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 		}
 		return undefined;
 	}
+
+	readonly credentials: ICloudProjectAutomationCredentialsProvider = {
+		list: async automation => parseCloudProjectAutomationCredentials(await this._api.get<unknown>(cloudProjectsPaths.automationCredentials(automation.repositoryId, automation.automationId))),
+		save: async (automation, name, input, commandId) => {
+			// retries: 0 keeps the transport from sending a secret again after the answer was lost.
+			await this._api.write(cloudProjectsPaths.automationCredential(automation.repositoryId, automation.automationId, name), { commandId, ...input }, { method: 'PUT', retries: 0 });
+		},
+		remove: async (automation, name, commandId) => {
+			await this._api.write(cloudProjectsPaths.automationCredential(automation.repositoryId, automation.automationId, name), { commandId }, { method: 'DELETE' });
+		},
+	};
 
 	async dismissProposal(proposal: ICloudProjectAutomationProposal, reason?: string): Promise<void> {
 		await this._api.write(cloudProjectsPaths.automationProposalDismiss(proposal.repositoryId, proposal.proposalId), {

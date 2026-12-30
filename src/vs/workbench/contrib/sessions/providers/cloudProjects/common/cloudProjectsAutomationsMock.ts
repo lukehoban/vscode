@@ -21,6 +21,8 @@ import {
 	ICloudProjectAutomationUsage,
 	ICloudProjectAutomationRevision,
 	ICloudProjectAutomationRevisionsPage,
+	ICloudProjectAutomationCredentials,
+	CloudProjectAutomationCredentialInput,
 } from './cloudProjectsAutomationsTypes.js';
 
 interface IMockAutomation {
@@ -95,9 +97,9 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 			{ id: 'model-deep', name: 'Deep Model', reasoningEfforts: ['low', 'medium', 'high'] },
 		],
 		getTriggerCatalog: async () => [
-			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'], conclusions: [] },
-			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'], conclusions: [] },
-			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'], conclusions: ['success', 'failure', 'cancelled'] },
+			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'], conclusions: new Map() },
+			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'], conclusions: new Map() },
+			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'], conclusions: new Map([['workflow_run.completed', ['success', 'failure', 'cancelled']]]) },
 		],
 	};
 
@@ -145,6 +147,35 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 		}
 		entry.automation = { ...entry.automation, enabled, generation: entry.automation.generation + 1 };
 	}
+
+	/** The credentials per automation. A secret keeps no value, as with the real service. */
+	private readonly _credentialsByAutomation = new Map<string, ICloudProjectAutomationCredentials['items'][number][]>();
+
+	readonly credentials = {
+		list: async (automation: ICloudProjectAutomation): Promise<ICloudProjectAutomationCredentials> => ({
+			items: this._credentialsByAutomation.get(automation.automationId) ?? [],
+			oidcSubject: `repo:example/${automation.repositoryId}:automation:${automation.automationId}`,
+		}),
+		save: async (automation: ICloudProjectAutomation, name: string, input: CloudProjectAutomationCredentialInput, commandId: string): Promise<void> => {
+			if (this._appliedCommands.has(commandId)) {
+				return;
+			}
+			const items = this._credentialsByAutomation.get(automation.automationId) ?? [];
+			if (items.length >= 8 && !items.some(item => item.name === name)) {
+				throw new CloudProjectsApiError('Too many credentials.', 'automation_credential_limit', 409, false);
+			}
+			this._appliedCommands.add(commandId);
+			const now = new Date().toISOString();
+			const previous = items.find(item => item.name === name);
+			this._credentialsByAutomation.set(automation.automationId, [...items.filter(item => item.name !== name), {
+				name, kind: input.kind, audience: input.kind === 'oidc' ? input.audience : undefined, configured: true, available: true, createdAt: previous?.createdAt ?? now, updatedAt: now,
+			}]);
+		},
+		remove: async (automation: ICloudProjectAutomation, name: string, commandId: string): Promise<void> => {
+			this._appliedCommands.add(commandId);
+			this._credentialsByAutomation.set(automation.automationId, (this._credentialsByAutomation.get(automation.automationId) ?? []).filter(item => item.name !== name));
+		},
+	};
 
 	async getUsage(automation: ICloudProjectAutomation, _days: number): Promise<ICloudProjectAutomationUsage> {
 		const entry = this._find(automation.automationId);

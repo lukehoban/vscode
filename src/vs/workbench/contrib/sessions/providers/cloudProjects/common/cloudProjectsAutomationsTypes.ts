@@ -438,8 +438,8 @@ export interface ICloudProjectTriggerCatalogEntry {
 	readonly label: string;
 	/** The actions that can be used; empty when the event has none to choose. */
 	readonly actions: readonly string[];
-	/** The conclusions a completed check can be limited to, by event and action; empty when the service gives none. */
-	readonly conclusions: readonly string[];
+	/** The conclusions a completed check can be limited to, by joined event and action; absent when the service gives none. */
+	readonly conclusions: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Reads the trigger catalog, leaving out events and actions the service does not support. */
@@ -463,8 +463,14 @@ export function parseCloudProjectTriggerCatalog(value: unknown): readonly ICloud
 			return action && !unsupported.has(action) ? [action] : [];
 		});
 		const conclusionsByEvent = asRecord(asRecord(value)?.conclusions);
-		const conclusions = Object.entries(conclusionsByEvent ?? {}).filter(([key]) => key.split('.')[0] === event).flatMap(([, list]) => Array.isArray(list) ? list.flatMap(item => asString(item) ?? []) : []);
-		return [{ event, label: text(record.label, maxName) || event, actions, conclusions: [...new Set(conclusions)] }];
+		const conclusions = new Map<string, readonly string[]>();
+		for (const [key, list] of Object.entries(conclusionsByEvent ?? {})) {
+			const values = Array.isArray(list) ? [...new Set(list.flatMap(item => asString(item) ?? []))] : [];
+			if (key.split('.')[0] === event && values.length) {
+				conclusions.set(key, values);
+			}
+		}
+		return [{ event, label: text(record.label, maxName) || event, actions, conclusions }];
 	});
 }
 
@@ -582,4 +588,49 @@ export function parseCloudProjectAutomationRevision(value: unknown, revisionId: 
 		reasoningEffort: text(record?.reasoningEffort, maxName) || undefined,
 		triggers: (Array.isArray(record?.triggers) ? record.triggers : []).flatMap(trigger => parseTrigger(trigger) ?? []),
 	};
+}
+
+/** One credential of an automation. A secret's value is never readable; only that it is set. */
+export interface ICloudProjectAutomationCredential {
+	/** As the service sent it; it is sent back unchanged when the credential is removed. */
+	readonly name: string;
+	/** `oidc` or `secret`; any other value is shown as it is. */
+	readonly kind: string;
+	readonly audience?: string;
+	readonly configured: boolean;
+	readonly available: boolean;
+	readonly createdAt?: string;
+	readonly updatedAt?: string;
+}
+
+export interface ICloudProjectAutomationCredentials {
+	readonly items: readonly ICloudProjectAutomationCredential[];
+	/** The subject an identity token of the automation carries, which a cloud provider is told to trust. */
+	readonly oidcSubject?: string;
+}
+
+/** What is written for one credential. A secret's value is write-only. */
+export type CloudProjectAutomationCredentialInput =
+	| { readonly kind: 'oidc'; readonly audience: string }
+	| { readonly kind: 'secret'; readonly value: string };
+
+export function parseCloudProjectAutomationCredentials(value: unknown): ICloudProjectAutomationCredentials {
+	const record = asRecord(value);
+	const items = (Array.isArray(record?.items) ? record.items : []).flatMap((entry): ICloudProjectAutomationCredential[] => {
+		const item = asRecord(entry);
+		const name = asString(item?.name);
+		if (!item || !name) {
+			return [];
+		}
+		return [{
+			name,
+			kind: asString(item.kind) ?? 'unknown',
+			audience: asString(item.audience),
+			configured: item.configured === true,
+			available: item.available === true,
+			createdAt: asString(item.createdAt),
+			updatedAt: asString(item.updatedAt),
+		}];
+	});
+	return { items, oidcSubject: asString(asRecord(record?.oidc)?.subject) };
 }

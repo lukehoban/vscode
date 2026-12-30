@@ -19,6 +19,8 @@ import {
 	ICloudProjectAutomationOriginal,
 	ICloudProjectAutomationSelection,
 	ICloudProjectAutomationUsage,
+	CloudProjectAutomationCredentialInput,
+	ICloudProjectAutomationCredentials,
 	ICloudProjectAutomationRevision,
 	ICloudProjectAutomationRevisionSummary,
 	ICloudProjectAutomationRevisionsPage,
@@ -45,6 +47,47 @@ const textEncoder = new TextEncoder();
 export function getUtf8ByteLength(value: string): number {
 	return textEncoder.encode(value).length;
 }
+/** The service allows this many credentials on one automation. */
+export const MAX_AUTOMATION_CREDENTIALS = 8;
+/** The largest secret value, in UTF-8 bytes. */
+export const MAX_AUTOMATION_SECRET_BYTES = 16 * 1024;
+const credentialNamePattern = /^[a-z][a-z0-9_-]{0,63}$/;
+const credentialAudiencePattern = /^[\x21-\x7e]{1,256}$/;
+
+/** Returns why a credential cannot be written, or `undefined`. The text of a secret is never part of the message. */
+export function validateCloudProjectCredential(name: string, input: CloudProjectAutomationCredentialInput | undefined, existing: readonly string[]): string | undefined {
+	if (!credentialNamePattern.test(name)) {
+		return localize('cloudProjects.automations.credentials.name.invalid', "The name must start with a lowercase letter and can then use lowercase letters, digits, hyphens and underscores, up to 64 characters.");
+	}
+	if (!existing.includes(name) && existing.length >= MAX_AUTOMATION_CREDENTIALS) {
+		return localize('cloudProjects.automations.credentials.tooMany', "An automation can have at most {0} credentials. Remove one first.", MAX_AUTOMATION_CREDENTIALS);
+	}
+	if (input?.kind === 'oidc' && !credentialAudiencePattern.test(input.audience)) {
+		return localize('cloudProjects.automations.credentials.audience.invalid', "The audience must be 1 to 256 visible ASCII characters, without spaces.");
+	}
+	if (input?.kind === 'secret') {
+		if (!input.value) {
+			return localize('cloudProjects.automations.credentials.secret.empty', "Enter the secret value.");
+		}
+		if (getUtf8ByteLength(input.value) > MAX_AUTOMATION_SECRET_BYTES) {
+			return localize('cloudProjects.automations.credentials.secret.tooLong', "The secret can be at most {0} KiB.", MAX_AUTOMATION_SECRET_BYTES / 1024);
+		}
+	}
+	return undefined;
+}
+
+/** What went wrong with a credential write, in words that never repeat what the service sent, which could echo a value. */
+function describeCredentialFailure(error: unknown): string {
+	switch (classifyCloudProjectsError(error)) {
+		case CloudProjectErrorKind.NotAuthorized:
+			return localize('cloudProjects.automations.credentials.notAuthorized', "Only the owner of the automation can change its credentials.");
+		case CloudProjectErrorKind.NotFound:
+			return localize('cloudProjects.automations.credentials.gone', "The automation or the credential no longer exists.");
+		default:
+			return localize('cloudProjects.automations.credentials.failed', "The service did not accept the credential. Check the name, audience and value, and that the automation has fewer than {0} credentials.", MAX_AUTOMATION_CREDENTIALS);
+	}
+}
+
 /** The key under which creating an automation is tracked as in flight. */
 export const CREATE_AUTOMATION_KEY = 'create';
 
@@ -211,6 +254,21 @@ export type CloudProjectAutomationInsightsState =
 	| { readonly kind: 'error'; readonly message: string }
 	| { readonly kind: 'ready'; readonly usage: ICloudProjectAutomationUsage };
 
+export type CloudProjectAutomationCredentialsState =
+	| { readonly kind: 'loading' }
+	| { readonly kind: 'error'; readonly message: string }
+	/** The credentials cannot be read: for the owner only, or not offered for this automation. */
+	| { readonly kind: 'unavailable'; readonly message: string }
+	| { readonly kind: 'ready'; readonly credentials: ICloudProjectAutomationCredentials };
+
+export const enum CloudProjectCredentialWriteStatus {
+	Saved = 'saved',
+	/** The service refused it, or it was not valid. */
+	Failed = 'failed',
+	/** The answer was lost. Nothing was sent again; the list is read again and the person decides. */
+	Unconfirmed = 'unconfirmed',
+}
+
 export type CloudProjectAutomationRevisionsState =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'error'; readonly message: string }
@@ -244,6 +302,7 @@ export class CloudProjectAutomationsModel extends Disposable {
 	private _generation = 0;
 	private readonly _history = new Map<string, CloudProjectAutomationHistoryState>();
 	private readonly _insights = new Map<string, CloudProjectAutomationInsightsState>();
+	private readonly _credentials = new Map<string, CloudProjectAutomationCredentialsState>();
 	private readonly _revisions = new Map<string, CloudProjectAutomationRevisionsState>();
 	private readonly _historyGeneration = new Map<string, number>();
 	private readonly _proposalDetails = new Map<string, CloudProjectAutomationProposalDetailState>();
@@ -389,6 +448,108 @@ export class CloudProjectAutomationsModel extends Disposable {
 	setEnabled(automation: ICloudProjectAutomation, enabled: boolean): Promise<CloudProjectsWriteResult<void>> {
 		const label = enabled ? localize('cloudProjects.automations.action.enable', "Enabling the automation") : localize('cloudProjects.automations.action.disable', "Disabling the automation");
 		return this._write(getAutomationKey(automation), label, commandId => guardConflict(() => this._provider.setEnabled(automation, enabled, commandId)));
+	}
+
+	/** Whether the credentials of an automation can be managed at all. */
+	get canManageCredentials(): boolean {
+		return !!this._provider.credentials;
+	}
+
+	getCredentials(automation: ICloudProjectAutomation): CloudProjectAutomationCredentialsState | undefined {
+		return this._credentials.get(getAutomationKey(automation));
+	}
+
+	async loadCredentials(automation: ICloudProjectAutomation): Promise<void> {
+		const credentials = this._provider.credentials;
+		if (!credentials) {
+			return;
+		}
+		const key = getAutomationKey(automation);
+		if (this._credentials.get(key)?.kind !== 'ready') {
+			this._credentials.set(key, { kind: 'loading' });
+			this._onDidChange.fire();
+		}
+		let next: CloudProjectAutomationCredentialsState;
+		try {
+			next = { kind: 'ready', credentials: await credentials.list(automation) };
+		} catch (error) {
+			const kind = classifyCloudProjectsError(error);
+			next = kind === CloudProjectErrorKind.NotAuthorized
+				? { kind: 'unavailable', message: localize('cloudProjects.automations.credentials.ownerOnly', "Only the owner of the automation can see its credentials.") }
+				: kind === CloudProjectErrorKind.NotFound
+					? { kind: 'unavailable', message: localize('cloudProjects.automations.credentials.notOffered', "Credentials are not available for this automation.") }
+					: { kind: 'error', message: errorMessage(error) };
+		}
+		if (!this._store.isDisposed) {
+			this._credentials.set(key, next);
+			this._onDidChange.fire();
+		}
+	}
+
+	/**
+	 * Writes one credential once. After an unknown outcome nothing is sent again, because a secret must not be resent on its
+	 * own: the list is read again and the person enters it again if it is not there. Failures never repeat the service's text.
+	 */
+	async saveCredential(automation: ICloudProjectAutomation, name: string, input: CloudProjectAutomationCredentialInput): Promise<CloudProjectCredentialWriteStatus> {
+		const credentials = this._provider.credentials;
+		const current = this._credentials.get(getAutomationKey(automation));
+		const existing = current?.kind === 'ready' ? current.credentials.items.map(item => item.name) : [];
+		const invalid = validateCloudProjectCredential(name, input, existing);
+		if (!credentials || invalid) {
+			if (invalid) {
+				this._ui.showError(invalid);
+			}
+			return CloudProjectCredentialWriteStatus.Failed;
+		}
+		const busyKey = `credentials:${getAutomationKey(automation)}`;
+		if (this._busy.has(busyKey)) {
+			return CloudProjectCredentialWriteStatus.Failed;
+		}
+		this._busy.add(busyKey);
+		this._onDidChange.fire();
+		try {
+			await credentials.save(automation, name, input, createCloudProjectsCommandId());
+			await this.loadCredentials(automation);
+			return CloudProjectCredentialWriteStatus.Saved;
+		} catch (error) {
+			if (classifyCloudProjectsError(error) === CloudProjectErrorKind.OutcomeUnknown) {
+				this._ui.showError(localize('cloudProjects.automations.credentials.unconfirmed', "The service did not confirm that the credential was saved, and it was not sent again. Check the list and enter it again if it is not there."));
+				await this.loadCredentials(automation);
+				return CloudProjectCredentialWriteStatus.Unconfirmed;
+			}
+			this._ui.showError(describeCredentialFailure(error));
+			return CloudProjectCredentialWriteStatus.Failed;
+		} finally {
+			this._busy.delete(busyKey);
+			if (!this._store.isDisposed) {
+				this._onDidChange.fire();
+			}
+		}
+	}
+
+	async removeCredential(automation: ICloudProjectAutomation, name: string): Promise<CloudProjectsWriteResult<void>> {
+		const credentials = this._provider.credentials;
+		if (!credentials) {
+			return { status: CloudProjectsWriteStatus.Failed };
+		}
+		const busyKey = `credentials:${getAutomationKey(automation)}`;
+		if (this._busy.has(busyKey)) {
+			return { status: CloudProjectsWriteStatus.Failed };
+		}
+		this._busy.add(busyKey);
+		this._onDidChange.fire();
+		try {
+			const result = await runCloudProjectsWrite(this._ui, localize('cloudProjects.automations.credentials.action.remove', "Removing the credential"), commandId => credentials.remove(automation, name, commandId));
+			if (result.status !== CloudProjectsWriteStatus.Failed) {
+				await this.loadCredentials(automation);
+			}
+			return result;
+		} finally {
+			this._busy.delete(busyKey);
+			if (!this._store.isDisposed) {
+				this._onDidChange.fire();
+			}
+		}
 	}
 
 	getInsights(automation: ICloudProjectAutomation): CloudProjectAutomationInsightsState | undefined {
