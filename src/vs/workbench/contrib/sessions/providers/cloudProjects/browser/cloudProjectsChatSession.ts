@@ -21,6 +21,7 @@ import { IChatSession, IChatSessionHistoryItem } from '../../../../chat/common/c
 import { ICloudProjectMessage } from '../common/cloudProjects.js';
 import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
 import { CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
+import { CloudProjectsRefusalReason, parseCloudProjectsRefusal } from '../common/cloudProjectsToolCards.js';
 import { presentCloudProjectsMessages } from '../common/cloudProjectsChatVisibility.js';
 import {
 	canChangeCloudProjectsModel,
@@ -65,6 +66,7 @@ const noActivityTimeoutMs = 90_000;
 export interface ICloudProjectsCoordinatorInfo {
 	readonly hold?: { readonly resetAt?: string };
 	readonly projectStopped?: boolean;
+	readonly projectName?: string;
 }
 
 export interface ICloudProjectsChatSessionOptions {
@@ -75,6 +77,8 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly outbox: CloudProjectsOutbox;
 	/** Called when the service replaced the coordinator, so the project should be read again for the new one. */
 	readonly onCoordinatorReplaced?: () => void;
+	/** Opens the project's settings, where its autonomy can be raised. */
+	readonly openProjectSettings?: () => Promise<void>;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
 	/** Lets the user choose how a failed coordinator recovers; `undefined` when they decline. */
 	readonly pickRecovery: (recovery: ICloudProjectRecovery) => Promise<CloudProjectsRecoveryAction | undefined>;
@@ -358,6 +362,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		const turns = groupCloudProjectMessagesIntoTurns(this._messages(), !!this._snapshot?.session.activeTurnId);
 		const history = createCloudProjectsHistory(turns, {
 			participant: this._options.participant,
+			context: { projectName: info?.projectName, coordinatorSessionId: this._options.sessionId },
 			pendingInput: this._snapshot?.pendingInput,
 			pendingPermission: this._snapshot?.pendingPermission,
 		});
@@ -406,7 +411,29 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			}, undefined);
 			return;
 		}
-		this._historyStatus.set(this._describeState(), undefined);
+		this._historyStatus.set(this._describeState() ?? this._describeRefusal(), undefined);
+	}
+
+	/** Tells the person when the coordinator's latest turn was refused for lack of autonomy. It goes away with the next turn. */
+	private _describeRefusal(): IChatSessionHistoryStatus | undefined {
+		const messages = this._messages();
+		let reason: CloudProjectsRefusalReason | undefined;
+		for (let i = messages.length - 1; i >= 0 && messages[i].role !== 'user'; i--) {
+			for (const tool of messages[i].tools) {
+				reason ??= parseCloudProjectsRefusal(tool);
+			}
+		}
+		if (!reason) {
+			return undefined;
+		}
+		const openSettings = this._options.openProjectSettings;
+		return {
+			kind: 'live',
+			message: reason === 'merge'
+				? localize('cloudProjects.chat.notice.merge', "Merging needs more autonomy.")
+				: localize('cloudProjects.chat.notice.autonomy', "The agent asked for more autonomy."),
+			action: openSettings ? { label: localize('cloudProjects.chat.openProjectSettings', "Open Project Settings"), run: openSettings } : undefined,
+		};
 	}
 
 	private _describeState(): IChatSessionHistoryStatus | undefined {
@@ -607,7 +634,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 								parts.push({ kind: 'markdownContent', content: createCloudProjectsMarkdown(delta) });
 							}
 						} else if (part.kind === 'tool') {
-							parts.push(...getCloudProjectsToolProgress(shownTools, part.tool));
+							parts.push(...getCloudProjectsToolProgress(shownTools, part.tool, { projectName: this._options.getCoordinatorInfo?.()?.projectName, coordinatorSessionId: this._options.sessionId }));
 						}
 					}
 				}

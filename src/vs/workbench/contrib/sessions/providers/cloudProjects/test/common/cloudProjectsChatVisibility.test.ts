@@ -21,61 +21,93 @@ suite('Cloud Projects chat visibility', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
 
-	const reply = message('r', 'assistant', 'Reply');
 	const noResponse = message('n', 'assistant', 'No response was returned.');
 
-	test('rule 1: quiet and automation messages are not the person\'s', () => {
+	const uuid = '123e4567-e89b-12d3-a456-426614174000';
+	const envelope = (tag: string, data: string, close = 'abcdef012345') => `<${tag}>\nitem: ${uuid}\nkind: note\n<untrusted_data_abcdef012345 kind="untrusted">${data}</untrusted_data_${close}>`;
+	const setupText = 'Project coordinator v2.\n  You coordinate one person\'s Project.\nMore setup.';
+	const note = 'The person\'s first message follows this setup in the same turn. Answer it in this reply, following everything above; where the setup speaks of your reply to their first message, that is this reply. Their message:';
+
+	test('automationRunId alone hides nothing and stops envelope and wake reading', () => {
 		assert.deepStrictEqual(shown([
-			message('a', 'user', 'quiet', { quiet: true }), reply,
-			message('b', 'user', 'automated', { automationRunId: 'run' }), message('c', 'user', 'mine'),
-		], false), ['r:Reply', 'c:mine']);
+			message('a', 'user', 'automated', { automationRunId: 'run' }),
+			message('b', 'user', '<local_work_ready>x', { automationRunId: 'run' }),
+			message('c', 'user', envelope('inbox_response', '{}'), { automationRunId: 'run' }),
+		], false), ['a:automated', 'b:<local_work_ready>x', `c:${envelope('inbox_response', '{}')}`]);
 	});
 
-	test('rule 2: the opener of a followup, inbox, worker, notification or agent turn is hidden and its reply kept', () => {
-		const sources = ['followup', 'inbox', 'worker', 'system-notification', 'agent-reviewer'];
-		const messages = sources.flatMap(source => [message(`u-${source}`, 'user', 'opener', { source }), message(`r-${source}`, 'assistant', 'Reply')]);
-		assert.deepStrictEqual(shown(messages, false), sources.map(source => `r-${source}:Reply`));
-	});
-
-	test('rule 3: inbox responses and questions are hidden; an inbox reply shows only the person\'s words', () => {
-		const envelope = (json: string, close = 'abcdef012345') => `<inbox_reply>\n<untrusted_data_abcdef012345>${json}</untrusted_data_${close}>\n</inbox_reply>`;
+	test('inbox reply shows the JSON reply field untrimmed and undecoded', () => {
 		assert.deepStrictEqual(shown([
-			message('a', 'user', '<inbox_response>x'),
-			message('b', 'user', '<inbox_question>x'),
-			message('c', 'user', envelope('{"text":"Ship it"}'), { source: 'inbox' }),
-			message('d', 'user', envelope('{"text":"x"}', '000000000000')),
-			message('e', 'user', envelope('not json')),
-		], false), ['c:Ship it']);
+			message('a', 'user', envelope('inbox_reply', '{"reply":"  Ship &amp; go \\n"}'), { source: 'inbox' }),
+			message('b', 'user', envelope('inbox_reply', '{"text":"x"}')),
+		], false), ['a:  Ship &amp; go \n']);
 	});
 
-	test('rule 4: without a source, system openers are hidden', () => {
+	test('a joined first message is split before any hide rule, including source', () => {
+		const joined = message('j', 'user', `${setupText}\n\n${note}\n\n  Hello\n\n${note}\n\nagain `, { source: 'followup' });
+		assert.deepStrictEqual(shown([joined, message('g', 'assistant', 'Hi')]), ['j:  Hello\n\n' + note + '\n\nagain ', 'g:Hi']);
+		assert.deepStrictEqual(shown([message('j', 'user', `${setupText}\n\n${note}\n\n  Hello `), message('g', 'assistant', 'Hi')]), ['j:  Hello ', 'g:Hi']);
+		assert.deepStrictEqual(shown([message('j', 'user', `${setupText}\n\n${note}\n\n<github_app_project_onboarding>x</github_app_project_onboarding>`), message('g', 'assistant', 'Hi')]), ['g:Hi']);
+	});
+
+	test('without a joined message only the greeting after the last tool call stays', () => {
+		const tool = { id: 't', name: 'x', status: 'completed' };
+		const turn = message('a', 'assistant', 'thinking Hi!', {
+			tools: [tool],
+			parts: [{ kind: 'reasoning', text: 'hmm' }, { kind: 'text', text: 'before' }, { kind: 'tool', toolId: 't' }, { kind: 'text', text: 'Hi!' }],
+		});
+		assert.deepStrictEqual({
+			greeting: shown([message('s', 'user', setupText), turn, message('u', 'user', 'mine')]),
+			ready: shown([message('s', 'user', setupText), message('r', 'assistant', ' Ready')]),
+			cancelled: shown([message('s', 'user', setupText), message('r', 'assistant', 'The turn was cancelled.')]),
+			errored: shown([message('s', 'user', setupText), message('r', 'assistant', 'Hi', { parts: [{ kind: 'error', text: 'e' }] })]),
+			notAtStart: shown([message('s', 'user', setupText)], false),
+		}, {
+			greeting: ['a:Hi!', 'u:mine'],
+			ready: [],
+			cancelled: [],
+			errored: [],
+			notAtStart: [`s:${setupText}`],
+		});
+	});
+
+	test('rule order: quiet hides any role and source hides unless person or user', () => {
+		assert.deepStrictEqual(shown([
+			message('a', 'user', 'x', { quiet: true, source: 'person' }), message('b', 'assistant', 'quiet reply', { quiet: true }),
+			message('c', 'user', 'p', { source: 'person' }), message('d', 'user', 'u', { source: 'user' }), message('e', 'user', 'none', { source: '' }),
+			message('f', 'user', 'other', { source: 'something' }),
+			message('g', 'user', '<local_work_ready>', { source: 'person' }),
+		], false), ['c:p', 'd:u', 'e:none', 'g:<local_work_ready>']);
+	});
+
+	test('envelopes: unreadable ones show for a person and hide otherwise; other text is unchanged', () => {
+		const bad = envelope('inbox_reply', 'not json');
+		const wrongShape = '<inbox_response>\nno item line';
+		assert.deepStrictEqual(shown([
+			message('a', 'user', bad, { source: 'person' }),
+			message('b', 'user', bad, { source: 'inbox' }),
+			message('c', 'user', bad),
+			message('d', 'user', wrongShape),
+			message('e', 'user', envelope('inbox_response', '{}')),
+			message('f', 'user', envelope('inbox_question', '{}', '000000000000')),
+		], false), [`a:${bad}`, `d:${wrongShape}`, `f:${envelope('inbox_question', '{}', '000000000000')}`]);
+	});
+
+	test('wake openers without a source are hidden', () => {
 		const messages = [
 			'<local_work_ready>x', '<coordinator_reply>x', '<inbox_notice>x', '3 inbox items, delivered in full',
 			'<cross_session_message>\nfrom_session_id: abc\nhi', '<cross_workspace_message>\nfrom_session_id: abc\nhi',
 		].map((text, i) => message(`h${i}`, 'user', text));
-		assert.deepStrictEqual(shown([
-			...messages,
-			message('p', 'user', '<cross_session_message>\nno sender line'),
-			message('q', 'user', '<local_work_ready>x', { source: 'person' }),
-		], false), ['p:<cross_session_message>\nno sender line', 'q:<local_work_ready>x']);
+		assert.deepStrictEqual(shown([...messages, message('p', 'user', '<cross_session_message>\nno sender line')], false), ['p:<cross_session_message>\nno sender line']);
 	});
 
-	test('rule 5: the setup turn is hidden once the start of history is loaded, and its greeting kept', () => {
-		const setup = message('s', 'user', 'Project coordinator v2. You coordinate one person\'s Project.\nMore setup.');
-		const joined = message('j', 'user', 'Project coordinator v2. You coordinate one person\'s Project.\n---\nHello there');
-		const greeting = message('g', 'assistant', 'Hi!');
-		assert.deepStrictEqual({
-			hidden: shown([setup, greeting]),
-			joined: shown([joined, greeting]),
-			notAtStart: shown([setup, greeting], false),
-		}, {
-			hidden: ['g:Hi!'],
-			joined: ['j:Hello there', 'g:Hi!'],
-			notAtStart: ['s:Project coordinator v2. You coordinate one person\'s Project.\nMore setup.', 'g:Hi!'],
-		});
+	test('a shortened message with an envelope or wake tag is shown as ordinary until read in full', () => {
+		const content = { cursor: 'c', bytes: 9, digest: 'd' };
+		assert.deepStrictEqual(shown([message('a', 'user', '<local_work_ready>x', { content }), message('b', 'user', envelope('inbox_response', '{}'), { content })], false),
+			['a:<local_work_ready>x', `b:${envelope('inbox_response', '{}')}`]);
 	});
 
-	test('rule 6: "No response was returned." is dropped after a hidden opener but never from the person\'s own turn', () => {
+	test('"No response was returned." is dropped after a hidden opener but never from the person\'s own turn', () => {
 		assert.deepStrictEqual(shown([
 			message('a', 'user', 'opener', { source: 'followup' }), noResponse,
 			message('b', 'user', 'a question'), message('n2', 'assistant', 'No response was returned.'),

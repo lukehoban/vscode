@@ -6,6 +6,7 @@
 import { URI } from '../../../../../../base/common/uri.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectMessage, ICloudProjectSession, parseCloudProjectMessage, parseCloudProjectSession } from './cloudProjects.js';
+import { classifyCloudProjectsTool } from './cloudProjectsToolCards.js';
 
 /** The chat session type, and URI scheme, of a project's coordinator conversation. */
 export const CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE = 'cloud-projects-coordinator';
@@ -471,17 +472,29 @@ export function validateCloudProjectsAttachments(sizes: readonly number[]): 'too
 
 const markdownImagePattern = /!\[(?<alt>[^\]\n]*)\]\((?<url>[^)\s]+)(?:\s+"[^"\n]*")?\)/gu;
 
+const trustedImageHosts = ['github.com', 'githubusercontent.com', 'githubassets.com'];
+
+/** Images load automatically only from GitHub's own hosts and their subdomains. */
+export function isTrustedCloudProjectsImageHost(hostname: string): boolean {
+	const host = hostname.toLowerCase();
+	return trustedImageHosts.some(trusted => host === trusted || host.endsWith(`.${trusted}`));
+}
+
 /**
  * Replaces image references in agent-authored markdown with a plain-text card
- * naming the alt text and host, so rendering never fetches an arbitrary URL.
+ * naming the alt text and host, so rendering never fetches an arbitrary URL. Images on GitHub's own hosts are kept.
  */
 export function neutralizeExternalCloudProjectImages(markdown: string, describeWithHost: (alt: string, host: string) => string, describeWithoutHost: (alt: string) => string): string {
-	return markdown.replace(markdownImagePattern, (_match, ...args: unknown[]) => {
+	return markdown.replace(markdownImagePattern, (match, ...args: unknown[]) => {
 		const groups = args[args.length - 1] as { alt: string; url: string };
 		const alt = groups.alt.replace(/[[\]\\`*_<>]/gu, '').trim();
 		let host: string | undefined;
 		try {
-			host = new URL(groups.url).host || undefined;
+			const url = new URL(groups.url);
+			host = url.host || undefined;
+			if (url.protocol === 'https:' && isTrustedCloudProjectsImageHost(url.hostname)) {
+				return match;
+			}
 		} catch {
 			host = undefined;
 		}
@@ -565,7 +578,14 @@ export function groupCloudProjectMessagesIntoTurns(messages: readonly ICloudProj
 			turn = { id: message.id, response: [], timestamp, streaming: false };
 			turns.push(turn);
 		}
-		turn.response.push(...messageParts(message));
+		for (const part of messageParts(message)) {
+			// Memory reads are bookkeeping, and a memory update is told once per turn.
+			const card = part.kind === 'tool' ? classifyCloudProjectsTool(part.tool).kind : undefined;
+			if (card === 'hidden' || card === 'memoryUpdated' && turn.response.some(existing => existing.kind === 'tool' && classifyCloudProjectsTool(existing.tool).kind === 'memoryUpdated')) {
+				continue;
+			}
+			turn.response.push(part);
+		}
 		turn.streaming ||= message.streaming === true;
 	}
 	return turns.map((turn, index) => ({

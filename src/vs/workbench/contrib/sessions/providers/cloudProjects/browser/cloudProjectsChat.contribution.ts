@@ -9,6 +9,7 @@ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '..
 import { ResourceMap } from '../../../../../../base/common/map.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
+import { CommandsRegistry } from '../../../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { ExtensionIdentifier } from '../../../../../../platform/extensions/common/extensions.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
@@ -27,9 +28,11 @@ import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from 
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
 import { ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
+import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from './cloudProjectsChatSession.js';
+import { ICloudProject } from '../common/cloudProjects.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
 
 const MODEL_OPTION_GROUP_ID = 'model';
@@ -98,6 +101,13 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		}));
 
 		store.add(toDisposable(() => this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined)));
+		store.add(CommandsRegistry.registerCommand(CLOUD_PROJECTS_OPEN_SESSION_COMMAND, (_accessor, coordinatorSessionId: unknown, sessionId: unknown) => {
+			const project = this._findProject(coordinatorSessionId);
+			if (project && typeof sessionId === 'string' && sessionId) {
+				this._cloudProjectsService.requestOpenSession({ project, sessionId });
+			}
+		}));
+		store.add(CommandsRegistry.registerCommand(CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, (_accessor, coordinatorSessionId: unknown) => this._openProjectSettings(coordinatorSessionId)));
 		store.add(this._chatSessionsService.onDidChangeSessionOptions(e => {
 			const session = this._sessions.get(e.sessionResource);
 			if (!session || this._isRevertingModel) {
@@ -124,6 +134,8 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					participant: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
 					backend,
 					outbox,
+					onCoordinatorReplaced: () => void this._cloudProjectsService.model.refresh(),
+					openProjectSettings: async () => this._openProjectSettings(sessionId),
 					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),
 					pickRecovery: recovery => this._pickRecovery(recovery),
 					logService: this._logService,
@@ -269,6 +281,21 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			},
 			save: entries => this._storageService.store(outboxStorageKey, JSON.stringify(entries), StorageScope.PROFILE, StorageTarget.MACHINE),
 		};
+	}
+
+	private _findProject(coordinatorSessionId: unknown): ICloudProject | undefined {
+		const state = this._cloudProjectsService.model.state;
+		if (state.kind !== 'ready' || typeof coordinatorSessionId !== 'string') {
+			return undefined;
+		}
+		return [...state.projects, ...state.shared].find(candidate => candidate.coordinator?.sessionId === coordinatorSessionId);
+	}
+
+	private _openProjectSettings(coordinatorSessionId: unknown): void {
+		const project = this._findProject(coordinatorSessionId);
+		if (project) {
+			this._cloudProjectsService.sections.find(section => section.id === 'settings')?.open(project);
+		}
 	}
 
 	private async _pickRecovery(recovery: ICloudProjectRecovery): Promise<CloudProjectsRecoveryAction | undefined> {

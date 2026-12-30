@@ -9,6 +9,7 @@ import { IChatProgress, IChatToolInvocationSerialized } from '../../../../chat/c
 import { IChatSessionHistoryItem } from '../../../../chat/common/chatSessionsService.js';
 import { ToolDataSource } from '../../../../chat/common/tools/languageModelToolsService.js';
 import { ICloudProjectMessage } from './cloudProjects.js';
+import { classifyCloudProjectsTool } from './cloudProjectsToolCards.js';
 import { CloudProjectsChatTurnPart, ICloudProjectPendingInput, ICloudProjectPendingPermission, ICloudProjectsChatTurn, neutralizeExternalCloudProjectImages } from './cloudProjectsChat.js';
 
 /** Data a permission button carries back to the agent in `acceptedConfirmationData` or `rejectedConfirmationData`. */
@@ -77,6 +78,54 @@ export function createCloudProjectsToolInvocation(tool: ICloudProjectMessage['to
 	};
 }
 
+/** What cards need to link back into Cloud Projects. */
+export interface ICloudProjectsCardContext {
+	readonly projectName?: string;
+	readonly coordinatorSessionId?: string;
+}
+
+export const CLOUD_PROJECTS_OPEN_SESSION_COMMAND = 'cloudProjects.chat.openSession';
+export const CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND = 'cloudProjects.chat.openProjectSettings';
+
+/** A link that runs one of the commands above; only those are enabled in the card, so the link can't run anything else. */
+function appendCommandLink(text: MarkdownString, label: string, command: string, args: readonly string[]): void {
+	const uri = `command:${command}?${encodeURIComponent(JSON.stringify(args))}`;
+	text.appendMarkdown(`[${label.replace(/[[\]\\]/gu, '\\$&')}](${uri})`);
+}
+
+/** A tool call as a card when it means more to the person than a tool row, otherwise as the ordinary tool row. */
+export function createCloudProjectsToolPart(tool: ICloudProjectMessage['tools'][number], context?: ICloudProjectsCardContext): IChatProgress {
+	const card = classifyCloudProjectsTool(tool);
+	const text = new MarkdownString(undefined, { isTrusted: { enabledCommands: [CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND] }, supportHtml: false });
+	const coordinator = context?.coordinatorSessionId;
+	switch (card.kind) {
+		case 'kit':
+			text.appendMarkdown('**').appendText(localize('cloudProjects.chat.kitTeam', "{0} team", card.kitName)).appendMarkdown('**');
+			for (const lane of card.lanes) {
+				text.appendMarkdown('\n- ').appendText(lane.title || lane.name);
+			}
+			return { kind: 'markdownContent', content: text };
+		case 'memoryUpdated':
+			text.appendText(context?.projectName
+				? localize('cloudProjects.chat.memoryUpdatedFor', "Updated memory for {0}", context.projectName)
+				: localize('cloudProjects.chat.memoryUpdated', "Updated project memory"));
+			if (coordinator) {
+				text.appendText(' ');
+				appendCommandLink(text, localize('cloudProjects.chat.openMemorySettings', "Open Settings"), CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, [coordinator]);
+			}
+			return { kind: 'markdownContent', content: text };
+		case 'messagedSession':
+			text.appendText(localize('cloudProjects.chat.messagedSession', "Messaged session"));
+			if (coordinator) {
+				text.appendText(' ');
+				appendCommandLink(text, localize('cloudProjects.chat.openMessagedSession', "Open"), CLOUD_PROJECTS_OPEN_SESSION_COMMAND, [coordinator, card.sessionId]);
+			}
+			return { kind: 'markdownContent', content: text };
+		default:
+			return createCloudProjectsToolInvocation(tool);
+	}
+}
+
 function createImagePart(image: ICloudProjectMessage['images'][number]): IChatProgress {
 	if (image.expired) {
 		return { kind: 'markdownContent', content: new MarkdownString().appendText(localize('cloudProjects.chat.expiredImage', "[This image has expired.]")) };
@@ -89,12 +138,12 @@ function createImagePart(image: ICloudProjectMessage['images'][number]): IChatPr
 }
 
 /** Converts one part of a turn's response into what the chat surface renders. */
-export function createCloudProjectsResponsePart(part: CloudProjectsChatTurnPart): IChatProgress {
+export function createCloudProjectsResponsePart(part: CloudProjectsChatTurnPart, context?: ICloudProjectsCardContext): IChatProgress {
 	switch (part.kind) {
 		case 'text':
 			return { kind: 'markdownContent', content: createCloudProjectsMarkdown(part.text) };
 		case 'tool':
-			return createCloudProjectsToolInvocation(part.tool);
+			return createCloudProjectsToolPart(part.tool, context);
 		case 'image':
 			return createImagePart(part.image);
 	}
@@ -144,6 +193,7 @@ export function isCloudProjectsPermissionConfirmationData(value: unknown): value
 export interface ICloudProjectsHistoryOptions {
 	readonly participant: string;
 	readonly modelId?: string;
+	readonly context?: ICloudProjectsCardContext;
 	readonly pendingInput?: ICloudProjectPendingInput;
 	readonly pendingPermission?: ICloudProjectPendingPermission;
 }
@@ -162,7 +212,7 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
 				timestamp: turn.request.timestamp,
 			});
 		}
-		const parts = turn.response.map(createCloudProjectsResponsePart);
+		const parts = turn.response.map(part => createCloudProjectsResponsePart(part, options.context));
 		if (isLast) {
 			if (options.pendingInput) {
 				parts.push(createCloudProjectsQuestionPart(options.pendingInput));
@@ -185,7 +235,14 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
  * finishes the line is removed and the finished card takes its place. `shown`
  * remembers what was last emitted per call, so a poll that changed nothing emits nothing.
  */
-export function getCloudProjectsToolProgress(shown: Map<string, string>, tool: ICloudProjectMessage['tools'][number]): IChatProgress[] {
+export function getCloudProjectsToolProgress(shown: Map<string, string>, tool: ICloudProjectMessage['tools'][number], context?: ICloudProjectsCardContext): IChatProgress[] {
+	const kind = classifyCloudProjectsTool(tool).kind;
+	if (kind === 'hidden' || kind === 'memoryUpdated' && shown.has('\0memory') && shown.get('\0memory') !== tool.id) {
+		return [];
+	}
+	if (kind === 'memoryUpdated') {
+		shown.set('\0memory', tool.id);
+	}
 	const id = `tool:${tool.id}`;
 	const previous = shown.get(tool.id);
 	if (toolStatusIsDone(tool.status)) {
@@ -193,7 +250,7 @@ export function getCloudProjectsToolProgress(shown: Map<string, string>, tool: I
 			return [];
 		}
 		shown.set(tool.id, 'done');
-		const card = createCloudProjectsToolInvocation(tool);
+		const card = createCloudProjectsToolPart(tool, context);
 		return previous === undefined ? [card] : [{ kind: 'progressMessage', id, remove: true, content: new MarkdownString() }, card];
 	}
 	const text = tool.progressMessage ?? tool.name;
