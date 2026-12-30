@@ -3,9 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { createCloudProjectsRequestId, ICloudProjectMessage, ICloudProjectsHistorySlice, restoreShortenedCloudProjectMessage } from './cloudProjects.js';
+import { createCloudProjectsCommandId, createCloudProjectsRequestId, ICloudProjectMessage, ICloudProjectsHistorySlice, restoreShortenedCloudProjectMessage } from './cloudProjects.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+import { cloudProjectsPaths } from './cloudProjectsPaths.js';
 import {
 	CloudProjectsCommandKind,
 	ICloudProjectChatSnapshot,
@@ -30,12 +31,6 @@ export interface ICloudProjectsCommandReceipt {
 	readonly error?: string;
 }
 
-export interface ICloudProjectsModel {
-	readonly id: string;
-	readonly name: string;
-	readonly description?: string;
-}
-
 export type CloudProjectsRecoveryAction = 'reconnect' | 'fresh' | 'replacement';
 
 /** The coordinator conversation operations the chat needs. Reads never wake a sandbox; only {@link sendCommand} may. */
@@ -51,7 +46,6 @@ export interface ICloudProjectsChatBackend {
 	sendCommand(sessionId: string, command: ICloudProjectsCommand): Promise<void>;
 	getCommandReceipt(commandId: string): Promise<ICloudProjectsCommandReceipt>;
 	uploadAttachment(contentType: string, data: Uint8Array): Promise<string>;
-	listModels(): Promise<readonly ICloudProjectsModel[]>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -72,27 +66,6 @@ function parseSlice(value: unknown): ICloudProjectsHistorySlice {
 
 const deliveredStatuses = new Set(['delivered', 'consumed', 'applied', 'completed', 'processed']);
 const rejectedStatuses = new Set(['rejected', 'failed', 'refused', 'expired']);
-
-/** Reads the model catalog tolerantly: a list or `{models}`, entries without a name fall back to their id, entries without an id are skipped. */
-export function parseCloudProjectsModels(value: unknown): readonly ICloudProjectsModel[] {
-	const list = Array.isArray(value) ? value : asRecord(value)?.models;
-	if (!Array.isArray(list)) {
-		return [];
-	}
-	const seen = new Set<string>();
-	const models: ICloudProjectsModel[] = [];
-	for (const entry of list) {
-		const record = asRecord(entry);
-		const id = typeof entry === 'string' ? entry : typeof record?.id === 'string' ? record.id : undefined;
-		if (!id || seen.has(id)) {
-			continue;
-		}
-		seen.add(id);
-		const name = [record?.name, record?.displayName, record?.label].find((candidate): candidate is string => typeof candidate === 'string' && !!candidate);
-		models.push({ id, name: name ?? id, description: typeof record?.description === 'string' ? record.description : undefined });
-	}
-	return models;
-}
 
 export function parseCloudProjectsCommandReceipt(commandId: string, value: unknown): ICloudProjectsCommandReceipt {
 	const record = asRecord(value);
@@ -130,9 +103,14 @@ export class CloudProjectsChatClient implements ICloudProjectsChatBackend {
 		return parseCloudProjectRecovery(await this.api.get<unknown>(`sessions/${encodeURIComponent(sessionId)}/recovery`));
 	}
 
+	/** Which actions are allowed is the caller's decision, from the recovery options; this sends exactly what the contract defines. */
 	async runRecovery(sessionId: string, action: CloudProjectsRecoveryAction): Promise<void> {
-		const path = action === 'reconnect' ? 'reconnect' : action === 'replacement' ? 'replacement' : 'ensure-ready';
-		await this.api.write(`sessions/${encodeURIComponent(sessionId)}/${path}`, { requestId: createCloudProjectsRequestId(), ...(action === 'fresh' ? { fresh: true } : {}) }, { idField: 'requestId' });
+		const commandId = createCloudProjectsCommandId();
+		if (action === 'replacement') {
+			await this.api.write(cloudProjectsPaths.sessionReplacement(sessionId), { commandId, confirmed: true });
+		} else {
+			await this.api.write(cloudProjectsPaths.sessionReconnect(sessionId), { commandId, ...(action === 'fresh' ? { fresh: true } : {}) });
+		}
 	}
 
 	async restore(sessionId: string): Promise<void> {
@@ -161,9 +139,5 @@ export class CloudProjectsChatClient implements ICloudProjectsChatBackend {
 			throw new CloudProjectsApiError('The Cloud Projects attachment response was invalid.', 'invalid_response', undefined, false);
 		}
 		return id;
-	}
-
-	async listModels(): Promise<readonly ICloudProjectsModel[]> {
-		return parseCloudProjectsModels(await this.api.get<unknown>('copilot-models'));
 	}
 }

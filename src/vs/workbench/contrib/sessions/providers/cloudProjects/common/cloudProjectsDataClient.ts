@@ -171,15 +171,15 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	sendSessionMessage(sessionId: string, message: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		return this._command(sessionId, { type: 'message', text: message }, options);
+		return this._command(sessionId, 'send', { text: message }, options);
 	}
 
 	startWorker(coordinatorSessionId: string, prompt: string, repositoryId?: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		return this._command(coordinatorSessionId, { type: 'start_worker', text: prompt, repositoryId }, options);
+		return this._command(coordinatorSessionId, 'start_worker', { text: prompt, repositoryId }, options);
 	}
 
 	cancelSession(sessionId: string, options?: ICloudProjectsWriteRequestOptions): Promise<ICloudProjectCommandResult> {
-		return this._command(sessionId, { type: 'cancel' }, options);
+		return this._command(sessionId, 'cancel', {}, options);
 	}
 
 	async renameSession(sessionId: string, title: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
@@ -198,9 +198,9 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		await this._api.write(cloudProjectsPaths.sessionClose(sessionId), { commandId: this._commandId(options) });
 	}
 
-	private async _command(sessionId: string, body: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteRequestOptions | undefined): Promise<ICloudProjectCommandResult> {
+	private async _command(sessionId: string, kind: string, payload: Readonly<Record<string, unknown>>, options: ICloudProjectsWriteRequestOptions | undefined): Promise<ICloudProjectCommandResult> {
 		const commandId = this._commandId(options);
-		const response = await this._api.write<unknown>(cloudProjectsPaths.sessionCommands(sessionId), { commandId, ...body });
+		const response = await this._api.write<unknown>(cloudProjectsPaths.sessionCommands(sessionId), { commandId, kind, payload });
 		return parseCloudProjectCommandResult(response, commandId);
 	}
 
@@ -324,21 +324,31 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 		for (const sessionId of options.runningSessionIds ?? []) {
 			await this.cancelSession(sessionId);
 		}
-		const body = { commandId: this._commandId(options), stopped: true };
+		await this._setStopped(projectId, true, options);
+	}
+
+	resumeProject(projectId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
+		return this._setStopped(projectId, false, options);
+	}
+
+	/**
+	 * The one implementation of stop and resume (`PUT` without `If-Match`). A 503 `project_stop_incomplete` or
+	 * `project_resume_incomplete` is resent with the identical request; a 409 `project_stop_conflict` is surfaced
+	 * so the caller re-reads the state.
+	 */
+	private async _setStopped(projectId: string, stopped: boolean, options: ICloudProjectsWriteRequestOptions | undefined): Promise<void> {
+		const body = { commandId: this._commandId(options), stopped };
+		const incompleteCode = stopped ? 'project_stop_incomplete' : 'project_resume_incomplete';
 		for (let attempt = 1; ; attempt++) {
 			try {
 				await this._api.write(cloudProjectsPaths.stop(projectId), body, { method: 'PUT' });
 				return;
 			} catch (error) {
-				if (!(error instanceof CloudProjectsApiError) || error.code !== 'project_stop_incomplete' || attempt >= maxStopAttempts) {
+				if (!(error instanceof CloudProjectsApiError) || error.code !== incompleteCode || attempt >= maxStopAttempts) {
 					throw error;
 				}
 			}
 		}
-	}
-
-	async resumeProject(projectId: string, options?: ICloudProjectsWriteRequestOptions): Promise<void> {
-		await this._put(cloudProjectsPaths.stop(projectId), { stopped: false }, options);
 	}
 
 	async getAccountSettings(): Promise<ICloudProjectsAccountSettings> {

@@ -29,14 +29,16 @@ export function parseCloudProjectsCoordinatorResource(resource: URI): string | u
 	}
 }
 
-/** The command kinds the service accepts on `POST /sessions/:id/commands`. */
+/**
+ * The command kinds sent to `POST /sessions/:id/commands`. `send`, `cancel` and `model` follow the service contract;
+ * a message typed while a turn runs is also a `send`. The answer and permission kinds are not covered by it and are unverified.
+ */
 export const CloudProjectsCommandKind = {
-	SendMessage: 'send_message',
-	Steer: 'steer',
+	Send: 'send',
 	Cancel: 'cancel',
+	SetModel: 'model',
 	AnswerQuestion: 'answer_question',
 	PermissionResponse: 'permission_response',
-	SetModel: 'set_model',
 } as const;
 export type CloudProjectsCommandKind = typeof CloudProjectsCommandKind[keyof typeof CloudProjectsCommandKind];
 
@@ -51,6 +53,33 @@ export interface ICloudProjectPendingPermission {
 	readonly id: string;
 	readonly title: string;
 	readonly description?: string;
+}
+
+export interface ICloudProjectModelChoice {
+	readonly id: string;
+	readonly name: string;
+	/** Why the model can't be picked, from the service; a choice with a reason is never offered. */
+	readonly unavailableReason?: string;
+	readonly selectable?: boolean;
+	readonly policyState?: string;
+}
+
+export interface ICloudProjectModelSelection {
+	readonly current?: { readonly id: string; readonly name: string };
+	readonly choices: readonly ICloudProjectModelChoice[];
+	readonly unavailableReason?: string;
+}
+
+export interface ICloudProjectConfigOption {
+	readonly values: readonly string[];
+	readonly labels: Readonly<Record<string, string>>;
+	readonly default?: string;
+}
+
+export interface ICloudProjectModelConfig {
+	readonly current: { readonly reasoningEffort?: string; readonly contextTier?: string };
+	/** What each group of models supports; a model absent from every group has no extra settings. */
+	readonly options: readonly { readonly modelIds: readonly string[]; readonly reasoningEffort?: ICloudProjectConfigOption; readonly contextTier?: ICloudProjectConfigOption }[];
 }
 
 export interface ICloudProjectHistoryInfo {
@@ -68,6 +97,8 @@ export interface ICloudProjectChatSnapshot {
 	readonly history: ICloudProjectHistoryInfo;
 	readonly pendingInput?: ICloudProjectPendingInput;
 	readonly pendingPermission?: ICloudProjectPendingPermission;
+	readonly modelSelection?: ICloudProjectModelSelection;
+	readonly modelConfig?: ICloudProjectModelConfig;
 }
 
 export interface ICloudProjectHistoryPage {
@@ -91,6 +122,80 @@ function parseHistoryInfo(value: unknown): ICloudProjectHistoryInfo {
 		lineage: asString(record?.lineage),
 		before: asString(record?.before),
 		predecessor: asString(predecessor) ?? asString(asRecord(predecessor)?.sessionId),
+	};
+}
+
+function parseNamedModel(value: unknown): { id: string; name: string } | undefined {
+	const record = asRecord(value);
+	const id = asString(record?.id);
+	return id ? { id, name: asString(record?.name) ?? id } : undefined;
+}
+
+/** Reads the model list tolerantly: a missing or null list is empty, entries without an id are skipped, enums stay open. */
+export function parseCloudProjectModelSelection(value: unknown): ICloudProjectModelSelection | undefined {
+	const record = asRecord(value);
+	if (!record) {
+		return undefined;
+	}
+	const choices: ICloudProjectModelChoice[] = [];
+	for (const entry of Array.isArray(record.choices) ? record.choices : []) {
+		const model = parseNamedModel(entry);
+		if (!model) {
+			continue;
+		}
+		const choice = asRecord(entry);
+		choices.push({
+			...model,
+			unavailableReason: asString(choice?.unavailableReason),
+			selectable: typeof choice?.selectable === 'boolean' ? choice.selectable : undefined,
+			policyState: asString(asRecord(choice?.policy)?.state),
+		});
+	}
+	return { current: parseNamedModel(record.current), choices, unavailableReason: asString(record.unavailableReason) };
+}
+
+/** A choice is pickable when it has no unavailable reason, isn't marked unselectable, and its policy is absent or enabled. */
+export function isCloudProjectModelPickable(choice: ICloudProjectModelChoice): boolean {
+	return !choice.unavailableReason && choice.selectable !== false && (choice.policyState === undefined || choice.policyState === 'enabled');
+}
+
+function parseConfigOption(value: unknown): ICloudProjectConfigOption | undefined {
+	const record = asRecord(value);
+	if (!record || !Array.isArray(record.values)) {
+		return undefined;
+	}
+	const values = record.values.filter((entry): entry is string => typeof entry === 'string' && !!entry);
+	const labels: Record<string, string> = {};
+	for (const [key, label] of Object.entries(asRecord(record.labels) ?? {})) {
+		if (typeof label === 'string') {
+			labels[key] = label;
+		}
+	}
+	return values.length ? { values, labels, default: asString(record.default) } : undefined;
+}
+
+export function parseCloudProjectModelConfig(value: unknown): ICloudProjectModelConfig | undefined {
+	const record = asRecord(value);
+	if (!record) {
+		return undefined;
+	}
+	const current = asRecord(record.current);
+	return {
+		current: { reasoningEffort: asString(current?.reasoningEffort), contextTier: asString(current?.contextTier) },
+		options: (Array.isArray(record.options) ? record.options : []).flatMap(entry => {
+			const option = asRecord(entry);
+			const modelIds = Array.isArray(option?.modelIds) ? option.modelIds.filter((id): id is string => typeof id === 'string') : [];
+			return option && modelIds.length ? [{ modelIds, reasoningEffort: parseConfigOption(option.reasoningEffort), contextTier: parseConfigOption(option.contextTier) }] : [];
+		}),
+	};
+}
+
+/** The body of a `model` command. `autoTier` is only meaningful for the automatic model, so it is dropped for any other. */
+export function createCloudProjectsModelPayload(modelId: string, settings: { readonly reasoningEffort?: string; readonly autoTier?: string } = {}): Record<string, string> {
+	return {
+		modelId,
+		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(modelId === 'auto' && settings.autoTier ? { autoTier: settings.autoTier } : {}),
 	};
 }
 
@@ -118,6 +223,8 @@ export function parseCloudProjectChatSnapshot(value: unknown): ICloudProjectChat
 			title: typeof permission.title === 'string' ? permission.title : '',
 			description: typeof permission.description === 'string' ? permission.description : undefined,
 		} : undefined,
+		modelSelection: parseCloudProjectModelSelection(record.modelSelection),
+		modelConfig: parseCloudProjectModelConfig(record.modelConfig),
 	};
 }
 
@@ -277,6 +384,10 @@ export type CloudProjectsSendFailure =
 	| { readonly kind: 'unknownOutcome' }
 	| { readonly kind: 'turnActive' }
 	| { readonly kind: 'sessionNotReady' }
+	| { readonly kind: 'modelUnavailable' }
+	| { readonly kind: 'modelConfigUnavailable' }
+	| { readonly kind: 'archived' }
+	| { readonly kind: 'sessionStopped' }
 	| { readonly kind: 'notAuthorized' }
 	| { readonly kind: 'signedOut' }
 	| { readonly kind: 'rejected'; readonly code: string; readonly message: string };
@@ -289,11 +400,13 @@ export function classifyCloudProjectsSendFailure(error: unknown): CloudProjectsS
 		if (error.code === 'not_authorized') {
 			return { kind: 'notAuthorized' };
 		}
-		if (error.code === 'turn_active' || error.status === 409 && error.code !== 'session_not_ready') {
-			return { kind: 'turnActive' };
-		}
-		if (error.code === 'session_not_ready') {
-			return { kind: 'sessionNotReady' };
+		switch (error.code) {
+			case 'turn_active': return { kind: 'turnActive' };
+			case 'session_not_ready': return { kind: 'sessionNotReady' };
+			case 'model_unavailable': return { kind: 'modelUnavailable' };
+			case 'model_config_unavailable': return { kind: 'modelConfigUnavailable' };
+			case 'session_archived': return { kind: 'archived' };
+			case 'session_stopped': return { kind: 'sessionStopped' };
 		}
 		if (error.outcomeUnknown || error.code === 'unknown_outcome') {
 			return { kind: 'unknownOutcome' };
