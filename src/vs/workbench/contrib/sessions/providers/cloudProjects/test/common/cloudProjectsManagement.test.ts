@@ -143,6 +143,21 @@ suite('Cloud Projects model', () => {
 		return store.add(new CloudProjectsModel(() => management));
 	}
 
+	test('a background refresh does not overlap a read that is still running', async () => {
+		const management = new CloudProjectsMockManagement();
+		let reads = 0;
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		management.listProjects = async () => { reads++; await gate; return { projects: [], writable: true }; };
+		const model = createModel(management);
+		const first = model.refresh();
+		await model.refresh({ background: true });
+		release();
+		await first;
+		await model.refresh({ background: true });
+		assert.strictEqual(reads, 2);
+	});
+
 	test('reports signed-out and not-authorized states, and recovers on refresh', async () => {
 		const failing = new CloudProjectsMockManagement();
 		let failure: Error | undefined = new CloudProjectsApiError('x', 'not_signed_in', undefined, false);

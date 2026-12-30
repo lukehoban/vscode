@@ -332,7 +332,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			if (visible) {
 				void this.refresh(!this._loaded);
 				// Polling only lists data, so it never wakes a sandbox. It stops as soon as the view is hidden.
-				this._poll.cancelAndSet(() => void this.refresh(false), POLL_INTERVAL_MS);
+				this._poll.cancelAndSet(() => void this.cloudProjectsService.model.refresh({ background: true }), POLL_INTERVAL_MS);
 			} else {
 				this._poll.cancel();
 			}

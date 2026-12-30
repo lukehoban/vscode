@@ -82,6 +82,7 @@ export class CloudProjectsModel extends Disposable {
 
 	private _state: CloudProjectsViewState = { kind: 'loading' };
 	private _generation = 0;
+	private _refreshing = false;
 
 	constructor(private readonly management: () => ICloudProjectsManagement) {
 		super();
@@ -110,9 +111,24 @@ export class CloudProjectsModel extends Disposable {
 	}
 
 	/** Reloads the index. A slower earlier refresh never replaces the result of a later one. */
-	async refresh(options: { readonly showLoading?: boolean } = {}): Promise<void> {
+	async refresh(options: { readonly showLoading?: boolean; readonly background?: boolean } = {}): Promise<void> {
+		if (options.background && this._refreshing) {
+			// A periodic refresh never overlaps a read that is still running.
+			return;
+		}
 		const generation = ++this._generation;
-		if (options.showLoading) {
+		this._refreshing = true;
+		try {
+			await this._refresh(generation, options.showLoading);
+		} finally {
+			if (generation === this._generation) {
+				this._refreshing = false;
+			}
+		}
+	}
+
+	private async _refresh(generation: number, showLoading: boolean | undefined): Promise<void> {
+		if (showLoading) {
 			this._setState({ kind: 'loading' });
 		}
 		const management = this.management();
