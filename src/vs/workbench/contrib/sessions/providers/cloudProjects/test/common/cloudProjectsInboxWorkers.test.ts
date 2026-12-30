@@ -181,6 +181,9 @@ suite('Cloud Projects inbox and workers', () => {
 		const tooShort = buildCloudProjectInboxAnswers(entry.questions, { t: 'ab' });
 		const tooLong = buildCloudProjectInboxAnswers(entry.questions, { t: 'abcdef' });
 		const fine = buildCloudProjectInboxAnswers(entry.questions, { t: 'abcd' });
+		const blank = buildCloudProjectInboxAnswers(entry.questions, { t: '  ' });
+		const blankRequired = buildCloudProjectInboxAnswers([{ ...entry.questions[0], required: true }], { t: '' });
+		assert.deepStrictEqual({ invalid: blank.invalid, skipped: blank.answers?.t, requiredMissing: blankRequired.missing, requiredInvalid: blankRequired.invalid }, { invalid: [], skipped: { state: 'skipped' }, requiredMissing: ['t'], requiredInvalid: [] });
 		assert.deepStrictEqual({ defaults: getCloudProjectInboxDefaultInputs(entry.questions), tooShort: tooShort.invalid, tooLong: tooLong.invalid, fine: fine.invalid }, { defaults: { many: ['a'] }, tooShort: ['t'], tooLong: ['t'], fine: [] });
 	});
 

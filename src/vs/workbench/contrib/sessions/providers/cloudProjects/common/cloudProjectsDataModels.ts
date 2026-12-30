@@ -512,7 +512,7 @@ export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectI
 	const invalid: string[] = [];
 	for (const question of questions) {
 		const input = inputs[question.id];
-		const measured = question.kind === 'text' && typeof input === 'string' ? input.trim().length : (question.kind === 'number' || question.kind === 'integer') && typeof input === 'number' ? input : undefined;
+		const measured = question.kind === 'text' && typeof input === 'string' && input.trim() ? input.trim().length : (question.kind === 'number' || question.kind === 'integer') && typeof input === 'number' ? input : undefined;
 		if (measured !== undefined && !isInLimits(question, measured)) {
 			invalid.push(question.id);
 			continue;
