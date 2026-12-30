@@ -174,7 +174,11 @@ export class CloudProjectAutomationsView extends Disposable {
 		dom.clearNode(this._formContainer);
 		this._form.value = this._instantiationService.createInstance(CloudProjectAutomationForm, this._formContainer, this._currentProject, automation, prompt, {
 			save: async (input: ICloudProjectAutomationInput) => {
-				const result = await this._model.save(input, automation);
+				// After a conflict the list is read again; the next save is then based on the current version while the form keeps what was typed.
+				const current = automation && this._model.state.kind === 'ready'
+					? this._model.state.automations.find(candidate => getAutomationKey(candidate) === getAutomationKey(automation)) ?? automation
+					: undefined;
+				const result = await this._model.save(input, current);
 				if (result.status === CloudProjectsWriteStatus.Succeeded) {
 					status(localize('cloudProjects.automations.saved', "Automation saved."));
 					this._closeForm();
@@ -182,6 +186,9 @@ export class CloudProjectAutomationsView extends Disposable {
 				}
 				return false;
 			},
+			validateTriggers: this._model.canValidateTriggers ? (repositoryId, triggers) => this._model.validateTriggers(repositoryId, triggers, automation?.automationId) : undefined,
+			getModels: () => this._model.listModels(),
+			getTriggerCatalog: () => this._model.getTriggerCatalog(),
 			cancel: () => this._closeForm(),
 		});
 		this._form.value.focus();
@@ -215,9 +222,6 @@ export class CloudProjectAutomationsView extends Disposable {
 		const condition = getCloudProjectCondition(this._currentProject);
 		if (readOnly) {
 			this._message(localize('cloudProjects.automations.readOnly', "Your account can only view automations. Creating, changing and running them is turned off."));
-		}
-		if (!this._model.canAuthor) {
-			this._message(localize('cloudProjects.automations.authoringUnavailable', "Creating, editing and deleting automations is not available against the real service yet."));
 		}
 		if (condition === CloudProjectCondition.Stopped) {
 			this._message(localize('cloudProjects.automations.stopped', "This project is stopped, so its automations are paused."));

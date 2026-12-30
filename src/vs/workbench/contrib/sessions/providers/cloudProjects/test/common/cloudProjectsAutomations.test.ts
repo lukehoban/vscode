@@ -6,10 +6,10 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
-import { CloudProjectAutomationsClient, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
+import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectAutomationsModel, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { isVisibleAutomationTag, parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -140,15 +140,150 @@ suite('Cloud Projects automations', () => {
 			model.dispose();
 		});
 
-		test('only active runs can be stopped, and authoring is mock only', async () => {
+		test('only active runs can be stopped', async () => {
 			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'running', origin: 'cron', blocked: false }), true);
 			assert.strictEqual(canStopCloudProjectAutomationRun({ runId: 'r', automationId: 'a', revisionId: 'v', state: 'completed', outcome: 'completed', origin: 'cron', blocked: false }), false);
 			const real = createModel(createClient(() => json({})).client);
-			assert.strictEqual(real.model.canAuthor, false);
-			const mock = createModel();
-			assert.strictEqual(mock.model.canAuthor, true);
+			assert.strictEqual(real.model.canAuthor, true);
 			real.model.dispose();
-			mock.model.dispose();
+		});
+	});
+	suite('authoring', () => {
+		const input = { name: 'Weekly', prompt: 'Summarize', repositoryId: '7', enabled: true, triggers: [{ kind: 'schedule' as const, cron: '0 9 * * 1' }] };
+		const existing = parseCloudProjectAutomation(rawAutomation)!;
+
+		test('a create sends the project tag and enabled, an edit sends neither and a matching If-Match', async () => {
+			const create = buildCloudProjectAutomationSaveBody({ commandId: 'c1', definitionId: 'd1', projectId: 'proj', input });
+			assert.deepStrictEqual(Object.keys(create).sort(), ['commandId', 'definitionId', 'enabled', 'expectedGeneration', 'name', 'prompt', 'tags', 'triggers']);
+			assert.deepStrictEqual({ generation: create.expectedGeneration, tags: create.tags }, { generation: 0, tags: ['project:proj'] });
+			const edit = buildCloudProjectAutomationSaveBody({ commandId: 'c2', definitionId: 'a1', projectId: 'proj', input, automation: existing });
+			assert.deepStrictEqual({ generation: edit.expectedGeneration, tags: Object.keys(edit).includes('tags'), enabled: Object.keys(edit).includes('enabled') }, { generation: 3, tags: false, enabled: false });
+
+			const headers: (HeadersInit | undefined)[] = [];
+			const client = new CloudProjectAutomationsClient(new CloudProjectsApiClient(async () => 'token', async (_url, init) => {
+				headers.push(init?.headers);
+				return json({});
+			}));
+			await client.authoring!.save({ commandId: 'c2', definitionId: 'a1', projectId: 'proj', input, automation: existing });
+			assert.strictEqual((headers[0] as Headers).get('If-Match'), '3');
+		});
+
+		test('limits are counted in bytes', () => {
+			const multibyte = (count: number) => '€'.repeat(count);
+			const errors = validateCloudProjectAutomationInput({ ...input, name: multibyte(86), prompt: multibyte(8001) });
+			assert.deepStrictEqual({ name: errors.name !== undefined, prompt: errors.prompt !== undefined }, { name: true, prompt: true });
+			const ok = validateCloudProjectAutomationInput({ ...input, name: multibyte(85), prompt: multibyte(8000) });
+			assert.strictEqual(ok.hasErrors, false);
+			assert.notStrictEqual(validateCloudProjectAutomationInput({ ...input, triggers: Array.from({ length: 101 }, () => input.triggers[0]) }).triggers, undefined);
+		});
+
+		test('the same form repeats its command and a changed form makes a new one', async () => {
+			const ids: string[] = [];
+			const mock = new CloudProjectAutomationsMock();
+			const authoring = mock.authoring!;
+			const failing: ICloudProjectAutomationsProvider = Object.assign(Object.create(mock), {
+				authoring: {
+					...authoring,
+					save: async (request: { commandId: string; definitionId: string }) => {
+						ids.push(`${request.commandId}/${request.definitionId}`);
+						throw new Error('down');
+					},
+				},
+			});
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], failing, new TestUi());
+			await model.save(input);
+			await model.save(input);
+			await model.save({ ...input, name: 'Other' });
+			assert.deepStrictEqual({ same: ids[0] === ids[1], changed: ids[2] !== ids[1] }, { same: true, changed: true });
+			model.dispose();
+		});
+
+		test('a stale edit conflicts, keeps the list current and is not resent', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const ui = new TestUi();
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, ui);
+			await model.refresh();
+			const stale = (model.state as { automations: readonly typeof existing[] }).automations[0];
+			await mock.setEnabled(stale, false);
+			const result = await model.save({ ...input, name: 'Edited' }, stale);
+			assert.notStrictEqual(result.status, CloudProjectsWriteStatus.Succeeded);
+			const fresh = (model.state as { automations: readonly typeof existing[] }).automations[0];
+			assert.notStrictEqual(fresh.name, 'Edited');
+			assert.strictEqual((await model.save({ ...input, name: 'Edited' }, fresh)).status, CloudProjectsWriteStatus.Succeeded);
+			model.dispose();
+		});
+
+		test('delete: runs still stopping repeats the same delete, an unavailable service does not', async () => {
+			const attempts: string[] = [];
+			const stopping = createClient(request => {
+				attempts.push(`${request.method} ${request.url}`);
+				return attempts.length === 1 ? json({ error: { code: 'automation_runs_stop_incomplete', message: 'stopping' } }, 409) : new Response(null, { status: 204 });
+			});
+			const ui = new TestUi();
+			ui.confirmRetryAfterUnknownOutcome = async () => true;
+			const model = new CloudProjectAutomationsModel('p', () => ['7'], stopping.client, ui);
+			assert.strictEqual((await model.delete(existing)).status, CloudProjectsWriteStatus.Succeeded);
+			assert.deepStrictEqual(attempts.slice(0, 2), ['DELETE repositories/7/automations/a1', 'DELETE repositories/7/automations/a1']);
+			model.dispose();
+
+			const unavailable = createClient(() => json({ error: { code: 'automation_delete_unavailable', message: 'unavailable' } }, 503));
+			const outcome = await unavailable.client.authoring!.delete(existing).then(() => undefined, error => error);
+			assert.deepStrictEqual({ code: outcome.code, unknown: outcome.outcomeUnknown }, { code: 'automation_delete_unavailable', unknown: false });
+			assert.strictEqual(unavailable.requests.length, 1);
+		});
+
+		test('triggers use the event field, existing ones round-trip and event triggers keep their filters', () => {
+			const parsed = parseCloudProjectAutomation({ ...rawAutomation, triggers: [{ event: 'cron', cron: '0 9 * * 1', future: 1 }, { event: 'pull_request.closed', merged: true }] })!;
+			assert.deepStrictEqual(parsed.triggers.map(trigger => trigger.kind), ['schedule', 'event']);
+			const body = buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'd', projectId: 'p', input: { ...input, triggers: [...parsed.triggers, { kind: 'schedule', cron: '5 4 * * *' }, { kind: 'event', event: 'workflow_run.completed', filters: { conclusions: ['failure'] } }] } });
+			assert.deepStrictEqual(body.triggers, [
+				{ event: 'cron', cron: '0 9 * * 1', future: 1 },
+				{ event: 'pull_request.closed', merged: true },
+				{ event: 'cron', cron: '5 4 * * *' },
+				{ event: 'workflow_run.completed', conclusions: ['failure'] },
+			]);
+		});
+
+		test('the earliest of the listed times is the next run', () => {
+			assert.strictEqual(parseTriggerValidation({ next: ['2027-01-11T09:00:00Z', '2027-01-04T09:00:00Z', '2027-01-18T09:00:00Z'] }).next, '2027-01-04T09:00:00Z');
+			assert.strictEqual(parseTriggerValidation({ next: null }).next, undefined);
+		});
+
+		test('models need an enabled policy, and clearing the model clears the effort', () => {
+			const models = parseCloudProjectAutomationModels({ models: [{ id: 'a', name: 'A', policyState: '', reasoningEfforts: ['low'] }, { id: 'b', policyState: 'enabled', reasoningEfforts: null }, { id: 'c', policyState: 'disabled' }] });
+			assert.deepStrictEqual(models.map(model => [model.id, model.reasoningEfforts]), [['a', ['low']], ['b', []]]);
+			const body = (modelId?: string, reasoningEffort?: string) => buildCloudProjectAutomationSaveBody({ commandId: 'c', definitionId: 'a1', projectId: 'p', input: { ...input, modelId, reasoningEffort }, automation: existing });
+			assert.deepStrictEqual([body().modelId, Object.keys(body()).includes('reasoningEffort')], [undefined, false]);
+			assert.deepStrictEqual({ modelId: body('', 'low').modelId, effort: body('', 'low').reasoningEffort }, { modelId: '', effort: '' });
+			assert.strictEqual(body('a', 'low').reasoningEffort, 'low');
+		});
+
+		test('the trigger catalog hides unsupported events and actions', () => {
+			const catalog = parseCloudProjectTriggerCatalog({ entries: [
+				{ event: 'issues', label: 'Issues', actions: ['opened', 'edited'], unsupportedActions: [{ action: 'edited', supported: false }] },
+				{ event: 'deployment', label: 'Deployment', supported: false, actions: ['created'] },
+			] });
+			assert.deepStrictEqual(catalog, [{ event: 'issues', label: 'Issues', actions: ['opened'] }]);
+		});
+
+		test('refusals of a save are worded clearly', async () => {
+			const refusal = (code: string) => createClient(() => json({ error: { code, message: 'x' } }, 409)).client;
+			const messages: string[] = [];
+			const ui = new TestUi();
+			ui.showError = message => messages.push(message);
+			for (const code of ['automation_name_conflict', 'automation_project_required', 'automation_deleted']) {
+				const model = new CloudProjectAutomationsModel('p', () => ['7'], refusal(code), ui);
+				assert.strictEqual((await model.save(input)).status, CloudProjectsWriteStatus.Failed);
+				model.dispose();
+			}
+			assert.strictEqual(new Set(messages).size, 3);
+			assert.strictEqual(messages.some(message => message.endsWith(': x')), false);
+		});
+
+		test('trigger validation is parsed', async () => {
+			const { client, requests } = createClient(() => json({ triggers: [], next: ['2025-01-20T09:00:00Z'], warnings: ['soon'] }));
+			const result = await client.authoring!.validateTriggers!('7', input.triggers);
+			assert.deepStrictEqual({ next: result.next, warnings: result.warnings, url: requests[0].url }, { next: '2025-01-20T09:00:00Z', warnings: ['soon'], url: 'repositories/7/automation-trigger-validation' });
 		});
 	});
 });

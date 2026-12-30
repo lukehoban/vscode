@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
+import { validateCloudProjectCron } from './cloudProjectsAutomationsModel.js';
 import { ICloudProjectAutomationAuthoring, ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
 import {
 	ICloudProjectAutomation,
@@ -47,33 +48,58 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 		proposalId: 'proposal-weekly', repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', reason: 'Run on weekdays instead.',
 		state: 'pending', etag: '"etag-2"', isNew: false, gate: { state: 'observing', metricName: 'Open dependency pull requests' },
 	}];
-	private _nextId = 1;
 	executionEnabled = true;
 
+	/** The command ids already applied, so that sending a command again changes nothing. */
+	private readonly _appliedCommands = new Set<string>();
+
 	readonly authoring: ICloudProjectAutomationAuthoring = {
-		create: async input => {
-			const automation = this._toAutomation(`automation-${this._nextId++}`, input, 1);
-			this._automations.push({ automation, prompt: input.prompt, runs: [] });
-			return automation;
+		save: async request => {
+			if (this._appliedCommands.has(request.commandId)) {
+				return;
+			}
+			if (request.automation) {
+				const entry = this._find(request.definitionId);
+				if (entry.automation.generation !== request.automation.generation) {
+					throw conflict();
+				}
+				entry.automation = this._toAutomation(request.definitionId, request.input, entry.automation.generation + 1, entry.automation);
+				entry.prompt = request.input.prompt;
+			} else {
+				this._automations.push({ automation: this._toAutomation(request.definitionId, request.input, 1), prompt: request.input.prompt, runs: [] });
+			}
+			this._appliedCommands.add(request.commandId);
 		},
-		update: async (automation, input) => {
+		delete: async automation => {
 			const entry = this._find(automation.automationId);
 			if (entry.automation.generation !== automation.generation) {
 				throw conflict();
 			}
-			entry.automation = this._toAutomation(automation.automationId, input, automation.generation + 1, entry.automation);
-			entry.prompt = input.prompt;
-			return entry.automation;
+			this._automations.splice(this._automations.indexOf(entry), 1);
 		},
-		delete: async automation => {
-			this._automations.splice(this._automations.indexOf(this._find(automation.automationId)), 1);
+		validateTriggers: async (_repositoryId, triggers) => {
+			const invalid = triggers.find(trigger => trigger.kind === 'schedule' && validateCloudProjectCron(trigger.cron));
+			if (invalid?.kind === 'schedule') {
+				throw new CloudProjectsApiError(validateCloudProjectCron(invalid.cron) ?? '', 'invalid_trigger', 400, false);
+			}
+			return { next: triggers.some(trigger => trigger.kind === 'schedule') ? '2025-01-20T09:00:00Z' : undefined, warnings: [] };
 		},
+		listModels: async () => [
+			{ id: 'model-fast', name: 'Fast Model', reasoningEfforts: [] },
+			{ id: 'model-deep', name: 'Deep Model', reasoningEfforts: ['low', 'medium', 'high'] },
+		],
+		getTriggerCatalog: async () => [
+			{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled'] },
+			{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed'] },
+			{ event: 'workflow_run', label: 'Workflow runs', actions: ['completed'] },
+		],
 	};
 
 	private _toAutomation(automationId: string, input: ICloudProjectAutomationInput, generation: number, previous?: ICloudProjectAutomation): ICloudProjectAutomation {
 		return {
-			repositoryId: input.repositoryId, automationId, name: input.name, enabled: input.enabled, generation, revisionId: `revision-${generation}`,
+			repositoryId: input.repositoryId, automationId, name: input.name, enabled: previous ? previous.enabled : input.enabled, generation, revisionId: `revision-${generation}`,
 			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: 0 }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
+			modelId: input.modelId === undefined ? previous?.modelId : input.modelId || undefined,
 		};
 	}
 

@@ -39,8 +39,9 @@ export async function runCloudProjectsWrite<T>(
 	ui: ICloudProjectsWriteUi,
 	actionLabel: string,
 	perform: (commandId: string) => Promise<T>,
+	/** Pass the same identifier again to repeat a command that was not confirmed, otherwise a new one is made. */
+	commandId: string = createCloudProjectsCommandId(),
 ): Promise<CloudProjectsWriteResult<T>> {
-	const commandId = createCloudProjectsCommandId();
 	for (; ;) {
 		try {
 			return { status: CloudProjectsWriteStatus.Succeeded, value: await perform(commandId) };

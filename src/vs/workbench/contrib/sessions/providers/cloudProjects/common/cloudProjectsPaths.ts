@@ -57,7 +57,11 @@ export const cloudProjectsPaths = {
 	// Automations are scoped to a repository; a project lists them for each of its repositories.
 	automations: (repositoryId: string, params: { readonly state?: 'live' | 'deleted'; readonly limit?: number; readonly cursor?: string } = {}) =>
 		withQuery(`repositories/${segment(repositoryId)}/automations`, { ...params }),
+	/** Saving (PUT) and listing (GET) share this path. */
+	automationsSave: (repositoryId: string) => `repositories/${segment(repositoryId)}/automations`,
 	automation: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}`,
+	automationTriggerCatalog: () => 'automation-trigger-catalog',
+	automationTriggerValidation: (repositoryId: string) => `repositories/${segment(repositoryId)}/automation-trigger-validation`,
 	automationEnabled: (repositoryId: string, automationId: string) => `repositories/${segment(repositoryId)}/automations/${segment(automationId)}/enabled`,
 	automationRuns: (repositoryId: string, automationId: string, params: { readonly revision?: string; readonly limit?: number; readonly cursor?: string } = {}) =>
 		withQuery(`repositories/${segment(repositoryId)}/automations/${segment(automationId)}/runs`, { ...params }),
