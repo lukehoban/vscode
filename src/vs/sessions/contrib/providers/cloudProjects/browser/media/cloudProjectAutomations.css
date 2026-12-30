@@ -57,6 +57,14 @@
 	color: var(--vscode-errorForeground);
 }
 
+.cloud-project-automations .automations-section + .automations-section {
+	margin-top: 20px;
+}
+
+.cloud-project-automations .automations-section > h2 + .automation-note {
+	margin-bottom: 8px;
+}
+
 .cloud-project-automations .automations-section h2 {
 	font-size: 13px;
 	font-weight: 600;

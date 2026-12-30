@@ -39,22 +39,38 @@ function conflict(): CloudProjectsApiError {
 /** A stateful, in-memory automations service that answers with the same shapes as the real one. */
 export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProvider {
 
-	private readonly _automations: IMockAutomation[] = [{
-		automation: {
-			repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, generation: 1, revisionId: 'revision-1',
-			triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: true }, tags: ['maintenance'],
-			lastRun: { state: 'completed', outcome: 'completed', source: 'cron', createdAt: '2025-01-13T09:00:00Z', updatedAt: '2025-01-13T09:05:00Z' },
-		},
-		prompt: 'Review outdated dependencies.',
-		runs: [{ runId: 'run-1', automationId: 'automation-weekly', revisionId: 'revision-1', sessionId: 'session-1', state: 'completed', outcome: 'completed', origin: 'cron', createdAt: '2025-01-13T09:00:00Z', updatedAt: '2025-01-13T09:05:00Z', blocked: false }],
-	}];
-	private _proposals: ICloudProjectAutomationProposal[] = [{
-		proposalId: 'proposal-triage', repositoryId: '981234', automationId: '', name: 'Daily issue triage', reason: 'Issues are piling up without labels.',
-		state: 'pending', etag: '"etag-1"', isNew: true,
-	}, {
-		proposalId: 'proposal-weekly', repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', reason: 'Run on weekdays instead.',
-		state: 'pending', etag: '"etag-2"', isNew: false, gate: { state: 'observing', metricName: 'Open dependency pull requests' },
-	}];
+	private readonly _automations: IMockAutomation[];
+	private _proposals: ICloudProjectAutomationProposal[];
+	private readonly _lastScheduled: string;
+	private readonly _nextScheduled: string;
+
+	/** @param _now The clock the sample dates are relative to. */
+	constructor(private readonly _now: () => number = Date.now) {
+		const day = 24 * 60 * 60 * 1000;
+		const now = new Date(this._now());
+		const monday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9) - ((now.getUTCDay() + 6) % 7) * day;
+		const last = monday > now.getTime() ? monday - 7 * day : monday;
+		this._lastScheduled = new Date(last).toISOString();
+		this._nextScheduled = new Date(last + 7 * day).toISOString();
+		const lastEnded = new Date(last + 5 * 60 * 1000).toISOString();
+		this._automations = [{
+			automation: {
+				repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, generation: 1, revisionId: 'revision-1',
+				triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: true }, tags: ['maintenance'],
+				lastRun: { state: 'completed', outcome: 'completed', source: 'cron', createdAt: this._lastScheduled, updatedAt: lastEnded },
+			},
+			prompt: 'Review outdated dependencies.',
+			runs: [{ runId: 'run-1', automationId: 'automation-weekly', revisionId: 'revision-1', sessionId: 'session-1', state: 'completed', outcome: 'completed', origin: 'cron', createdAt: this._lastScheduled, updatedAt: lastEnded, blocked: false }],
+		}];
+		this._proposals = [{
+			proposalId: 'proposal-triage', repositoryId: '981234', automationId: '', name: 'Daily issue triage', reason: 'Issues are piling up without labels.',
+			state: 'pending', etag: '"etag-1"', isNew: true,
+		}, {
+			proposalId: 'proposal-weekly', repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', reason: 'Run on weekdays instead.',
+			state: 'pending', etag: '"etag-2"', isNew: false, gate: { state: 'observing', metricName: 'Open dependency pull requests' },
+		}];
+	}
+
 	executionEnabled = true;
 
 	/** The command ids already applied, so that sending a command again changes nothing. */
@@ -90,7 +106,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 			if (invalid?.kind === 'schedule') {
 				throw new CloudProjectsApiError(validateCloudProjectCron(invalid.cron) ?? '', 'invalid_trigger', 400, false);
 			}
-			return { next: triggers.some(trigger => trigger.kind === 'schedule') ? '2025-01-20T09:00:00Z' : undefined, warnings: [] };
+			return { next: triggers.some(trigger => trigger.kind === 'schedule') ? this._nextScheduled : undefined, warnings: [] };
 		},
 		listModels: async () => [
 			{ id: 'model-fast', name: 'Fast Model', reasoningEfforts: [] },
@@ -133,7 +149,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 
 	async getAutomation(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationDetails> {
 		const entry = this._find(automationId);
-		return { automation: entry.automation, prompt: entry.prompt, modelId: entry.automation.modelId, reasoningEffort: entry.reasoningEffort, scheduleStartsAt: entry.automation.enabled ? '2025-01-20T09:00:00Z' : undefined, executionEnabled: this.executionEnabled };
+		return { automation: entry.automation, prompt: entry.prompt, modelId: entry.automation.modelId, reasoningEffort: entry.reasoningEffort, scheduleStartsAt: entry.automation.enabled ? this._nextScheduled : undefined, executionEnabled: this.executionEnabled };
 	}
 
 	async listRuns(_repositoryId: string, automationId: string): Promise<ICloudProjectAutomationRunsPage> {
@@ -185,7 +201,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 	async listRevisions(automation: ICloudProjectAutomation, cursor?: string): Promise<ICloudProjectAutomationRevisionsPage> {
 		const entry = this._find(automation.automationId);
 		const generation = entry.automation.generation;
-		const all = Array.from({ length: generation }, (_, index) => generation - index).map(number => ({ revisionId: `revision-${number}`, baseRevisionId: number > 1 ? `revision-${number - 1}` : undefined, createdAt: `2025-01-${String(10 + number).padStart(2, '0')}T09:00:00Z`, changedFields: number > 1 ? ['prompt'] : ['name', 'prompt', 'enabled'], fieldsKnown: true, tagsChanged: false }));
+		const all = Array.from({ length: generation }, (_, index) => generation - index).map(number => ({ revisionId: `revision-${number}`, baseRevisionId: number > 1 ? `revision-${number - 1}` : undefined, createdAt: new Date(this._now() - (generation - number + 1) * 24 * 60 * 60 * 1000).toISOString(), changedFields: number > 1 ? ['prompt'] : ['name', 'prompt', 'enabled'], fieldsKnown: true, tagsChanged: false }));
 		const start = cursor ? Number(cursor) : 0;
 		const page = all.slice(start, start + 2);
 		return { revisions: page, nextCursor: start + 2 < all.length ? String(start + 2) : undefined, partial: false };

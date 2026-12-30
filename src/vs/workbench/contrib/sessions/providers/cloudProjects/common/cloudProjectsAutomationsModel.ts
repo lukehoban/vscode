@@ -117,10 +117,10 @@ export function validateCloudProjectCron(expression: string): string | undefined
 	}
 }
 
-/** Describes a cron expression in words, or returns it unchanged when it cannot be described. */
+/** Describes a cron expression in words, in UTC as the service runs schedules, or returns it unchanged when it cannot be described. */
 export function describeCloudProjectCron(expression: string): string {
 	try {
-		return describeAutomationCron(expression);
+		return localize('cloudProjects.automations.cron.utc', "{0} (UTC)", describeAutomationCron(expression));
 	} catch {
 		return expression;
 	}
