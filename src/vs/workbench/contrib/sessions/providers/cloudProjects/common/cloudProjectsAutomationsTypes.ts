@@ -31,7 +31,7 @@ export interface ICloudProjectAutomation {
 	readonly generation: number;
 	readonly revisionId: string;
 	readonly triggers: readonly CloudProjectAutomationTrigger[];
-	readonly activeRuns: { readonly running: number; readonly queued: number; readonly complete: number };
+	readonly activeRuns: { readonly running: number; readonly queued: number; /** Whether the counts are complete; when false they are lower bounds. */ readonly complete: boolean };
 	readonly lastRun?: ICloudProjectAutomationLastRun;
 	/** The tags a person put on the automation; tags the service uses for its own bookkeeping are left out. */
 	readonly tags: readonly string[];
@@ -191,7 +191,7 @@ export function parseCloudProjectAutomation(value: unknown): ICloudProjectAutoma
 		generation: typeof record.generation === 'number' ? record.generation : 1,
 		revisionId: asString(record.activeRevisionId) ?? asString(record.revisionId) ?? '',
 		triggers: Array.isArray(record.triggers) ? record.triggers.flatMap(trigger => parseTrigger(trigger) ?? []) : [],
-		activeRuns: { running: count(activeRuns?.running), queued: count(activeRuns?.queued), complete: count(activeRuns?.complete) },
+		activeRuns: { running: count(activeRuns?.running), queued: count(activeRuns?.queued), complete: activeRuns?.complete !== false },
 		lastRun: lastRun && asString(lastRun.state) !== undefined ? {
 			state: asString(lastRun.state)!,
 			outcome: asString(lastRun.outcome),

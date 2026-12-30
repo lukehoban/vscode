@@ -40,7 +40,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 	private readonly _automations: IMockAutomation[] = [{
 		automation: {
 			repositoryId: '981234', automationId: 'automation-weekly', name: 'Weekly dependency review', enabled: true, generation: 1, revisionId: 'revision-1',
-			triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: 1 }, tags: ['maintenance'],
+			triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: true }, tags: ['maintenance'],
 			lastRun: { state: 'completed', outcome: 'completed', source: 'cron', createdAt: '2025-01-13T09:00:00Z', updatedAt: '2025-01-13T09:05:00Z' },
 		},
 		prompt: 'Review outdated dependencies.',
@@ -104,7 +104,7 @@ export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProv
 	private _toAutomation(automationId: string, input: ICloudProjectAutomationInput, generation: number, previous?: ICloudProjectAutomation): ICloudProjectAutomation {
 		return {
 			repositoryId: input.repositoryId, automationId, name: input.name, enabled: previous ? previous.enabled : input.enabled, generation, revisionId: `revision-${generation}`,
-			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: 0 }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
+			triggers: input.triggers, activeRuns: previous?.activeRuns ?? { running: 0, queued: 0, complete: true }, lastRun: previous?.lastRun, tags: previous?.tags ?? [],
 			modelId: input.modelId === undefined ? previous?.modelId : input.modelId || undefined,
 		};
 	}

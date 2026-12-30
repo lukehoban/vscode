@@ -417,6 +417,11 @@ export class CloudProjectAutomationsView extends Disposable {
 			dom.append(details, dom.$('span', undefined, triggers));
 			const lastRun = automation.lastRun;
 			const lastRunTime = formatTime(lastRun?.updatedAt ?? lastRun?.createdAt);
+			if (automation.activeRuns.running > 0 || !automation.activeRuns.complete) {
+				dom.append(details, dom.$('span', undefined, automation.activeRuns.complete
+					? localize('cloudProjects.automations.activeRuns', "{0} running", automation.activeRuns.running)
+					: localize('cloudProjects.automations.activeRunsAtLeast', "At least {0} running", automation.activeRuns.running)));
+			}
 			dom.append(details, dom.$('span', undefined, lastRun
 				? lastRunTime
 					? localize('cloudProjects.automations.lastRun', "Last run: {0}, {1}", describeRunStatus(lastRun.state, lastRun.outcome), lastRunTime)

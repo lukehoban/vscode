@@ -39,7 +39,7 @@ function createClient(respond: (request: IRequest) => Response) {
 	return { client: new CloudProjectAutomationsClient(new CloudProjectsApiClient(async () => 'token', fetcher)), requests };
 }
 
-const rawAutomation = { id: 'a1', name: 'Weekly', repositoryId: 7, enabled: true, generation: 3, revisionId: 'rev', triggers: [], tags: ['project:x', 'ops'], activeRuns: { running: 0, queued: 0, complete: 0 } };
+const rawAutomation = { id: 'a1', name: 'Weekly', repositoryId: 7, enabled: true, generation: 3, revisionId: 'rev', triggers: [], tags: ['project:x', 'ops'], activeRuns: { running: 0, queued: 0, complete: true } };
 
 suite('Cloud Projects automations', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -165,6 +165,11 @@ suite('Cloud Projects automations', () => {
 			partialKinds: ['changed', 'tagsOnly', 'unknown', 'changed'],
 			atLeast: [true, 2, undefined, true, false],
 		});
+	});
+
+	test('active run counts are a lower bound only when the service says they are incomplete', () => {
+		const parse = (activeRuns: object) => parseCloudProjectAutomation({ ...rawAutomation, activeRuns })?.activeRuns;
+		assert.deepStrictEqual([parse({ running: 2, queued: 1, complete: false }), parse({ running: 1, complete: true })], [{ running: 2, queued: 1, complete: false }, { running: 1, queued: 0, complete: true }]);
 	});
 
 	test('a run with the prompt_delivered state and a completed outcome is finished and cannot be stopped', () => {
