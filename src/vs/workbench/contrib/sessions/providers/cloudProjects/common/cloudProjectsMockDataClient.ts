@@ -184,12 +184,18 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 			workerLimit: this._workerLimit,
 			memory: this._memory,
 			project: { ...this._projectAutonomy, effective: projectEffective, etag: `project-${this._settingsVersion}` },
-			repositories: [...this._autonomy].map(([repositoryId, autonomy]) => ({
-				repositoryId,
-				override: { autonomy, factoryAutonomy: this._repositoryFactory.get(repositoryId) },
-				effective: { autonomy, factoryAutonomy: this._repositoryFactory.get(repositoryId) ?? projectEffective.factoryAutonomy },
-				etag: `repository-${repositoryId}-${this._settingsVersion}`,
-			})),
+			// The service sends an empty etag for a repository that has never had a value of its own.
+			repositories: [...new Set(['981234', '981235', ...this._autonomy.keys(), ...this._repositoryFactory.keys()])].map(repositoryId => {
+				const autonomy = this._autonomy.get(repositoryId);
+				const factoryAutonomy = this._repositoryFactory.get(repositoryId);
+				const hasOverride = autonomy !== undefined || factoryAutonomy !== undefined;
+				return {
+					repositoryId,
+					override: hasOverride ? { autonomy, factoryAutonomy } : null,
+					effective: { autonomy: autonomy ?? projectEffective.autonomy, factoryAutonomy: factoryAutonomy ?? projectEffective.factoryAutonomy },
+					etag: hasOverride ? `repository-${repositoryId}-${this._settingsVersion}` : '',
+				};
+			}),
 		});
 	}
 

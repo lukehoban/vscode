@@ -84,6 +84,39 @@ suite('Cloud Projects settings in the shape the service sends', () => {
 		assert.deepStrictEqual(outcomes, ['readOnly', 'readOnly', 'readOnly', 'readOnly']);
 	});
 
+	test('defaults that were never overridden are written without an etag, and an unusable etag is still refused', async () => {
+		const project = { stopped: false };
+		const cases: [string, unknown, string | undefined][] = [
+			['empty etags', { ...project, project: { effective: { autonomy: 'L3', factoryAutonomy: 'propose' }, etag: '' }, repositories: [{ repositoryId: '1', override: null, effective: { autonomy: 'L3', factoryAutonomy: 'propose' }, etag: '' }] }, 'written'],
+			['absent etags', { ...project, project: { effective: { autonomy: 'L3' } }, repositories: [{ repositoryId: '1', override: null, effective: { autonomy: 'L3' } }] }, 'written'],
+			['invalid etags', { ...project, project: { effective: { autonomy: 'L3' }, etag: 'bad\netag' }, repositories: [{ repositoryId: '1', override: null, effective: { autonomy: 'L3' }, etag: 'bad\netag' }] }, 'refused'],
+		];
+		const results: unknown[] = [];
+		for (const [name, raw, expected] of cases) {
+			const data = new class extends VersionRecordingClient {
+				override async getProjectSettings() {
+					return parseCloudProjectSettings(raw);
+				}
+			}();
+			const model = store.add(new CloudProjectSettingsModel({ projectId: 'project-aster', writable: true }, data, ui));
+			await model.load();
+			const outcomes = [await model.setProjectAutonomy({ autonomy: 'L2' }), await model.setRepositoryAutonomy('1', { autonomy: 'L1' })];
+			results.push([name, outcomes, data.versions, expected]);
+		}
+		assert.deepStrictEqual(results, [
+			['empty etags', ['succeeded', 'succeeded'], [undefined, undefined], 'written'],
+			['absent etags', ['succeeded', 'succeeded'], [undefined, undefined], 'written'],
+			['invalid etags', ['readOnly', 'readOnly'], [], 'refused'],
+		]);
+	});
+
+	test('the mock sends an empty etag for a repository without an override', async () => {
+		const data = new CloudProjectsMockDataClient();
+		await data.setRepositoryAutonomy('project-aster', '981234', { autonomy: null });
+		const settings = await data.getProjectSettings();
+		assert.deepStrictEqual(settings.repositories?.map(r => [r.repositoryId, r.autonomy, r.etag]), [['981234', undefined, ''], ['981235', 'L3', 'repository-981235-2']]);
+	});
+
 	test('connectors decide connected from status, and never from an unknown one', () => {
 		const connectors = parseCloudProjectConnectors({ connectors: [{ name: 'a', status: 'connected' }, { name: 'b', status: 'not_connected' }, { name: 'c', status: 'expired' }, { name: 'd', connected: false, status: 'connected' }] });
 		assert.deepStrictEqual(connectors.map(c => c.connected), [true, false, undefined, false]);
