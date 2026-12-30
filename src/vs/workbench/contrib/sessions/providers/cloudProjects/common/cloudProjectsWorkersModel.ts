@@ -111,6 +111,8 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 			return { readFailed: true, archived, skipped, failed };
 		}
 		let sinceRead = 0;
+		// Archiving a session archives its descendants, so they are neither skipped nor counted when their turn comes.
+		const archivedWithParent = new Set<string>();
 		for (const sessionId of confirmedSessionIds) {
 			if (sinceRead >= archiveRereadEvery) {
 				try {
@@ -120,8 +122,12 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 					// Keep the last copy; the check below still uses the most recent data read.
 				}
 			}
+			if (archivedWithParent.has(sessionId)) {
+				continue;
+			}
 			const worker = latest.find(session => session.sessionId === sessionId);
-			if (!worker || !isCloudProjectWorkerFinished(worker) || isCloudProjectSessionRunning(worker) || !getDescendants(latest, sessionId).every(isCloudProjectWorkerFinished)) {
+			const descendants = worker ? getDescendants(latest, sessionId) : [];
+			if (!worker || !isCloudProjectWorkerFinished(worker) || isCloudProjectSessionRunning(worker) || !descendants.every(isCloudProjectWorkerFinished)) {
 				skipped.push(sessionId);
 				continue;
 			}
@@ -131,6 +137,9 @@ export class CloudProjectsWorkersModel extends CloudProjectsViewModelBase {
 				failed.push({ sessionId, outcome: toCloudProjectsWriteOutcome(result.error) });
 			} else {
 				archived++;
+				for (const descendant of descendants) {
+					archivedWithParent.add(descendant.sessionId);
+				}
 			}
 		}
 		await this.refresh();
