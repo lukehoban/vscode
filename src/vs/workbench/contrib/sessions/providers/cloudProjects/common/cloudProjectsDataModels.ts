@@ -208,6 +208,12 @@ export interface ICloudProjectInboxQuestion {
 	readonly required: boolean;
 	readonly choices: readonly ICloudProjectInboxChoice[];
 	readonly multiple: boolean;
+	/** Whether a typed answer may be given next to (or instead of) the choices. */
+	readonly allowFreeformInput: boolean;
+	/** The answer to start from; its shape follows the question kind. */
+	readonly defaultValue?: CloudProjectInboxQuestionInput;
+	readonly minimum?: number;
+	readonly maximum?: number;
 }
 
 /** Why an item resolved and whether the action behind the answer applied (`effect.status`). */
@@ -302,7 +308,57 @@ function parseInboxQuestion(value: unknown): ICloudProjectInboxQuestion | undefi
 		required: bool(record.required) ?? false,
 		choices: parseInboxChoices(record.options ?? record.choices),
 		multiple: kind === 'multi-select' || (bool(record.multiSelect) ?? bool(record.multiple) ?? false),
+		allowFreeformInput: bool(record.allowFreeformInput) ?? false,
+		defaultValue: parseInboxDefaultValue(kind, record.defaultValue ?? record.default),
+		minimum: num(record.minimum ?? record.min),
+		maximum: num(record.maximum ?? record.max),
 	};
+}
+
+/** Keeps a default only when it has the shape the question kind expects; anything else is ignored. */
+function parseInboxDefaultValue(kind: CloudProjectInboxQuestionKind, value: unknown): CloudProjectInboxQuestionInput {
+	switch (kind) {
+		case 'text':
+		case 'single-select':
+			return typeof value === 'string' ? value : undefined;
+		case 'number':
+		case 'integer':
+			return num(value);
+		case 'boolean':
+			return typeof value === 'boolean' ? value : undefined;
+		case 'multi-select':
+			return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : undefined;
+		default:
+			return undefined;
+	}
+}
+
+/** The starting answers of an item's questions, taken from their default values. */
+export function getCloudProjectInboxDefaultInputs(questions: readonly ICloudProjectInboxQuestion[]): Record<string, CloudProjectInboxQuestionInput> {
+	const inputs: Record<string, CloudProjectInboxQuestionInput> = {};
+	for (const question of questions) {
+		if (question.defaultValue !== undefined) {
+			inputs[question.id] = question.defaultValue;
+		}
+	}
+	return inputs;
+}
+
+/** What a finished write leaves of the person's draft: answers and the reply are cleared independently. */
+export type CloudProjectInboxWriteKind = 'answer' | 'accept' | 'decline' | 'cancel' | 'reply' | 'snooze';
+
+export function getCloudProjectInboxDraftClearing(kind: CloudProjectInboxWriteKind): { readonly answers: boolean; readonly reply: boolean } {
+	switch (kind) {
+		case 'reply':
+			return { answers: false, reply: true };
+		case 'answer':
+		case 'accept':
+		case 'decline':
+		case 'cancel':
+			return { answers: true, reply: false };
+		default:
+			return { answers: false, reply: false };
+	}
 }
 
 const maxRequestTextLength = 20_000;
@@ -432,14 +488,26 @@ export type CloudProjectInboxQuestionInput = string | number | boolean | readonl
  * Collects the answers to every question of an item. A required question without a valid value is reported in
  * `missing`; an optional one is skipped. `answers` is `undefined` when the item has no questions.
  */
-export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectInboxQuestion[], inputs: Readonly<Record<string, CloudProjectInboxQuestionInput>>): { readonly answers?: CloudProjectInboxAnswers; readonly missing: readonly string[] } {
+export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectInboxQuestion[], inputs: Readonly<Record<string, CloudProjectInboxQuestionInput>>, freeform: Readonly<Record<string, string>> = {}): { readonly answers?: CloudProjectInboxAnswers; readonly missing: readonly string[]; readonly invalid: readonly string[] } {
 	if (questions.length === 0) {
-		return { missing: [] };
+		return { missing: [], invalid: [] };
 	}
 	const answers: Record<string, CloudProjectInboxAnswer> = {};
 	const missing: string[] = [];
+	const invalid: string[] = [];
 	for (const question of questions) {
-		const value = toAnswerValue(question, inputs[question.id]);
+		const input = inputs[question.id];
+		if ((question.kind === 'number' || question.kind === 'integer') && typeof input === 'number' && !isNumberInRange(question, input)) {
+			invalid.push(question.id);
+			continue;
+		}
+		const typed = question.allowFreeformInput ? freeform[question.id]?.trim() : undefined;
+		let value = toAnswerValue(question, input);
+		if (typed && value && (value.kind === 'selected' || value.kind === 'selected-many')) {
+			value = { ...value, freeformValues: [typed] };
+		} else if (typed && !value && (question.kind === 'single-select' || question.kind === 'multi-select')) {
+			value = { kind: 'text', value: typed };
+		}
 		if (value) {
 			answers[question.id] = { state: 'submitted', value };
 		} else if (question.required) {
@@ -448,7 +516,11 @@ export function buildCloudProjectInboxAnswers(questions: readonly ICloudProjectI
 			answers[question.id] = { state: 'skipped' };
 		}
 	}
-	return { answers, missing };
+	return { answers, missing, invalid };
+}
+
+function isNumberInRange(question: ICloudProjectInboxQuestion, value: number): boolean {
+	return (question.minimum === undefined || value >= question.minimum) && (question.maximum === undefined || value <= question.maximum);
 }
 
 function toAnswerValue(question: ICloudProjectInboxQuestion, input: CloudProjectInboxQuestionInput): CloudProjectInboxAnswerValue | undefined {

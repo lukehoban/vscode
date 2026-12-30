@@ -12,7 +12,7 @@ import { INotificationService } from '../../../../../platform/notification/commo
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { canReplyToCloudProjectInboxEntry, CloudProjectInboxQuestionInput, CloudProjectInboxResponse, getCloudProjectInboxPermission, getCloudProjectInboxResponses, ICloudProjectInboxEntry, ICloudProjectInboxQuestion } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
+import { canReplyToCloudProjectInboxEntry, CloudProjectInboxQuestionInput, CloudProjectInboxResponse, CloudProjectInboxWriteKind, getCloudProjectInboxDefaultInputs, getCloudProjectInboxDraftClearing, getCloudProjectInboxPermission, getCloudProjectInboxResponses, ICloudProjectInboxEntry, ICloudProjectInboxQuestion } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsInboxModel, getCloudProjectsInboxActionUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsInboxModel.js';
 import {
 	CLOUD_PROJECT_INBOX_GROUPS, CLOUD_PROJECT_INBOX_SORTS, CloudProjectInboxGroupBy, CloudProjectInboxNewItemTracker, CloudProjectInboxSortBy,
@@ -25,7 +25,8 @@ import { appendButton, captureFocus, describeWriteOutcome, relativeTime, restore
 const summaryRefreshMs = 2 * 60 * 1000;
 
 interface IItemDraft {
-	readonly inputs: Record<string, CloudProjectInboxQuestionInput>;
+	inputs: Record<string, CloudProjectInboxQuestionInput>;
+	readonly freeform: Record<string, string>;
 	reply: string;
 }
 
@@ -231,10 +232,11 @@ export class CloudProjectInboxView extends Disposable {
 		return item.state === 'resolved' ? this._history : item.state === 'snoozed' ? this._snoozed : this._open;
 	}
 
-	private _getDraft(itemId: string): IItemDraft {
+	private _getDraft(item: ICloudProjectInboxEntry): IItemDraft {
+		const itemId = item.itemId;
 		let draft = this._drafts.get(itemId);
 		if (!draft) {
-			draft = { inputs: {}, reply: '' };
+			draft = { inputs: getCloudProjectInboxDefaultInputs(item.questions), freeform: {}, reply: '' };
 			this._drafts.set(itemId, draft);
 		}
 		return draft;
@@ -297,7 +299,7 @@ export class CloudProjectInboxView extends Disposable {
 	}
 
 	private _renderQuestions(element: HTMLElement, item: ICloudProjectInboxEntry): void {
-		const draft = this._getDraft(item.itemId);
+		const draft = this._getDraft(item);
 		for (const question of item.questions) {
 			const group = dom.append(element, dom.$('fieldset.cp-question'));
 			const prompt = singleLine(question.text || question.title || localize('cloudProjects.inbox.question', "Question"));
@@ -321,12 +323,22 @@ export class CloudProjectInboxView extends Disposable {
 				choice(localize('cloudProjects.inbox.skip', "Skip This Question"), 'radio', draft.inputs[question.id] === undefined, () => { delete draft.inputs[question.id]; });
 			}
 		};
+		const freeform = () => {
+			if (question.allowFreeformInput) {
+				const input = dom.append(group, dom.$('input.cp-input', { type: 'text' })) as HTMLInputElement;
+				input.value = draft.freeform[question.id] ?? '';
+				input.setAttribute('aria-label', localize('cloudProjects.inbox.otherAnswer', "Other answer for {0}", singleLine(question.text || question.title || question.id)));
+				input.dataset.focusKey = `${name}:freeform`;
+				this._itemStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => { draft.freeform[question.id] = input.value; }));
+			}
+		};
 		switch (question.kind) {
 			case 'single-select':
 				for (const option of question.choices) {
 					choice(option.label, 'radio', draft.inputs[question.id] === option.id, () => { draft.inputs[question.id] = option.id; });
 				}
 				skip();
+				freeform();
 				break;
 			case 'multi-select':
 				for (const option of question.choices) {
@@ -335,6 +347,7 @@ export class CloudProjectInboxView extends Disposable {
 						draft.inputs[question.id] = checked ? [...selected(), option.id] : selected().filter(id => id !== option.id);
 					});
 				}
+				freeform();
 				break;
 			case 'boolean':
 				choice(localize('cloudProjects.inbox.yes', "Yes"), 'radio', draft.inputs[question.id] === true, () => { draft.inputs[question.id] = true; });
@@ -348,6 +361,12 @@ export class CloudProjectInboxView extends Disposable {
 				const current = draft.inputs[question.id];
 				input.value = current === undefined ? '' : String(current);
 				input.setAttribute('aria-label', singleLine(question.text || question.title || question.id));
+				if (question.minimum !== undefined) {
+					input.min = String(question.minimum);
+				}
+				if (question.maximum !== undefined) {
+					input.max = String(question.maximum);
+				}
 				input.dataset.focusKey = `${name}:input`;
 				this._itemStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => {
 					draft.inputs[question.id] = question.kind === 'text' ? input.value : (input.value.trim() ? Number(input.value) : undefined);
@@ -363,7 +382,7 @@ export class CloudProjectInboxView extends Disposable {
 		const row = dom.append(element, dom.$('.cp-actions'));
 		const busy = this._busy.has(item.itemId);
 		const key = (name: string) => `${item.itemId}:${name}`;
-		const respond = (response: CloudProjectInboxResponse) => void this._write(item, () => this._getModel(item).respond(item, response));
+		const respond = (response: CloudProjectInboxResponse) => void this._write(item, response === 'accept' || response === 'decline' || response === 'cancel' ? response : 'answer', () => this._getModel(item).respond(item, response));
 		if (item.state === 'open') {
 			if (isPermission) {
 				if (canAllow) {
@@ -376,7 +395,7 @@ export class CloudProjectInboxView extends Disposable {
 				const hasQuestions = item.answerable && item.questions.length > 0;
 				const responses = getCloudProjectInboxResponses(item);
 				if (hasQuestions) {
-					appendButton(row, this._itemStore, localize('cloudProjects.inbox.continue', "Continue"), () => void this._write(item, () => this._getModel(item).answer(item, this._getDraft(item.itemId).inputs)), { secondary: false, disabled: busy, key: key('continue') });
+					appendButton(row, this._itemStore, localize('cloudProjects.inbox.continue', "Continue"), () => void this._write(item, 'answer', () => this._getModel(item).answer(item, this._getDraft(item).inputs, { freeform: this._getDraft(item).freeform })), { secondary: false, disabled: busy, key: key('continue') });
 				}
 				for (const response of responses) {
 					if (response === 'accept' && (item.kind !== 'task' || hasQuestions)) {
@@ -404,7 +423,7 @@ export class CloudProjectInboxView extends Disposable {
 				this._render();
 			}, { disabled: busy, key: key('snooze') });
 			if (snoozed) {
-				appendButton(row, this._itemStore, localize('cloudProjects.inbox.bringBack', "Bring Back Now"), () => void this._write(item, () => this._getModel(item).snooze(item.itemId, null)), { disabled: busy, key: key('bringBack') });
+				appendButton(row, this._itemStore, localize('cloudProjects.inbox.bringBack', "Bring Back Now"), () => void this._write(item, 'snooze', () => this._getModel(item).snooze(item.itemId, null)), { disabled: busy, key: key('bringBack') });
 			}
 			if (this._snoozeOpen.has(item.itemId)) {
 				const presets = dom.append(element, dom.$('.cp-actions.cp-snooze'));
@@ -413,7 +432,7 @@ export class CloudProjectInboxView extends Disposable {
 				for (const preset of getCloudProjectSnoozePresets(new Date())) {
 					appendButton(presets, this._itemStore, preset.label, () => {
 						this._snoozeOpen.delete(item.itemId);
-						void this._write(item, () => this._getModel(item).snooze(item.itemId, preset.until.toISOString()));
+						void this._write(item, 'snooze', () => this._getModel(item).snooze(item.itemId, preset.until.toISOString()));
 					}, { disabled: busy, key: key(`preset:${preset.id}`) });
 				}
 			}
@@ -421,14 +440,14 @@ export class CloudProjectInboxView extends Disposable {
 	}
 
 	private _renderReply(element: HTMLElement, item: ICloudProjectInboxEntry): void {
-		const draft = this._getDraft(item.itemId);
+		const draft = this._getDraft(item);
 		const row = dom.append(element, dom.$('.cp-reply'));
 		const input = dom.append(row, dom.$('textarea.cp-input', { rows: '2', maxlength: '2000' })) as HTMLTextAreaElement;
 		input.value = draft.reply;
 		input.setAttribute('aria-label', localize('cloudProjects.inbox.replyLabel', "Reply"));
 		input.dataset.focusKey = `${item.itemId}:reply`;
 		this._itemStore.add(dom.addDisposableListener(input, dom.EventType.INPUT, () => { draft.reply = input.value; }));
-		appendButton(row, this._itemStore, localize('cloudProjects.inbox.sendReply', "Send Reply"), () => void this._write(item, () => this._getModel(item).reply(item, draft.reply), () => { draft.reply = ''; }), { disabled: this._busy.has(item.itemId), key: `${item.itemId}:sendReply` });
+		appendButton(row, this._itemStore, localize('cloudProjects.inbox.sendReply', "Send Reply"), () => void this._write(item, 'reply', () => this._getModel(item).reply(item, draft.reply)), { disabled: this._busy.has(item.itemId), key: `${item.itemId}:sendReply` });
 	}
 
 	//#endregion
@@ -439,8 +458,8 @@ export class CloudProjectInboxView extends Disposable {
 		}
 	}
 
-	/** Runs one write at a time per item. The draft is dropped only when the write finishes. */
-	private async _write(item: ICloudProjectInboxEntry, run: () => Promise<CloudProjectsWriteOutcome>, onDone?: () => void): Promise<void> {
+	/** Runs one write at a time per item. Only the part of the draft the write used is dropped, and only when it succeeds. */
+	private async _write(item: ICloudProjectInboxEntry, kind: CloudProjectInboxWriteKind, run: () => Promise<CloudProjectsWriteOutcome>): Promise<void> {
 		if (this._busy.has(item.itemId)) {
 			return;
 		}
@@ -454,8 +473,17 @@ export class CloudProjectInboxView extends Disposable {
 				this._messages.set(item.itemId, message);
 				status(message);
 			} else {
-				onDone?.();
-				this._drafts.delete(item.itemId);
+				const clearing = getCloudProjectInboxDraftClearing(kind);
+				const draft = this._drafts.get(item.itemId);
+				if (draft && clearing.answers) {
+					draft.inputs = {};
+					for (const key of Object.keys(draft.freeform)) {
+						delete draft.freeform[key];
+					}
+				}
+				if (draft && clearing.reply) {
+					draft.reply = '';
+				}
 				status(localize('cloudProjects.inbox.done', "Done."));
 			}
 			void this._cloudProjectsService.model.refresh();

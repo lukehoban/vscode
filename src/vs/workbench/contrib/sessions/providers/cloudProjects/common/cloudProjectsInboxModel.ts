@@ -142,11 +142,14 @@ export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 	}
 
 	/** Accepts an item with the user's input for every question; required questions must be answered. */
-	answer(item: ICloudProjectInboxEntry, inputs: Readonly<Record<string, CloudProjectInboxQuestionInput>>, options: { readonly dontAskAgain?: boolean } = {}): Promise<CloudProjectsWriteOutcome> {
+	answer(item: ICloudProjectInboxEntry, inputs: Readonly<Record<string, CloudProjectInboxQuestionInput>>, options: { readonly dontAskAgain?: boolean; readonly freeform?: Readonly<Record<string, string>> } = {}): Promise<CloudProjectsWriteOutcome> {
 		if (!item.answerable) {
 			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.inbox.unreadable', "This item can't be answered here.") });
 		}
-		const { answers, missing } = buildCloudProjectInboxAnswers(item.questions, inputs);
+		const { answers, missing, invalid } = buildCloudProjectInboxAnswers(item.questions, inputs, options.freeform);
+		if (invalid.length > 0) {
+			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.inbox.outOfRange', "A number is outside the allowed range.") });
+		}
 		if (missing.length > 0) {
 			return Promise.resolve({ kind: 'failed', message: localize('cloudProjects.inbox.required', "Answer every required question first.") });
 		}
