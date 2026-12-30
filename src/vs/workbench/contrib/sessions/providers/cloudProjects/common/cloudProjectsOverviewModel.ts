@@ -6,6 +6,8 @@
 import { ICloudProject } from './cloudProjects.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
+import { ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
+import { ICloudProjectAutomation } from './cloudProjectsAutomationsTypes.js';
 import { ICloudProjectActivity, mergeCloudProjectActivity } from './cloudProjectsActivity.js';
 import { ICloudProjectOverviewProvider } from './cloudProjectsOverviewClient.js';
 import { ICloudProjectArtifact, ICloudProjectCapacity, ICloudProjectDigest, ICloudProjectLink, ICloudProjectOutput, ICloudProjectState } from './cloudProjectsOverviewTypes.js';
@@ -14,6 +16,9 @@ import { CloudProjectCondition, getCloudProjectCondition } from './cloudProjects
 import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
 
 const pageSize = 25;
+
+/** The automations are read again on a poll at least this often, in milliseconds, when the digest has not changed. */
+const automationsRefreshInterval = 2 * 60 * 1000;
 
 /** Polling reads the first page only. It is skipped for a project that is stopped or has no coordinator yet. */
 function canPollProject(project: ICloudProject): boolean {
@@ -35,12 +40,52 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	private _activityFailed = false;
 	private _loadMoreActivityFailed = false;
 	private _loadingMoreActivity = false;
+	private _automations: readonly ICloudProjectAutomation[] | undefined;
+	private _automationsFailed = false;
 
 	constructor(
 		private readonly _provider: ICloudProjectOverviewProvider,
 		readonly project: ICloudProject,
+		private readonly _automationsProvider?: ICloudProjectAutomationsProvider,
 	) {
 		super();
+	}
+
+	/** The automations of the project. `undefined` until read, or when they could not be read. */
+	get automations(): readonly ICloudProjectAutomation[] | undefined {
+		return this._automations;
+	}
+
+	get automationsFailed(): boolean {
+		return this._automationsFailed;
+	}
+
+	/** The sessions an output shows opened their item, which is what lets the activity say "Opened". */
+	get openedBySessionIds(): ReadonlySet<string> {
+		return new Set(this.items.flatMap(item => item.sessionId && /^(?:opened|created)$/iu.test(item.action ?? '') ? [item.sessionId] : []));
+	}
+
+	private _automationsReadAt = 0;
+
+	/** Reads the automations of the project. A failure keeps what was read before. */
+	private async _readAutomations(): Promise<void> {
+		const provider = this._automationsProvider;
+		if (!provider) {
+			return;
+		}
+		try {
+			// Without the project's own list, every automation of its repositories would look like the project's.
+			const [list, selection] = await Promise.all([
+				provider.listAutomations(this.project.repositories.repositories.map(repository => repository.repositoryId)),
+				provider.getProjectSelection?.(this.project.projectId),
+			]);
+			this._automationsReadAt = Date.now();
+			const members = selection?.members;
+			this._automations = members ? list.automations.filter(automation => members.has(`${automation.repositoryId}/${automation.automationId}`)) : list.automations;
+			this._automationsFailed = false;
+		} catch {
+			this._automationsFailed = this._automations === undefined;
+		}
 	}
 
 	/** What the service says about the project. `undefined` until read, or when it could not be read. */
@@ -139,6 +184,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			this._provider.getDigest(this.project.projectId).then(value => this._digest = value, () => undefined),
 			this._provider.getNeedsYouCount(this.project.projectId).then(value => this._needsYou = value, () => undefined),
 			this._readActivity(false),
+			this._readAutomations(),
 		]);
 		await super.refresh();
 		await summaries;
@@ -171,7 +217,11 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			this._loadingMoreActivity ? undefined : this._readActivity(true),
 		]);
 		let read = false;
-		if (!digest || digest.fingerprint !== this._digest?.fingerprint) {
+		const changed = !digest || digest.fingerprint !== this._digest?.fingerprint;
+		if (changed || Date.now() - this._automationsReadAt >= automationsRefreshInterval) {
+			await this._readAutomations();
+		}
+		if (changed) {
 			read = await super.poll();
 			if (read && digest) {
 				this._digest = digest;
@@ -185,7 +235,9 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	}
 
 	private _visibleSignature(): string {
-		return JSON.stringify([this._state, this._capacity, this._needsYou, this._activity, this.items.map(item => item.id)]);
+		// The time of the observation moves on every read, so it is not part of what is visible.
+		const activity = this._activity && { ...this._activity, observedAt: undefined };
+		return JSON.stringify([this._state, this._capacity, this._needsYou, activity, this._automations, this.items.map(item => [item.id, item.text, item.action, item.createdAt, item.links])]);
 	}
 
 	protected _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectOutput>> {

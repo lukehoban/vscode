@@ -5,8 +5,21 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import { ICloudProject } from '../../common/cloudProjects.js';
+import { CloudProjectCondition } from '../../common/cloudProjectsModel.js';
+import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
+import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock.js';
+import { CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
+import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectWaitingExplanation } from '../../common/cloudProjectsOverviewPresentation.js';
+import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
+import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
+
+const testProject: ICloudProject = {
+	projectId: 'project-1', name: 'Aster', createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-01T00:00:00Z',
+	repositories: { mode: 'selected', repositories: [] }, coordinator: { sessionId: 'coordinator-1' },
+};
 
 suite('Cloud Projects wording and chart', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -43,5 +56,116 @@ suite('Cloud Projects wording and chart', () => {
 		const counts = parseCloudProjectOutputCounts({ aggregation: { totals: { outputs: 3 }, buckets: [{ start: '2025-01-02T12:00:00', counts: { opened: 1, merged: 2 } }, { start: 'bad', counts: { opened: 1 } }] } });
 		assert.deepStrictEqual(getCloudProjectChartDays(counts), [{ date: '2025-01-02', outputs: 3 }]);
 		assert.strictEqual(getCloudProjectChartDays(parseCloudProjectOutputCounts({ aggregation: { totals: { outputs: 3 } } })), undefined);
+	});
+
+	test('a chart bucket with a total uses it alone and else sums', () => {
+		const counts = parseCloudProjectOutputCounts({ aggregation: { buckets: [
+			{ start: '2025-01-02T01:00:00', counts: { total: 5, opened: 3, merged: 2 } },
+			{ start: '2025-01-03T01:00:00', counts: { opened: 3, merged: 2 } },
+		] } });
+		assert.deepStrictEqual(getCloudProjectChartDays(counts), [{ date: '2025-01-02', outputs: 5 }, { date: '2025-01-03', outputs: 5 }]);
+	});
+
+	test('an open item says "Opened" only when an output shows the session opened it', () => {
+		const { sessions } = parseCloudProjectActivity({ sessions: [{ sessionId: 's1', title: 'Look', status: 'completed', item: { kind: 'issue', number: '3', state: 'open' } }] });
+		assert.deepStrictEqual(
+			[getCloudProjectActivityRows(sessions)[0].detail, getCloudProjectActivityRows(sessions, new Set(['s1']))[0].detail],
+			['Completed · #3', 'Opened · #3']);
+	});
+
+	test('waiting is explained in words and never with a raw code', () => {
+		const capacity = parseCloudProjectCapacity({ totals: { waiting: 2 }, repositories: [{ backlog: { items: [{ reason: 'project_worker_limit' }, { reason: 'x_new_reason' }] } }] });
+		assert.deepStrictEqual([
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, capacity),
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, parseCloudProjectCapacity({ totals: { waiting: 1 }, repositories: [{ backlog: { items: [{ reason: 'x_new_reason' }] } }] })),
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, parseCloudProjectCapacity({})),
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Stopped, undefined, undefined),
+		], [
+			'Work is waiting to start: This project is at its session limit.',
+			'Some work is waiting to start.',
+			undefined,
+			'Work is not starting because this project is stopped.',
+		]);
+	});
+
+	test('a limit that is reached is explained only when something waits', () => {
+		const atLimit = { ownerConcurrency: { limit: 2, inUse: 2 } };
+		assert.deepStrictEqual([
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, parseCloudProjectCapacity(atLimit)),
+			getCloudProjectWaitingExplanation(CloudProjectCondition.Ready, undefined, parseCloudProjectCapacity({ ...atLimit, totals: { waiting: 1 } })),
+		], [undefined, 'Work is waiting to start: All your sessions are in use.']);
+	});
+
+	test('a running automation says it is running once', () => {
+		const automation = parseCloudProjectAutomation({ id: 'a', repositoryId: 7, name: 'x', activeRuns: { running: 1, complete: true }, lastRun: { state: 'running' } })!;
+		const [row] = getCloudProjectAutomationStrip([automation]);
+		assert.deepStrictEqual({ lastRun: row.lastRun, hasRun: row.hasRun }, { lastRun: undefined, hasRun: true });
+	});
+
+	test('a failing project selection keeps the last list and never shows every automation', async () => {
+		const provider = new CloudProjectAutomationsMock();
+		let fail = false;
+		const original = provider.getProjectSelection?.bind(provider);
+		Object.assign(provider, { getProjectSelection: (id: string) => fail ? Promise.reject(new Error('no')) : original!(id) });
+		const model = new CloudProjectsOverviewModel(new CloudProjectOverviewMock(), testProject, provider);
+		await model.refresh();
+		const before = model.automations;
+		fail = true;
+		await model.refresh();
+		const kept = model.automations === before && !model.automationsFailed;
+		const fresh = new CloudProjectsOverviewModel(new CloudProjectOverviewMock(), testProject, provider);
+		await fresh.refresh();
+		const result = { kept, none: fresh.automations, failed: fresh.automationsFailed };
+		model.dispose();
+		fresh.dispose();
+		assert.deepStrictEqual(result, { kept: true, none: undefined, failed: true });
+	});
+
+	test('the automations strip reads activeRuns.complete as a boolean and shows last results', () => {
+		const automation = parseCloudProjectAutomation({ id: 'a', repositoryId: 7, name: 'Factory sweep', enabled: true, activeRuns: { running: 1, queued: 0, complete: true }, lastRun: { state: 'completed', outcome: 'failed' } })!;
+		assert.strictEqual(automation.activeRuns.complete, true);
+		const [row] = getCloudProjectAutomationStrip([automation]);
+		assert.deepStrictEqual({ name: row.name, enabled: row.enabled, running: row.running, lastRun: row.lastRun }, { name: 'Sweep', enabled: true, running: 1, lastRun: 'Failed' });
+	});
+
+	test('an incomplete running count never reads as nothing running', () => {
+		const texts = [
+			{ running: 0, runningComplete: true },
+			{ running: 2, runningComplete: true },
+			{ running: 2, runningComplete: false },
+			{ running: 0, runningComplete: false },
+		].map(getCloudProjectAutomationRunningText);
+		assert.deepStrictEqual(texts, [undefined, '2 running now', 'At least 2 running now', 'Running count unknown']);
+		const automation = parseCloudProjectAutomation({ id: 'a', repositoryId: 7, name: 'x', activeRuns: { running: 0, complete: false } })!;
+		assert.strictEqual(getCloudProjectAutomationStrip([automation])[0].runningComplete, false);
+	});
+
+	test('a poll does not fire when only observedAt moves', async () => {
+		const model = new CloudProjectsOverviewModel(Object.assign(new CloudProjectOverviewMock(), {
+			async getActivity() { return parseCloudProjectActivity({ observedAt: String(Math.random()), sessions: [{ sessionId: 's', title: 'T', status: 'working' }] }); },
+		}), testProject, new CloudProjectAutomationsMock());
+		await model.refresh();
+		let changes = 0;
+		const listener = model.onDidChange(() => changes++);
+		await model.poll();
+		await model.poll();
+		listener.dispose();
+		model.dispose();
+		assert.strictEqual(changes, 0);
+	});
+
+	test('a poll fires when a row is edited', async () => {
+		let title = 'T';
+		const model = new CloudProjectsOverviewModel(Object.assign(new CloudProjectOverviewMock(), {
+			async getActivity() { return parseCloudProjectActivity({ observedAt: String(Math.random()), sessions: [{ sessionId: 's', title, status: 'working' }] }); },
+		}), testProject, new CloudProjectAutomationsMock());
+		await model.refresh();
+		let changes = 0;
+		const listener = model.onDidChange(() => changes++);
+		title = 'Edited';
+		await model.poll();
+		listener.dispose();
+		model.dispose();
+		assert.strictEqual(changes, 1);
 	});
 });
