@@ -245,10 +245,12 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		} else {
 			this._renderWorkerLimit(page, model, data, editable);
 		}
-		this._renderAutonomy(page, model, data, editable);
+		this._renderAutonomy(page, model, data, editable, project);
 		if (this._agentsModel) {
 			this._renderAgents(page, this._agentsModel);
 		}
+		const connectors = this._section(page, localize('cloudProjects.settings.connectors', "Connectors"), localize('cloudProjects.settings.connectors.description', "Services your projects can use are connected in your account settings, not per project."));
+		this._button(connectors, localize('cloudProjects.settings.connectors.open', "Open Account Settings to Manage Connectors"), () => this.editorService.openEditor(new CloudProjectSettingsEditorInput({ kind: 'account' }), { pinned: true }), { secondary: true });
 		if (data.memoryReadFailed) {
 			this._renderReadFailure(page, localize('cloudProjects.settings.memory', "Project Memory"), localize('cloudProjects.settings.memory.loadFailed', "Couldn't load the memory."));
 		} else if (data.memory) {
@@ -395,7 +397,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.workerLimit.footer', "Changes apply when new sessions start. Running sessions continue.");
 	}
 
-	private _renderAutonomy(page: HTMLElement, model: CloudProjectSettingsModel, data: ICloudProjectSettingsData, editable: boolean): void {
+	private _renderAutonomy(page: HTMLElement, model: CloudProjectSettingsModel, data: ICloudProjectSettingsData, editable: boolean, project: ICloudProject | undefined): void {
 		const section = this._section(page, localize('cloudProjects.settings.autonomy', "Autonomy"), localize('cloudProjects.settings.autonomy.description', "How much sessions may do without asking you."));
 		const { settings } = data;
 		const level = settings.autonomy ?? settings.effectiveAutonomy;
@@ -439,7 +441,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const usesProject = localize('cloudProjects.settings.autonomy.usesProject', "Uses Project Level");
 		const lower = (candidates: readonly ICloudProjectAutonomyOption[]) => candidates.filter(option => isCloudProjectAutonomyAllowedFor(option.value, projectLevel));
 		for (const repository of settings.repositories) {
-			const name = repository.fullName ?? repository.repositoryId;
+			// The settings only carry ids, so the name comes from the project's own repository list.
+			const name = repository.fullName ?? project?.repositories.repositories.find(candidate => candidate.repositoryId === repository.repositoryId)?.fullName ?? repository.repositoryId;
 			this._renderLevelRow(section, localize('cloudProjects.settings.autonomy.repository', "{0}: Level", name), repository.autonomy, lower(options), usesProject, getCloudProjectAutonomyLabel, editable,
 				value => model.setRepositoryAutonomy(repository.repositoryId, { autonomy: value }), repository.autonomy !== undefined && !isCloudProjectAutonomyAllowedFor(repository.autonomy, projectLevel));
 			if (reportsFactory) {
@@ -556,9 +559,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			if (agent.description) {
 				dom.append(card, dom.$('p.muted')).textContent = agent.description;
 			}
-			const toggle = this._content.add(new Checkbox(localize('cloudProjects.settings.agents.on', "On"), agent.enabled ?? false, defaultCheckboxStyles));
+			const toggleRow = dom.append(card, dom.$('.row.toggle'));
+			const toggle = this._content.add(new Checkbox(localize('cloudProjects.settings.agents.on', "Turned on"), agent.enabled ?? false, defaultCheckboxStyles));
 			toggle.domNode.setAttribute('aria-label', localize('cloudProjects.settings.agents.onFor', "{0} is on", agentName));
-			dom.append(card, toggle.domNode);
+			toggleRow.appendChild(toggle.domNode);
+			dom.append(toggleRow, dom.$('span')).textContent = localize('cloudProjects.settings.agents.onLabel', "Turned on");
 			if (agent.enabled === undefined || !editable) {
 				toggle.disable();
 			}
