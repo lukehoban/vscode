@@ -6,6 +6,7 @@
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
+import { ILogService } from '../../../../../../platform/log/common/log.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { InstantiationType, registerSingleton } from '../../../../../../platform/instantiation/common/extensions.js';
@@ -107,6 +108,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 		@IAuthenticationService private readonly authenticationService: IAuthenticationService,
 		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
 		@ICloudProjectsRequestService private readonly requestService: ICloudProjectsRequestService,
+		@ILogService private readonly logService: ILogService,
 	) {
 		super();
 		this._enabled = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_ENABLED_SETTING) === true;
@@ -171,7 +173,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 	}
 
 	private _createApiClient(): CloudProjectsApiClient {
-		return new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService), this.requestService.fetch);
+		return new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService), this.requestService.fetch, undefined, this.logService);
 	}
 
 	registerSection(section: ICloudProjectSection): IDisposable {

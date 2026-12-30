@@ -30,7 +30,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { CloudProjectRowActionId, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { describeCloudProjectWorkerStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
-import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
+import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition, describeCloudProjectsRefusal } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 
 export const CLOUD_PROJECTS_VIEW_ID = 'sessions.cloudProjects.view';
@@ -46,6 +46,8 @@ interface IMessageElement {
 	readonly id: string;
 	readonly text: string;
 	readonly icon?: ThemeIcon;
+	/** Small text beside the message, such as the status and code of a refusal. */
+	readonly detail?: string;
 	readonly action?: { readonly id?: CloudProjectRowActionId; readonly label: string; readonly run: () => void };
 }
 
@@ -161,7 +163,7 @@ interface IPresentation {
 function getPresentation(element: CloudProjectsTreeElement): IPresentation {
 	switch (element.type) {
 		case 'message':
-			return { icon: element.icon ?? Codicon.info, label: element.text, dimmed: true, ariaLabel: joinCloudProjectAriaLabel(element.text, describeCloudProjectRowAction(element.action?.id)) };
+			return { icon: element.icon ?? Codicon.info, label: element.text, description: element.detail, dimmed: true, ariaLabel: joinCloudProjectAriaLabel(joinCloudProjectAriaLabel(element.text, element.detail), describeCloudProjectRowAction(element.action?.id)) };
 		case 'group':
 			return { icon: element.shared ? Codicon.organization : Codicon.folderLibrary, label: element.label };
 		case 'project': {
@@ -258,8 +260,10 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 				return [{ type: 'message', id: 'signedOut', icon: Codicon.account, text: localize('cloudProjects.signedOut', "Sign in to GitHub in VS Code to use Cloud Projects."), action: retryAction }];
 			case 'reauthorize':
 				return [{ type: 'message', id: 'reauthorize', icon: Codicon.lock, text: localize('cloudProjects.reauthorize', "Your GitHub authorization for Cloud Projects must be renewed. Sign in again, then retry."), action: retryAction }];
-			case 'notAuthorized':
-				return [{ type: 'message', id: 'notAuthorized', icon: Codicon.lock, text: localize('cloudProjects.notAuthorizedOrExpired', "Your sign-in expired or your account isn't authorized for Cloud Projects."), action: retryAction }];
+			case 'notAuthorized': {
+				const refusal = describeCloudProjectsRefusal(state);
+				return [{ type: 'message', id: 'notAuthorized', icon: Codicon.lock, text: refusal.text, detail: refusal.detail, action: retryAction }];
+			}
 			case 'error':
 				return [{ type: 'message', id: 'error', icon: Codicon.error, text: state.message, action: retryAction }];
 			case 'ready': {

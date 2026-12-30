@@ -75,7 +75,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 
 		const client = this._configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING)
 			? new CloudProjectsMockSharedClient()
-			: new CloudProjectsSharedClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch));
+			: new CloudProjectsSharedClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch, undefined, this._logService));
 		const backend = new CloudProjectsSharedChatBackend(client);
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
 
