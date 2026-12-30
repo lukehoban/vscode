@@ -8,7 +8,7 @@ import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { InputBox } from '../../../../../base/browser/ui/inputbox/inputBox.js';
 import { Checkbox } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { RunOnceScheduler } from '../../../../../base/common/async.js';
-import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
@@ -230,6 +230,9 @@ export class CloudProjectAutomationForm extends Disposable {
 		row.input.inputElement.setAttribute('aria-invalid', error ? 'true' : 'false');
 	}
 
+	private _itemLabelErrorCount = 0;
+	private readonly _itemLabelEditors: { readonly input: InputBox; error: string | undefined }[] = [];
+
 	private _renderEvents(): void {
 		this._eventsStore.clear();
 		dom.clearNode(this._eventsContainer);
@@ -269,14 +272,23 @@ export class CloudProjectAutomationForm extends Disposable {
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
 		input.value = formatCloudProjectItemLabelGroups(groups);
+		const error = dom.append(item, dom.$('.form-error', { id: `item-labels-error-${this._itemLabelErrorCount++}` }));
+		const entry = { input, error: undefined as string | undefined };
+		this._itemLabelEditors.push(entry);
+		this._eventsStore.add(toDisposable(() => this._itemLabelEditors.splice(this._itemLabelEditors.indexOf(entry), 1)));
 		this._eventsStore.add(input.onDidChange(value => {
 			const parsed = parseCloudProjectItemLabelsText(value);
+			entry.error = parsed.error;
+			error.textContent = parsed.error ?? '';
 			input.inputElement.setAttribute('aria-invalid', parsed.error === undefined ? 'false' : 'true');
 			if (parsed.error === undefined) {
+				input.inputElement.removeAttribute('aria-describedby');
 				const updated = { ...row.trigger, filters: withCloudProjectItemLabels(row.trigger.filters, parsed.groups) };
 				this._eventTriggers = this._eventTriggers.map(candidate => candidate === row.trigger ? updated : candidate);
 				row.trigger = updated;
 				this._schedulePreview();
+			} else {
+				input.inputElement.setAttribute('aria-describedby', error.id);
 			}
 		}));
 	}
@@ -499,6 +511,11 @@ export class CloudProjectAutomationForm extends Disposable {
 		}
 		this._promptError.textContent = errors.prompt ?? errors.record ?? '';
 		this._schedules.forEach(row => this._updateScheduleHint(row, true));
+		const invalidItemLabels = this._itemLabelEditors.find(editor => editor.error !== undefined);
+		if (invalidItemLabels) {
+			invalidItemLabels.input.focus();
+			return;
+		}
 		if (errors.hasErrors) {
 			const firstInvalid = errors.name ? this._name : errors.prompt ? this._prompt : this._schedules.find((_, index) => errors.cron[index] !== undefined)?.input;
 			firstInvalid?.focus();

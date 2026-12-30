@@ -401,7 +401,9 @@ export class CloudProjectAutomationsView extends Disposable {
 				}
 				dom.append(items, dom.$('li.unchanged', undefined, diff.removed.length || diff.added.length
 					? localize('cloudProjects.automations.changes.unchangedCount', "{0} unchanged", diff.unchanged)
-					: localize('cloudProjects.automations.changes.noItemChanges', "No items changed ({0} unchanged)", diff.unchanged)));
+					: diff.reordered
+						? localize('cloudProjects.automations.changes.reordered', "Same items in a different order ({0})", diff.unchanged)
+						: localize('cloudProjects.automations.changes.noItemChanges', "No items changed ({0} unchanged)", diff.unchanged)));
 				continue;
 			}
 			dom.append(row, dom.$('td.before', undefined, change.before === undefined ? unavailable : change.before || none));

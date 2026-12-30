@@ -166,15 +166,16 @@ export function validateCloudProjectAutomationInput(input: ICloudProjectAutomati
 export const MAX_ITEM_LABEL_GROUPS = 16;
 export const MAX_ITEM_LABELS_PER_GROUP = 16;
 
-const itemLabelEvents = new Set(['issues', 'pull_request', 'issue_comment', 'pull_request_review', 'pull_request_review_comment', 'check_run', 'check_suite']);
+const itemLabelEvents = new Set(['issues', 'pull_request', 'issue_comment', 'pull_request_review', 'pull_request_review_comment']);
+const itemLabelCompletedOnlyEvents = new Set(['check_run', 'check_suite', 'workflow_run', 'workflow_job']);
 
 /**
- * Whether an event can be limited to items with certain labels. Issue and pull request events other than labeling use
- * `itemLabels`; labeling itself uses `labels`.
+ * Whether an event can be limited to items with certain labels: every action of issue, pull request, comment and review
+ * events (labeling included, next to `labels`), and only the completed action of check and workflow events.
  */
 export function supportsCloudProjectItemLabels(event: string): boolean {
 	const [name, action] = event.split('.');
-	return itemLabelEvents.has(name) && action !== 'labeled' && action !== 'unlabeled';
+	return itemLabelEvents.has(name) || (itemLabelCompletedOnlyEvents.has(name) && action === 'completed');
 }
 
 /**
@@ -208,14 +209,20 @@ export function formatCloudProjectItemLabelGroups(groups: readonly (readonly str
 	return groups.map(group => group.join(', ')).join('; ');
 }
 
-/** Reads what a person typed. An empty text means no restriction. Reports the first problem as text. */
+/** Reads what a person typed. Only blank text means no restriction; separators without labels are an error. Reports the first problem as text. */
 export function parseCloudProjectItemLabelsText(text: string): { readonly groups: string[][]; readonly error?: undefined } | { readonly error: string; readonly groups?: undefined } {
+	if (!text.trim()) {
+		return { groups: [] };
+	}
 	const groups: string[][] = [];
 	for (const part of text.split(';')) {
 		const labels = part.split(',').map(label => label.trim()).filter(label => label);
 		if (labels.length) {
 			groups.push(labels);
 		}
+	}
+	if (!groups.length) {
+		return { error: localize('cloudProjects.automations.itemLabels.noLabels', "Write at least one label, or leave this empty for no restriction.") };
 	}
 	if (groups.length > MAX_ITEM_LABEL_GROUPS) {
 		return { error: localize('cloudProjects.automations.itemLabels.tooManyGroups', "Use at most {0} groups.", MAX_ITEM_LABEL_GROUPS) };

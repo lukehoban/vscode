@@ -320,6 +320,8 @@ export interface ICloudProjectListDiff {
 	readonly removed: readonly string[];
 	readonly added: readonly string[];
 	readonly unchanged: number;
+	/** The same items in a different order. */
+	readonly reordered: boolean;
 }
 
 function canonicalJson(value: unknown): string {
@@ -387,7 +389,8 @@ export function diffCloudProjectListValues(before: string | undefined, after: st
 			added.push(show(item));
 		}
 	}
-	return { removed, added, unchanged };
+	const reordered = !removed.length && !added.length && left.some((item, index) => canonicalJson(item) !== canonicalJson(right[index]));
+	return { removed, added, unchanged, reordered };
 }
 
 /** What the service says about a set of triggers before they are saved. */
