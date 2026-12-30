@@ -8,14 +8,14 @@ import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { InputBox } from '../../../../../base/browser/ui/inputbox/inputBox.js';
 import { Checkbox } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { RunOnceScheduler } from '../../../../../base/common/async.js';
-import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
 import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { defaultButtonStyles, defaultCheckboxStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation, withCloudProjectScheduleCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
-import { buildCloudProjectConclusionsFilter, describeCloudProjectCron, describeCloudProjectTrigger, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+import { buildCloudProjectConclusionsFilter, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, describeCloudProjectCron, describeCloudProjectTrigger, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 
 const keepModel = '\u0000keep';
 
@@ -230,21 +230,67 @@ export class CloudProjectAutomationForm extends Disposable {
 		row.input.inputElement.setAttribute('aria-invalid', error ? 'true' : 'false');
 	}
 
+	private _itemLabelErrorCount = 0;
+	private readonly _itemLabelEditors: { readonly input: InputBox; error: string | undefined }[] = [];
+
 	private _renderEvents(): void {
 		this._eventsStore.clear();
 		dom.clearNode(this._eventsContainer);
-		for (const trigger of [...this._eventTriggers, ...this._otherTriggers]) {
+		for (const initial of [...this._eventTriggers, ...this._otherTriggers]) {
+			const row = { trigger: initial };
+			const trigger = initial;
 			const item = dom.append(this._eventsContainer, dom.$('li'));
 			dom.append(item, dom.$('span', undefined, trigger.kind === 'event' ? describeCloudProjectTrigger(trigger) : localize('cloudProjects.automations.form.otherTrigger', "Other trigger")));
+			if (trigger.kind === 'event' && supportsCloudProjectItemLabels(trigger.event)) {
+				this._renderItemLabelsEditor(item, row as { trigger: CloudProjectAutomationTrigger & { readonly kind: 'event' } });
+			}
 			const remove = this._eventsStore.add(new Button(item, { ...defaultButtonStyles, secondary: true }));
 			remove.label = localize('cloudProjects.automations.form.removeEvent', "Remove");
 			this._eventsStore.add(remove.onDidClick(() => {
-				this._eventTriggers = this._eventTriggers.filter(candidate => candidate !== trigger);
-				this._otherTriggers = this._otherTriggers.filter(candidate => candidate !== trigger);
+				this._eventTriggers = this._eventTriggers.filter(candidate => candidate !== row.trigger);
+				this._otherTriggers = this._otherTriggers.filter(candidate => candidate !== row.trigger);
 				this._renderEvents();
 				this._schedulePreview();
 			}));
 		}
+	}
+
+	private _itemLabelsLabel(): string {
+		return localize('cloudProjects.automations.form.itemLabels', "Item labels: separate labels with commas and groups with semicolons; start a label with ! to require its absence");
+	}
+
+	/** Edits only `itemLabels`. A value the text form cannot hold is shown but not editable, and is sent back unchanged. */
+	private _renderItemLabelsEditor(item: HTMLElement, row: { trigger: CloudProjectAutomationTrigger & { readonly kind: 'event' } }): void {
+		const stored = row.trigger.filters?.itemLabels;
+		const groups = stored === undefined ? [] : readCloudProjectItemLabelGroups(stored);
+		if (!groups) {
+			return;
+		}
+		const input = this._eventsStore.add(new InputBox(item, this._contextViewService, {
+			ariaLabel: this._itemLabelsLabel(),
+			placeholder: localize('cloudProjects.automations.form.itemLabelsEditPlaceholder', "Item labels (optional)"),
+			inputBoxStyles: defaultInputBoxStyles,
+		}));
+		input.value = formatCloudProjectItemLabelGroups(groups);
+		const error = dom.append(item, dom.$('.form-error', { id: `item-labels-error-${this._itemLabelErrorCount++}` }));
+		const entry = { input, error: undefined as string | undefined };
+		this._itemLabelEditors.push(entry);
+		this._eventsStore.add(toDisposable(() => this._itemLabelEditors.splice(this._itemLabelEditors.indexOf(entry), 1)));
+		this._eventsStore.add(input.onDidChange(value => {
+			const parsed = parseCloudProjectItemLabelsText(value);
+			entry.error = parsed.error;
+			error.textContent = parsed.error ?? '';
+			input.inputElement.setAttribute('aria-invalid', parsed.error === undefined ? 'false' : 'true');
+			if (parsed.error === undefined) {
+				input.inputElement.removeAttribute('aria-describedby');
+				const updated = { ...row.trigger, filters: withCloudProjectItemLabels(row.trigger.filters, parsed.groups) };
+				this._eventTriggers = this._eventTriggers.map(candidate => candidate === row.trigger ? updated : candidate);
+				row.trigger = updated;
+				this._schedulePreview();
+			} else {
+				input.inputElement.setAttribute('aria-describedby', error.id);
+			}
+		}));
 	}
 
 	private _addEventPicker(parent: HTMLElement, catalog: readonly ICloudProjectTriggerCatalogEntry[]): void {
@@ -260,11 +306,18 @@ export class CloudProjectAutomationForm extends Disposable {
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
 		const conclusionChoices = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { multiple: 'true', 'aria-label': localize('cloudProjects.automations.form.conclusionChoices', "Conclusions") }));
+		const conclusionsHint = dom.append(picker, dom.$('.form-hint'));
 		const labels = this._register(new InputBox(picker, this._contextViewService, {
 			ariaLabel: localize('cloudProjects.automations.form.labels', "Labels, separated by commas"),
 			placeholder: localize('cloudProjects.automations.form.labelsPlaceholder', "Only for these labels, separated by commas (optional)"),
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
+		const itemLabels = this._register(new InputBox(picker, this._contextViewService, {
+			ariaLabel: this._itemLabelsLabel(),
+			placeholder: localize('cloudProjects.automations.form.itemLabelsPlaceholder', "Only for items with labels, for example bug, !wontfix; docs (optional)"),
+			inputBoxStyles: defaultInputBoxStyles,
+		}));
+		const itemLabelsError = dom.append(picker, dom.$('.form-error', { role: 'alert' }));
 		const draftSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.draft', "Draft pull requests") }));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: '' }, localize('cloudProjects.automations.form.draftAny', "Drafts and ready for review")));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: 'true' }, localize('cloudProjects.automations.form.draftOnly', "Drafts only")));
@@ -295,8 +348,19 @@ export class CloudProjectAutomationForm extends Disposable {
 				dom.append(conclusionChoices, dom.$<HTMLOptionElement>('option', { value: choice }, sanitizeCloudProjectsText(choice, 100)));
 			}
 			conclusionChoices.style.display = needsConclusions && hasChoices ? '' : 'none';
+			const conclusionsRequired = joined === 'workflow_run.completed';
+			const conclusionsText = conclusionsRequired
+				? localize('cloudProjects.automations.form.conclusionsRequired', "Conclusions (required): choose at least one")
+				: localize('cloudProjects.automations.form.conclusionsOptional', "Conclusions (optional): leave empty to run for any conclusion");
+			conclusionsHint.textContent = conclusionsText;
+			conclusionsHint.style.display = needsConclusions ? '' : 'none';
+			conclusions.setAriaLabel(conclusionsText);
+			conclusionChoices.setAttribute('aria-label', conclusionsText);
 			labels.element.style.display = entry.event === 'issues' || entry.event === 'pull_request' ? (['labeled', 'unlabeled'].includes(actionSelect.value) ? '' : 'none') : 'none';
 			draftSelect.style.display = entry.event === 'pull_request' ? '' : 'none';
+			const itemLabelsOffered = supportsCloudProjectItemLabels(joined);
+			itemLabels.element.style.display = itemLabelsOffered ? '' : 'none';
+			itemLabelsError.textContent = '';
 		};
 		this._register(dom.addDisposableListener(eventSelect, dom.EventType.CHANGE, refresh));
 		this._register(dom.addDisposableListener(actionSelect, dom.EventType.CHANGE, refresh));
@@ -325,6 +389,15 @@ export class CloudProjectAutomationForm extends Disposable {
 				if (values.length) {
 					filters.labels = values;
 				}
+			}
+			if (itemLabels.element.style.display !== 'none') {
+				const parsed = parseCloudProjectItemLabelsText(itemLabels.value);
+				if (parsed.error !== undefined) {
+					itemLabelsError.textContent = parsed.error;
+					itemLabels.focus();
+					return;
+				}
+				Object.assign(filters, withCloudProjectItemLabels(filters, parsed.groups));
 			}
 			if (draftSelect.style.display !== 'none' && draftSelect.value) {
 				filters.draft = draftSelect.value === 'true';
@@ -438,6 +511,11 @@ export class CloudProjectAutomationForm extends Disposable {
 		}
 		this._promptError.textContent = errors.prompt ?? errors.record ?? '';
 		this._schedules.forEach(row => this._updateScheduleHint(row, true));
+		const invalidItemLabels = this._itemLabelEditors.find(editor => editor.error !== undefined);
+		if (invalidItemLabels) {
+			invalidItemLabels.input.focus();
+			return;
+		}
 		if (errors.hasErrors) {
 			const firstInvalid = errors.name ? this._name : errors.prompt ? this._prompt : this._schedules.find((_, index) => errors.cron[index] !== undefined)?.input;
 			firstInvalid?.focus();
