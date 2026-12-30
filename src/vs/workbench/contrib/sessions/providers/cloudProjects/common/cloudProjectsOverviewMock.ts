@@ -35,13 +35,14 @@ const artifactFiles: ReadonlyArray<ICloudProjectArtifact & { readonly body: stri
 	{ tag: 'review', state: 'saved' as const, name: 'accessibility-report.md', createdAt: '2025-01-18T16:28:00Z', sessionId: 'session-review', body: '# Accessibility report\n\nAll panels are reachable by keyboard.\n' },
 	{ tag: 'review', state: 'saved' as const, name: 'notes.html', createdAt: '2025-01-18T16:29:00Z', body: '<h1>Notes</h1><script>alert(1)</script>' },
 	{ tag: 'review', state: 'saved' as const, name: 'diagram.svg', createdAt: '2025-01-18T16:30:00Z', body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' },
+	{ tag: 'review', state: 'missing' as const, name: 'recording.bin', reason: 'too_large', maxBytes: 8 * 1024 * 1024, createdAt: '2025-01-18T16:31:00Z', body: '' },
 ];
 
 /** Deterministic sample data for developing and testing the Overview and Library without the service. */
 export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 
 	async getState(): Promise<ICloudProjectState> {
-		return { version: '1', inProgress: 2, inProgressComplete: true, repositories: [], concurrentWorkers: { limit: 3, source: 'default', running: 2, complete: true, atCapacity: false } };
+		return { version: '1', inProgress: 2, inProgressComplete: true, repositories: [], workers: { live: 2, working: 1, needsAnswer: 1, complete: true }, concurrentWorkers: { limit: 3, source: 'default', running: 2, complete: true, atCapacity: false } };
 	}
 
 	async getCapacity(): Promise<ICloudProjectCapacity> {
@@ -71,7 +72,7 @@ export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 	async listArtifacts(_projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectsPage<ICloudProjectArtifact>> {
 		const start = page.cursor ? Number(page.cursor) : 0;
 		const end = start + (page.limit ?? artifactFiles.length);
-		return { items: artifactFiles.slice(start, end).map(({ body, ...artifact }) => ({ ...artifact, size: body.length })), nextCursor: end < artifactFiles.length ? String(end) : undefined };
+		return { items: artifactFiles.slice(start, end).map(({ body, ...artifact }) => ({ ...artifact, size: artifact.state === 'missing' ? 16 * 1024 * 1024 : body.length })), nextCursor: end < artifactFiles.length ? String(end) : undefined };
 	}
 
 	async downloadArtifact(artifact: Pick<ICloudProjectArtifact, 'tag' | 'name'>): Promise<ICloudProjectArtifactContent> {

@@ -41,7 +41,7 @@ export abstract class CloudProjectsPagedModel<T> extends Disposable {
 	private _loadingMore = false;
 	private _loadMoreFailed = false;
 	private _generation = 0;
-	private _inFlight: Promise<void> | undefined;
+	private _inFlight: Promise<boolean> | undefined;
 
 	get status(): CloudProjectsListStatus {
 		return this._status;
@@ -149,30 +149,32 @@ export abstract class CloudProjectsPagedModel<T> extends Disposable {
 	/**
 	 * Looks for rows newer than those loaded by reading the first page again, and keeps the pages loaded so far.
 	 * Failures keep what is shown; the next poll or a user refresh recovers.
+	 * Resolves to whether the read happened and succeeded.
 	 */
-	poll(): Promise<void> {
+	poll(): Promise<boolean> {
 		if (!this._canPoll || this._loadingMore || this._inFlight) {
-			return Promise.resolve();
+			return Promise.resolve(false);
 		}
 		const generation = this._generation;
 		const run = (async () => {
 			try {
 				const page = await this._fetch({});
 				if (generation !== this._generation || this._loadingMore) {
-					return;
+					return false;
 				}
 				const known = new Set(this._items.map(this._key));
 				const added = page.items.filter(item => !known.has(this._key(item)));
-				if (added.length === 0) {
-					return;
+				if (added.length > 0) {
+					this._items = dedupe([...added, ...this._items], this._key);
+					if (this._pagesLoaded <= 1) {
+						this._nextCursor = page.nextCursor;
+					}
+					this._onDidChange.fire();
 				}
-				this._items = dedupe([...added, ...this._items], this._key);
-				if (this._pagesLoaded <= 1) {
-					this._nextCursor = page.nextCursor;
-				}
-				this._onDidChange.fire();
+				return true;
 			} catch {
 				// Keep what is shown.
+				return false;
 			}
 		})();
 		this._inFlight = run.finally(() => this._inFlight = undefined);

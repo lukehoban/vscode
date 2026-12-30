@@ -156,8 +156,9 @@ export class CloudProjectsApiClient {
 			method: 'GET',
 			headers: { Accept: '*/*', Authorization: `Bearer ${token}` },
 		});
-		if (response.status === 416) {
-			// An empty file can answer a range read this way; it holds no bytes.
+		const contentRange = response.headers.get('Content-Range');
+		if (response.status === 416 && (!contentRange || /^bytes \*\/0$/.test(contentRange.trim()))) {
+			// An empty file can answer a range read this way; it holds no bytes. Any other 416 is an error.
 			return { bytes: new Uint8Array(0), contentType: response.headers.get('Content-Type') ?? undefined, etag: response.headers.get('ETag') ?? undefined };
 		}
 		if (!response.ok) {
