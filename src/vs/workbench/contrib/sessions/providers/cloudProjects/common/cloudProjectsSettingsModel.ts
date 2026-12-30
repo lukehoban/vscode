@@ -222,7 +222,7 @@ export class CloudProjectSettingsModel extends Disposable {
 			return Promise.resolve('readOnly');
 		}
 		const version = ready.settings.version;
-		if (!this._etagUsable(ready.settings.autonomy !== undefined || ready.settings.factoryAutonomy !== undefined, version)) {
+		if (!this._etagUsable([ready.settings.autonomy, ready.settings.factoryAutonomy, ready.settings.effectiveAutonomy, ready.settings.effectiveFactoryAutonomy].some(value => value !== undefined), version)) {
 			return Promise.resolve('readOnly');
 		}
 		return this._write(localize('cloudProjects.settings.projectAutonomy.action', "Changing the autonomy of the project"),
@@ -233,7 +233,7 @@ export class CloudProjectSettingsModel extends Disposable {
 	setRepositoryAutonomy(repositoryId: string, change: ICloudProjectsAutonomyChange): Promise<CloudProjectSettingsWriteOutcome> {
 		const ready = this._readyData();
 		const repository = ready?.settings.repositories?.find(candidate => candidate.repositoryId === repositoryId);
-		if (!ready || !repository || !this._etagUsable(repository.autonomy !== undefined || repository.factoryAutonomy !== undefined, repository.etag)) {
+		if (!ready || !repository || !this._etagUsable([repository.autonomy, repository.factoryAutonomy, repository.effectiveAutonomy, repository.effectiveFactoryAutonomy].some(value => value !== undefined), repository.etag)) {
 			return Promise.resolve('readOnly');
 		}
 		// A repository can use a lower level than the project, never a higher one.

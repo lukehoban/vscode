@@ -32,6 +32,7 @@ import {
 	ICloudProjectStopState,
 	ICloudProjectsUserGrant,
 	ICloudProjectWorkerLimit,
+	parseCloudProjectSettings,
 } from './cloudProjectsDataModels.js';
 
 const mockProjectId = 'project-aster';
@@ -83,6 +84,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	private _enabledEnvironments = ['environment-default'];
 	private _environmentsGeneration = 1;
 	private readonly _repositoryFactory = new Map<string, string>();
+	private _settingsVersion = 1;
 	private readonly _autonomy = new Map<string, string>([['981234', 'L2'], ['981235', 'L3']]);
 	private _nextId = 1;
 
@@ -174,16 +176,21 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 
 	//#region Settings
 
+	/** Answers in the shape the service uses (values nested under `project`, `override` and `effective`) and reads it back with the real parser. */
 	async getProjectSettings(): Promise<ICloudProjectSettings> {
-		return {
+		const projectEffective = { autonomy: this._projectAutonomy.autonomy ?? 'L3', factoryAutonomy: this._projectAutonomy.factoryAutonomy ?? 'propose' };
+		return parseCloudProjectSettings({
 			stopped: this._stopped,
-			...this._projectAutonomy,
 			workerLimit: this._workerLimit,
 			memory: this._memory,
-			effectiveAutonomy: this._projectAutonomy.autonomy ?? 'L3',
-			effectiveFactoryAutonomy: this._projectAutonomy.factoryAutonomy ?? 'propose',
-			repositories: [...this._autonomy].map(([repositoryId, autonomy]) => ({ repositoryId, autonomy, factoryAutonomy: this._repositoryFactory.get(repositoryId) })),
-		};
+			project: { ...this._projectAutonomy, effective: projectEffective, etag: `project-${this._settingsVersion}` },
+			repositories: [...this._autonomy].map(([repositoryId, autonomy]) => ({
+				repositoryId,
+				override: { autonomy, factoryAutonomy: this._repositoryFactory.get(repositoryId) },
+				effective: { autonomy, factoryAutonomy: this._repositoryFactory.get(repositoryId) ?? projectEffective.factoryAutonomy },
+				etag: `repository-${repositoryId}-${this._settingsVersion}`,
+			})),
+		});
 	}
 
 	async getWorkerLimit(): Promise<ICloudProjectWorkerLimit> {
@@ -207,6 +214,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async setProjectAutonomy(_projectId: string, change: ICloudProjectsAutonomyChange): Promise<void> {
+		this._settingsVersion++;
 		this._projectAutonomy = {
 			autonomy: change.autonomy === undefined ? this._projectAutonomy.autonomy : change.autonomy ?? undefined,
 			factoryAutonomy: change.factoryAutonomy === undefined ? this._projectAutonomy.factoryAutonomy : change.factoryAutonomy ?? undefined,
@@ -214,6 +222,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async setRepositoryAutonomy(_projectId: string, repositoryId: string, change: ICloudProjectsAutonomyChange): Promise<void> {
+		this._settingsVersion++;
 		for (const [map, value] of [[this._autonomy, change.autonomy], [this._repositoryFactory, change.factoryAutonomy]] as const) {
 			if (value) {
 				map.set(repositoryId, value);
@@ -316,7 +325,7 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	//#endregion
 
 	async listCopilotModels(): Promise<readonly ICloudProjectsModel[]> {
-		return [{ modelId: 'model-default', name: 'Default model' }, { modelId: 'model-fast', name: 'Fast model' }];
+		return [{ modelId: 'model-default', name: 'Default model', reasoningEfforts: ['low', 'medium', 'high'], category: 'versatile' }, { modelId: 'model-fast', name: 'Fast model', reasoningEfforts: [], category: 'lightweight', preview: true }];
 	}
 
 	//#endregion
