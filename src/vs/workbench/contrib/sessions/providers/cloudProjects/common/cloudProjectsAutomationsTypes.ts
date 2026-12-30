@@ -299,7 +299,7 @@ export function parseCloudProjectAutomationValue(value: unknown): { readonly tex
 	}
 	const complete = record.complete === true;
 	const bytes = typeof record.bytes === 'number' ? record.bytes : undefined;
-	const nextCursor = asString(record.nextCursor);
+	const nextCursor = asCursor(record.nextCursor);
 	if (asString(record.text) !== undefined) {
 		return { text: asString(record.text), complete, bytes, nextCursor };
 	}
@@ -476,6 +476,10 @@ export interface ICloudProjectAutomationUsage {
 	readonly outputTokens?: number;
 	/** In billionths of a credit. */
 	readonly aiCreditsNano?: number;
+	/** Whether the figures may be too low: some turns had no stored usage, or the scan did not finish. */
+	readonly atLeast: boolean;
+	/** Turns without stored usage. */
+	readonly notRecordedTurns?: number;
 }
 
 function optionalCount(value: unknown): number | undefined {
@@ -490,6 +494,8 @@ export function parseCloudProjectAutomationUsage(value: unknown): ICloudProjectA
 		cacheReadTokens: optionalCount(record?.cacheReadTokens),
 		outputTokens: optionalCount(record?.outputTokens),
 		aiCreditsNano: optionalCount(record?.aiCreditsNano),
+		atLeast: record?.lowerBound === true || record?.complete === false,
+		notRecordedTurns: optionalCount(asRecord(record?.turns)?.notRecorded),
 	};
 }
 
@@ -500,6 +506,33 @@ export interface ICloudProjectAutomationRevisionSummary {
 	readonly createdAt?: string;
 	/** The fields that changed, without the bookkeeping tags. */
 	readonly changedFields: readonly string[];
+	/** Whether the service said which fields changed at all. */
+	readonly fieldsKnown: boolean;
+	/** Whether tags are among the changed fields. */
+	readonly tagsChanged: boolean;
+}
+
+/** The longest cursor the service issues. A cursor goes back byte for byte, so it is never cut or sanitized. */
+const maxCursorLength = 8192;
+
+function asCursor(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length > 0 && value.length <= maxCursorLength ? value : undefined;
+}
+
+export type CloudProjectRevisionChangeKind = 'created' | 'changed' | 'tagsOnly' | 'unknown';
+
+/** The first revision has no base and lists every field as changed, but a page that is partial may hide the base. */
+export function classifyCloudProjectRevision(revision: ICloudProjectAutomationRevisionSummary, pagePartial: boolean): CloudProjectRevisionChangeKind {
+	if (!revision.baseRevisionId && !pagePartial) {
+		return 'created';
+	}
+	if (revision.changedFields.length) {
+		return 'changed';
+	}
+	if (revision.fieldsKnown && revision.tagsChanged) {
+		return 'tagsOnly';
+	}
+	return 'unknown';
 }
 
 export interface ICloudProjectAutomationRevisionsPage {
@@ -517,14 +550,17 @@ export function parseCloudProjectAutomationRevisions(value: unknown): ICloudProj
 		if (!revisionId) {
 			return [];
 		}
+		const fields = Array.isArray(entry?.changedFields) ? entry.changedFields.filter((field): field is string => typeof field === 'string') : undefined;
 		return [{
 			revisionId,
 			baseRevisionId: text(entry?.baseRevisionId, maxName) || undefined,
 			createdAt: text(entry?.createdAt, maxName),
-			changedFields: (Array.isArray(entry?.changedFields) ? entry.changedFields : []).flatMap(field => typeof field === 'string' && field !== 'tags' ? [sanitizeCloudProjectsText(field, maxName)] : []),
+			changedFields: (fields ?? []).flatMap(field => field !== 'tags' ? [sanitizeCloudProjectsText(field, maxName)] : []),
+			fieldsKnown: !!fields?.length,
+			tagsChanged: !!fields?.includes('tags'),
 		}];
 	});
-	return { revisions, nextCursor: text(record?.nextCursor, maxName) || undefined, partial: record?.partial === true };
+	return { revisions, nextCursor: asCursor(record?.nextCursor), partial: record?.partial === true };
 }
 
 /** A past version of an automation, in full. */

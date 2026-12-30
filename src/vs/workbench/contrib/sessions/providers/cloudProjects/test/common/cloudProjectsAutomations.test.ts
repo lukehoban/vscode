@@ -10,7 +10,7 @@ import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { buildCloudProjectAutomationSaveBody, CloudProjectAutomationsClient, parseTriggerValidation, type ICloudProjectAutomationsProvider } from '../../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectAutomationsModel, describeCloudProjectTrigger, canStopCloudProjectAutomationRun, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../common/cloudProjectsAutomationsModel.js';
-import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog } from '../../common/cloudProjectsAutomationsTypes.js';
+import { isVisibleAutomationTag, parseCloudProjectAutomation, parseCloudProjectAutomationModels, parseCloudProjectAutomationSelection, withCloudProjectScheduleCron, parseCloudProjectTriggerCatalog, parseCloudProjectAutomationRevisions, parseCloudProjectAutomationUsage, parseCloudProjectAutomationRun, classifyCloudProjectRevision } from '../../common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectsWriteStatus, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 class TestUi implements ICloudProjectsWriteUi {
@@ -109,8 +109,8 @@ suite('Cloud Projects automations', () => {
 		}, {
 			bodies: [{ requestId: 'req', prompt: 'be brief', expectedRevisionId: 'rev', expectedGeneration: 3 }, { requestId: 'req2', expectedRevisionId: 'rev', expectedGeneration: 3 }],
 			urls: ['repositories/7/automations/a1/usage?days=14', 'repositories/7/automations/a1/revisions?limit=20&cursor=cur'],
-			usage: { runs: 4, inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined, aiCreditsNano: 5 },
-			page: { revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt'] }], nextCursor: 'c', partial: true },
+			usage: { runs: 4, inputTokens: undefined, cacheReadTokens: undefined, outputTokens: undefined, aiCreditsNano: 5, atLeast: false, notRecordedTurns: undefined },
+			page: { revisions: [{ revisionId: 'r2', baseRevisionId: 'r1', createdAt: 'now', changedFields: ['prompt'], fieldsKnown: true, tagsChanged: true }], nextCursor: 'c', partial: true },
 		});
 	});
 
@@ -140,6 +140,60 @@ suite('Cloud Projects automations', () => {
 		});
 		const detail = await client.getProposal({ proposalId: 'p', repositoryId: '7', automationId: 'a1', state: 'pending', etag: '"e"', isNew: false });
 		assert.deepStrictEqual({ truncated: detail.truncated, changes: detail.changes.map(c => [c.field, c.before, c.after]), pages }, { truncated: true, changes: [['prompt', undefined, 'ok'], ['name', 'old', 'new']], pages: 2 });
+	});
+
+	test('revisions keep long cursors whole, tell created from tags-only and unknown, and usage can be a lower bound', () => {
+		const cursor = 'c'.repeat(8000);
+		const page = parseCloudProjectAutomationRevisions({ nextCursor: cursor, revisions: [
+			{ revisionId: 'r1', changedFields: ['name', 'prompt', 'tags'] },
+			{ revisionId: 'r2', baseRevisionId: 'r1', changedFields: ['tags'] },
+			{ revisionId: 'r3', baseRevisionId: 'r2', changedFields: null },
+			{ revisionId: 'r4', baseRevisionId: 'r3', changedFields: ['prompt'] },
+		] });
+		const kinds = (partial: boolean) => page.revisions.map(revision => classifyCloudProjectRevision(revision, partial));
+		const usage = parseCloudProjectAutomationUsage({ runs: 3, lowerBound: true, turns: { notRecorded: 2 } });
+		assert.deepStrictEqual({
+			cursor: page.nextCursor === cursor,
+			tooLong: parseCloudProjectAutomationRevisions({ nextCursor: 'c'.repeat(8193), revisions: [] }).nextCursor,
+			kinds: kinds(false),
+			partialKinds: kinds(true),
+			atLeast: [usage.atLeast, usage.notRecordedTurns, usage.inputTokens, parseCloudProjectAutomationUsage({ complete: false }).atLeast, parseCloudProjectAutomationUsage({ runs: 1 }).atLeast],
+		}, {
+			cursor: true,
+			tooLong: undefined,
+			kinds: ['created', 'tagsOnly', 'unknown', 'changed'],
+			partialKinds: ['changed', 'tagsOnly', 'unknown', 'changed'],
+			atLeast: [true, 2, undefined, true, false],
+		});
+	});
+
+	test('a run with the prompt_delivered state and a completed outcome is finished and cannot be stopped', () => {
+		const run = parseCloudProjectAutomationRun({ id: 'r', definitionId: 'a', revisionId: 'v', state: 'prompt_delivered', outcome: 'completed' })!;
+		assert.deepStrictEqual({ outcome: run.outcome, stop: canStopCloudProjectAutomationRun(run) }, { outcome: 'completed', stop: false });
+	});
+
+	suite('revision paging', () => {
+		test('a cursor the service refuses starts again from the first page', async () => {
+			const mock = new CloudProjectAutomationsMock();
+			const cursors: (string | undefined)[] = [];
+			const original = mock.listRevisions.bind(mock);
+			mock.listRevisions = async (automation, cursor) => {
+				cursors.push(cursor);
+				if (cursor === '2') {
+					throw new CloudProjectsApiError('stale', 'invalid_request', 400, false);
+				}
+				const page = await original(automation, cursor);
+				return cursor === undefined ? { ...page, nextCursor: '2' } : page;
+			};
+			const model = new CloudProjectAutomationsModel('p', () => ['981234'], mock, new TestUi());
+			await model.refresh();
+			const automation = (model.state as Extract<typeof model.state, { kind: 'ready' }>).automations[0];
+			await model.loadRevisions(automation);
+			await model.loadRevisions(automation, true);
+			const state = model.getRevisions(automation);
+			assert.deepStrictEqual({ cursors, kind: state?.kind, ids: state?.kind === 'ready' ? state.revisions.map(r => r.revisionId) : [] }, { cursors: [undefined, '2', undefined], kind: 'ready', ids: ['revision-1'] });
+			model.dispose();
+		});
 	});
 
 	suite('parity model', () => {

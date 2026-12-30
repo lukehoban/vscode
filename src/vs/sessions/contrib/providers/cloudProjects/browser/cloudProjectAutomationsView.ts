@@ -24,7 +24,7 @@ import {
 	describeCloudProjectTrigger,
 	getAutomationKey,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
-import { ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { classifyCloudProjectRevision, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
@@ -70,6 +70,13 @@ function describeChangeField(field: string): string {
 		case 'prompt': return localize('cloudProjects.automations.field.prompt', "Instructions");
 		case 'enabled': return localize('cloudProjects.automations.field.enabled', "Enabled");
 		case 'tags': return localize('cloudProjects.automations.field.tags', "Tags");
+		case 'modelId': return localize('cloudProjects.automations.field.model', "Model");
+		case 'reasoningEffort': return localize('cloudProjects.automations.field.reasoningEffort', "Reasoning effort");
+		case 'agent': return localize('cloudProjects.automations.field.agent', "Agent");
+		case 'tools': return localize('cloudProjects.automations.field.tools', "Tools");
+		case 'responsibilityTargets': return localize('cloudProjects.automations.field.continueSession', "Continue in the same session");
+		case 'maxConcurrentRuns': return localize('cloudProjects.automations.field.maxConcurrentRuns', "Concurrent runs");
+		case 'configUpdatePolicy': return localize('cloudProjects.automations.field.configUpdatePolicy', "Configuration updates");
 		default: return field;
 	}
 }
@@ -483,7 +490,8 @@ export class CloudProjectAutomationsView extends Disposable {
 			return;
 		}
 		const { usage } = state;
-		const format = (value: number | undefined) => value === undefined ? localize('cloudProjects.automations.insights.unknown', "Unknown") : value.toLocaleString();
+		const format = (value: number | undefined) => value === undefined ? localize('cloudProjects.automations.insights.unknown', "Unknown")
+			: usage.atLeast ? localize('cloudProjects.automations.insights.atLeast', "At least {0}", value.toLocaleString()) : value.toLocaleString();
 		dom.append(section, dom.$('.automation-note', undefined, localize('cloudProjects.automations.insights.title', "Last {0} days", AUTOMATION_INSIGHTS_DAYS)));
 		const list = dom.append(section, dom.$('ul', { role: 'list' }));
 		const rows: [string, string][] = [
@@ -491,7 +499,7 @@ export class CloudProjectAutomationsView extends Disposable {
 			[localize('cloudProjects.automations.insights.input', "Input tokens"), format(usage.inputTokens)],
 			[localize('cloudProjects.automations.insights.cache', "Cached input tokens"), format(usage.cacheReadTokens)],
 			[localize('cloudProjects.automations.insights.output', "Output tokens"), format(usage.outputTokens)],
-			[localize('cloudProjects.automations.insights.credits', "AI credits"), usage.aiCreditsNano === undefined ? format(undefined) : (usage.aiCreditsNano / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 })],
+			[localize('cloudProjects.automations.insights.credits', "AI credits"), usage.aiCreditsNano === undefined ? format(undefined) : usage.atLeast ? localize('cloudProjects.automations.insights.atLeast', "At least {0}", (usage.aiCreditsNano / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 })) : (usage.aiCreditsNano / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 })],
 		];
 		for (const [label, value] of rows) {
 			dom.append(list, dom.$('li.run-row', { role: 'listitem' }, `${label}: ${value}`));
@@ -522,9 +530,11 @@ export class CloudProjectAutomationsView extends Disposable {
 			const row = dom.append(list, dom.$('li.run-row', { role: 'listitem' }));
 			const when = formatTime(revision.createdAt);
 			dom.append(row, dom.$('span', undefined, when ?? localize('cloudProjects.automations.revisions.unknownTime', "Unknown time")));
-			dom.append(row, dom.$('span', undefined, revision.changedFields.length
-				? localize('cloudProjects.automations.revisions.changed', "Changed: {0}", revision.changedFields.join(', '))
-				: localize('cloudProjects.automations.revisions.created', "Created")));
+			const kind = classifyCloudProjectRevision(revision, state.partial);
+			dom.append(row, dom.$('span', undefined, kind === 'created' ? localize('cloudProjects.automations.revisions.created', "Created")
+				: kind === 'changed' ? localize('cloudProjects.automations.revisions.changed', "Changed: {0}", revision.changedFields.map(describeChangeField).join(', '))
+					: kind === 'tagsOnly' ? localize('cloudProjects.automations.revisions.tagsOnly', "Changed: {0}", describeChangeField('tags'))
+						: localize('cloudProjects.automations.revisions.unknown', "Changes unknown")));
 			const detail = state.details.get(revision.revisionId);
 			if (detail === undefined || detail === 'error') {
 				this._button(row, detail === 'error' ? localize('cloudProjects.automations.revisions.retryOne', "Retry") : localize('cloudProjects.automations.revisions.view', "View"), `revision:${revision.revisionId}`, () => void this._model.loadRevision(automation, revision.revisionId), { secondary: true });
@@ -532,6 +542,8 @@ export class CloudProjectAutomationsView extends Disposable {
 				dom.append(row, dom.$('span', { role: 'status' }, localize('cloudProjects.automations.revisions.loadingOne', "Loading…")));
 			} else {
 				dom.append(row, dom.$('pre.automation-note', undefined, detail.prompt ?? ''));
+				dom.append(row, dom.$('span', undefined, localize('cloudProjects.automations.revisions.model', "Model: {0}", detail.modelId ?? localize('cloudProjects.automations.revisions.default', "Default"))));
+				dom.append(row, dom.$('span', undefined, localize('cloudProjects.automations.revisions.effort', "Reasoning effort: {0}", detail.reasoningEffort ?? localize('cloudProjects.automations.revisions.default', "Default"))));
 				dom.append(row, dom.$('span', undefined, detail.triggers.map(describeCloudProjectTrigger).join('; ') || localize('cloudProjects.automations.noTriggers', "No triggers")));
 			}
 		}

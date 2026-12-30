@@ -21,6 +21,7 @@ import {
 	ICloudProjectAutomationUsage,
 	ICloudProjectAutomationRevision,
 	ICloudProjectAutomationRevisionSummary,
+	ICloudProjectAutomationRevisionsPage,
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
@@ -423,9 +424,20 @@ export class CloudProjectAutomationsModel extends Disposable {
 		this._onDidChange.fire();
 		let next: CloudProjectAutomationRevisionsState;
 		try {
-			const page = await this._provider.listRevisions(automation, base?.nextCursor);
-			const known = new Set(base?.revisions.map(revision => revision.revisionId));
-			next = { kind: 'ready', revisions: [...(base?.revisions ?? []), ...page.revisions.filter(revision => !known.has(revision.revisionId))], nextCursor: page.nextCursor, partial: page.partial || !!base?.partial, loadingMore: false, details: base?.details ?? new Map() };
+			let page: ICloudProjectAutomationRevisionsPage;
+			let from = base;
+			try {
+				page = await this._provider.listRevisions(automation, base?.nextCursor);
+			} catch (error) {
+				// A cursor the service no longer accepts is started over from the first page.
+				if (!base || !(error instanceof CloudProjectsApiError) || error.code !== 'invalid_request') {
+					throw error;
+				}
+				from = undefined;
+				page = await this._provider.listRevisions(automation);
+			}
+			const known = new Set(from?.revisions.map(revision => revision.revisionId));
+			next = { kind: 'ready', revisions: [...(from?.revisions ?? []), ...page.revisions.filter(revision => !known.has(revision.revisionId))], nextCursor: page.nextCursor, partial: page.partial || !!from?.partial, loadingMore: false, details: from?.details ?? new Map() };
 		} catch (error) {
 			next = base ? { ...base, loadingMore: false } : { kind: 'error', message: errorMessage(error) };
 			if (base) {
