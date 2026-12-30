@@ -179,6 +179,20 @@ suite('Cloud Projects model', () => {
 		assert.deepStrictEqual(results, [false, false, false, true, false]);
 	});
 
+	test('a refresh that needs a fresh answer waits for the running read and then reads again', async () => {
+		const management = new CloudProjectsMockManagement();
+		let reads = 0;
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		management.listProjects = async () => { reads++; if (reads === 1) { await gate; } return { projects: [], writable: true }; };
+		const model = createModel(management);
+		const first = model.refresh({ background: true });
+		const fresh = model.refresh({ background: true, afterCurrent: true });
+		release();
+		await Promise.all([first, fresh]);
+		assert.strictEqual(reads, 2);
+	});
+
 	test('a replaced coordinator is not a deleted project', async () => {
 		const management = new CloudProjectsMockManagement();
 		const model = createModel(management);

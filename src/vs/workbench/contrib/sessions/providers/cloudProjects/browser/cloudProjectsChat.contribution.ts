@@ -146,7 +146,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),
 					checkProjectGone: async () => {
 						const model = this._cloudProjectsService.model;
-						await model.refresh({ background: true });
+						await model.refresh({ background: true, afterCurrent: true });
 						return model.isCoordinatorGone(sessionId) ? 'deleted' : undefined;
 					},
 					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),

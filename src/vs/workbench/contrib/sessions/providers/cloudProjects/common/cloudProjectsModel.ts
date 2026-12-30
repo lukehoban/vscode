@@ -83,6 +83,7 @@ export class CloudProjectsModel extends Disposable {
 	private _state: CloudProjectsViewState = { kind: 'loading' };
 	private _generation = 0;
 	private _refreshing = false;
+	private _current: Promise<void> | undefined;
 	private readonly _projectIdByCoordinator = new Map<string, string>();
 
 	constructor(private readonly management: () => ICloudProjectsManagement) {
@@ -121,18 +122,24 @@ export class CloudProjectsModel extends Disposable {
 	}
 
 	/** Reloads the index. A slower earlier refresh never replaces the result of a later one. */
-	async refresh(options: { readonly showLoading?: boolean; readonly background?: boolean } = {}): Promise<void> {
-		if (options.background && this._refreshing) {
+	async refresh(options: { readonly showLoading?: boolean; readonly background?: boolean; readonly afterCurrent?: boolean } = {}): Promise<void> {
+		if (options.afterCurrent) {
+			// The caller needs a read that started after now, so a running one is waited for and not trusted.
+			await this._current?.catch(() => undefined);
+		} else if (options.background && this._refreshing) {
 			// A periodic refresh never overlaps a read that is still running.
 			return;
 		}
 		const generation = ++this._generation;
 		this._refreshing = true;
+		const read = this._refresh(generation, options.showLoading, options.background === true);
+		this._current = read;
 		try {
-			await this._refresh(generation, options.showLoading, options.background === true);
+			await read;
 		} finally {
 			if (generation === this._generation) {
 				this._refreshing = false;
+				this._current = undefined;
 			}
 		}
 	}
