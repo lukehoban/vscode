@@ -49,8 +49,6 @@ function describeOutcome(outcome: CloudProjectSettingsWriteOutcome): string | un
 	}
 }
 
-/** The most repositories a project can have. */
-
 /** Names an environment status. Statuses the service adds later read as unknown. */
 function describeEnvironmentStatus(status: string): string {
 	switch (status) {
