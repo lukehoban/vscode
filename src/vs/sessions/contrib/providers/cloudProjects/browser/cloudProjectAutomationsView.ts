@@ -280,7 +280,13 @@ export class CloudProjectAutomationsView extends Disposable {
 					this._renderProposals(state.proposals);
 				}
 				if (!state.automations.length) {
-					this._message(localize('cloudProjects.automations.empty', "This project has no automations yet. Create one to run work on a schedule."), 'empty');
+					const empty = this._message(localize('cloudProjects.automations.empty', "This project has no automations yet. An automation is a saved set of instructions that starts a run on a schedule or when something happens in a repository."), 'empty');
+					if (this._model.canAuthor && !readOnly) {
+						const create = this._rowStore.add(new Button(empty, { ...defaultButtonStyles }));
+						create.label = localize('cloudProjects.automations.new', "New Automation");
+						this._buttons.set('new', create);
+						this._rowStore.add(create.onDidClick(() => void this._openForm(undefined)));
+					}
 				} else {
 					this._renderAutomations(state.automations, state.executionEnabled);
 				}
