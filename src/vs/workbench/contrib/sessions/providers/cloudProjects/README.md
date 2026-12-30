@@ -1,0 +1,63 @@
+# Cloud Projects
+
+Cloud Projects are named groups of GitHub repositories with a coordinator agent. The coordinator starts worker sessions, and each project has Overview, Inbox, Workers, Library, Automations and Settings sections plus a coordinator chat. The feature lives in the Agents window and is off by default.
+
+## Settings
+
+- `sessions.cloudProjects.enabled` (default `false`, application scope) registers the provider, the project tree, the sections and the chat types. While it is off nothing is registered and no request is sent.
+- `sessions.cloudProjects.useMockProvider` (default `false`, hidden from the Settings editor) replaces the service with in-memory sample data for the project list, sections, automations and both chat types. It only matters when the first setting is on.
+
+## Running on sample data
+
+Add both settings to your user `settings.json` and open the Agents window:
+
+```json
+{ "sessions.cloudProjects.enabled": true, "sessions.cloudProjects.useMockProvider": true }
+```
+
+Changes apply without a restart. The sample data lives in `common/*Mock*.ts`; its dates are relative to now.
+
+## Where things are
+
+Data, models and presentation logic are in `common/` (no DOM, covered by tests). Services and chat registration are in `browser/`. The views are in `src/vs/sessions/contrib/providers/cloudProjects/browser/`.
+
+| Area | Code |
+| --- | --- |
+| Service, section registry, sessions provider | `browser/cloudProjectsService.ts`, `browser/cloudProjectsSessionsProvider.ts`, `browser/cloudProjectsProvider.contribution.ts` |
+| Project tree, create/refresh actions | `cloudProjectsView.ts`, `cloudProjects.contribution.ts` (views folder) |
+| Overview and Library | `cloudProjectOverview*.ts`, `cloudProjectLibrary*.ts`; `common/cloudProjectsOverview*.ts` |
+| Inbox and Workers | `cloudProjectInbox*.ts`, `cloudProjectWorkers*.ts`; `common/cloudProjectsInboxModel.ts`, `cloudProjectsWorkersModel.ts` |
+| Automations | `cloudProjectAutomation*.ts`; `common/cloudProjectsAutomations*.ts` |
+| Settings | `cloudProjectSettings*.ts`; `common/cloudProjectsSettingsModel.ts` |
+| Coordinator chat (own and shared) | `browser/cloudProjectsChat*.ts`, `browser/cloudProjectsSharedChat.contribution.ts`; `common/cloudProjectsChat*.ts` |
+
+Each section registers itself with `ICloudProjectsService.registerSection`; the tree and the open-session requests go through the same service.
+
+## How requests reach the service
+
+Windows cannot call the service directly, so every client takes an `ICloudProjectsRequestService` and uses its `fetch`. On desktop this is a `fetch` over the `cloudProjectsRequest` channel to the shared process (`platform/cloudProjects/common/cloudProjectsRequestIpc.ts`), which sends the request with `IRequestService`. The channel only accepts URLs under `CLOUD_PROJECTS_API_BASE_URL` (`https://api.github.com/takeoff/api/v1`), does not follow redirects, and reports a missing response as a network error. The window adds the `Authorization` header from the signed-in GitHub account. On the web, requests fail with a "desktop only" error.
+
+## Retries and unknown outcomes
+
+- Reads are retried only as a normal refresh; reading a conversation never wakes the sandbox.
+- Every write carries a stable idempotency id (`commandId` unless the endpoint says otherwise). `CloudProjectsApiClient.write` resends the identical body at most twice, waiting at least 400 ms (or `Retry-After`) and at most 10 s in total, and only after a network error, timeout, 408 or 5xx. A refusal with a known outcome is never resent.
+- When the outcome is still unknown, user commands go through `runCloudProjectsWrite`, which asks before repeating the same command with the same id.
+- Chat messages and model changes go through `CloudProjectsOutbox`: they are sent one at a time in order, an unknown outcome is resolved by reading the receipt (backing off to 60 s, giving up after 10 minutes), a session that was not ready is resent under a new id, and entries that were `sending` at startup become unknown. Cancels and model changes are never repeated automatically.
+
+## Running the tests
+
+The unit tests are in `test/common/` and `test/browser/`. With the usual runner:
+
+```
+./scripts/test.sh --run src/vs/workbench/contrib/sessions/providers/cloudProjects/test/common/<file>.test.ts
+```
+
+The `common` tests have no DOM or Electron dependency, so they also run bundled with esbuild and mocha (`--ui=tdd`) where Electron is not available.
+
+## Known gaps
+
+- Desktop only; the web build reports Cloud Projects as unavailable.
+- Views have no DOM tests; only the logic in `common/` is tested.
+- The chat option groups (model and effort) are registered per session type, so with several coordinator chats open they reflect the most recently read one; the selected values are per chat.
+- A session opened from the Inbox has no worker name, so its tab uses the project name.
+- Sample data answers a sent message with a fixed, labelled reply and does not model long-running work.
