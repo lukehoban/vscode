@@ -22,6 +22,7 @@ import {
 	parseCloudProjectNeedsYou,
 	parseCloudProjectState,
 	isSameArtifactVersion,
+	parseCloudProjectDigest,
 	parseCloudProjectOutputsPage,
 } from '../../common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../common/cloudProjectsPagedModel.js';
@@ -75,7 +76,7 @@ suite('Cloud Projects overview and library', () => {
 				mixed: {
 					items: [
 						{ id: 'a', kind: 'unknown', action: undefined, text: 'One', createdAt: undefined, sessionId: undefined, links: [] },
-						{ id: 'b', kind: 'pullRequest', action: undefined, text: '', createdAt: undefined, sessionId: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: undefined, repository: undefined }] },
+						{ id: 'b', kind: 'pullRequest', action: undefined, text: 'Pull request #1', createdAt: undefined, sessionId: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: undefined, repository: undefined }] },
 					],
 					nextCursor: 'n',
 					partial: true,
@@ -112,23 +113,42 @@ suite('Cloud Projects overview and library', () => {
 		});
 
 		test('state and capacity follow the service shapes and take atCapacity as given', () => {
-			const state = parseCloudProjectState({ version: 3, inProgress: 2, inProgressComplete: true, repositories: [{ repositoryId: 7, inProgress: 1, workers: 1 }], concurrentWorkers: { limit: 3, source: 'plan', running: 3, complete: true, atCapacity: false } });
+			const state = parseCloudProjectState({ version: 3, inProgress: 2, inProgressComplete: true, repositories: [{ repositoryId: 7, inProgress: 1, workers: { live: 1, settingUp: 0, working: 1, needsAnswer: 0, unverified: 0, complete: true } }], workers: { live: 2 }, needsYou: { cap: 5, count: 1, deferred: 0 }, dailyWorkerCap: 10, usage: { day: 3, allocations: 1, remaining: 7 }, concurrentWorkers: { limit: 3, source: 'plan', running: 3, complete: true, atCapacity: false } });
 			const capacity = parseCloudProjectCapacity({
-				ownerConcurrency: { limit: 5, inUse: 5 }, ownerWait: { gate: 'github_quota', resetAt: '2025-01-01T00:00:00Z' },
-				concurrentWorkers: { running: 3, limit: 3 }, totals: { queued: 1, waiting: 2, blocked: 0, complete: false },
-				repositories: [{ quota: { limiting: true, resetAt: 'r' }, backlog: { items: [{ state: 'waiting', reason: 'concurrency_cap' }, 5] } }, null], repositoriesComplete: false,
+				ownerConcurrency: { limit: null, inUse: 5 }, ownerWait: { gate: 'github_quota', resetAt: '2025-01-01T00:00:00Z' },
+				concurrentWorkers: { running: 3, limit: 3 }, totals: { queued: 1, waiting: 2, blocked: 0, stalled: 4, held: 5, complete: false },
+				repositories: [{ quota: { limiting: true, resetAt: 'r', remaining: 9, limit: 10 }, backlog: { queued: 1, more: true, items: [{ state: 'waiting', reason: 'concurrency_cap' }, 5] } }, null], repositoriesComplete: false,
 			});
 			assert.deepStrictEqual({ state, capacity, none: parseCloudProjectCapacity(null).concurrentWorkers.atCapacity }, {
-				state: { version: '3', inProgress: 2, inProgressComplete: true, repositories: [{ repositoryId: '7', inProgress: 1, workers: 1 }], concurrentWorkers: { limit: 3, source: 'plan', running: 3, complete: true, atCapacity: false } },
+				state: { version: '3', inProgress: 2, inProgressComplete: true, repositories: [{ repositoryId: '7', inProgress: 1, workers: { live: 1, settingUp: 0, working: 1, needsAnswer: 0, unverified: 0, complete: true } }], workers: { live: 2, settingUp: undefined, working: undefined, needsAnswer: undefined, unverified: undefined, complete: undefined }, needsYou: { cap: 5, count: 1, deferred: 0 }, dailyWorkerCap: 10, usage: { day: 3, allocations: 1, remaining: 7 }, concurrentWorkers: { limit: 3, source: 'plan', running: 3, complete: true, atCapacity: false } },
 				capacity: {
-					ownerConcurrency: { limit: 5, inUse: 5 }, ownerWait: { gate: 'github_quota', resetAt: '2025-01-01T00:00:00Z' },
+					ownerConcurrency: { limit: undefined, inUse: 5 }, ownerWait: { gate: 'github_quota', resetAt: '2025-01-01T00:00:00Z' },
 					concurrentWorkers: { limit: 3, source: undefined, running: 3, complete: undefined, atCapacity: false },
-					totals: { queued: 1, waiting: 2, blocked: 0, complete: false },
-					repositories: [{ quotaLimiting: true, quotaResetAt: 'r', backlogReasons: ['concurrency_cap'] }],
+					totals: { queued: 1, waiting: 2, blocked: 0, stalled: 4, held: 5, complete: false },
+					repositories: [{ quotaLimiting: true, quotaResetAt: 'r', quotaRemaining: 9, quotaLimit: 10, backlog: { queued: 1, waiting: undefined, blocked: undefined, more: true, complete: undefined }, backlogReasons: ['concurrency_cap'] }],
 					repositoriesComplete: false,
 				},
 				none: false,
 			});
+		});
+
+		test('output rows read the service field names, build a label without a title, and keep rows without an id', () => {
+			const page = parseCloudProjectOutputsPage({ items: [
+				{ id: 'o1', reportedAt: '2025-01-01T00:00:00Z', reportedBySessionId: 's1', kind: 'pullRequest', action: 'opened', url: 'https://github.com/o/r/pull/18' },
+				{ id: 'o2', createdAt: 'old', sessionId: 's2', kind: 'issue', title: 'Titled' },
+				{ reportedAt: 't', kind: 'pullRequest', action: 'merged', url: 'https://github.com/o/r/pull/19' },
+			] });
+			assert.deepStrictEqual(page.items.map(item => [item.id, item.text, item.createdAt, item.sessionId]), [
+				['o1', 'Pull request #18 opened', '2025-01-01T00:00:00Z', 's1'],
+				['o2', 'Titled', 'old', 's2'],
+				['https://github.com/o/r/pull/19@t', 'Pull request #19 merged', 't', undefined],
+			]);
+		});
+
+		test('the digest fingerprint ignores the window and observation time', () => {
+			const a = parseCloudProjectDigest({ since: '1', until: '2', observedAt: 'x', changes: { a: 1 } });
+			const b = parseCloudProjectDigest({ since: '3', until: '4', observedAt: 'y', changes: { a: 1 } });
+			assert.deepStrictEqual([a.fingerprint === b.fingerprint, a.fingerprint === parseCloudProjectDigest({ since: '3', changes: { a: 2 } }).fingerprint], [true, false]);
 		});
 
 		test('versions compare by etag ignoring quotes and weak markers', () => {
@@ -184,7 +204,7 @@ suite('Cloud Projects overview and library', () => {
 		test('the mock previews text and treats SVG as a download', async () => {
 			const mock = new CloudProjectOverviewMock();
 			const { items } = await mock.listArtifacts('p');
-			const presentations = await Promise.all(items.map(async item => (await mock.downloadArtifact(item)).presentation));
+			const presentations = await Promise.all(items.filter(item => item.state === 'saved').map(async item => (await mock.downloadArtifact(item)).presentation));
 			assert.deepStrictEqual(presentations, [CloudProjectArtifactPresentation.Markdown, CloudProjectArtifactPresentation.HtmlSource, CloudProjectArtifactPresentation.Download]);
 		});
 	});
@@ -235,6 +255,8 @@ suite('Cloud Projects overview and library', () => {
 			await assert.rejects(() => changed.downloadArtifact({ tag: 't', name: 'n', etag: '"old"' }), (error: CloudProjectsApiError) => error.code === 'artifact_changed');
 			const { client: empty } = client(() => new Response(null, { status: 416 }));
 			assert.strictEqual((await empty.downloadArtifact({ tag: 't', name: 'n.txt' })).bytes.byteLength, 0);
+			const { client: other } = client(() => new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */5' } }));
+			await assert.rejects(() => other.downloadArtifact({ tag: 't', name: 'n.txt' }));
 		});
 
 		test('a declared size over the cap is refused before reading', async () => {
@@ -267,7 +289,7 @@ suite('Cloud Projects overview and library', () => {
 
 		test('state, needs-you count and linked items come from the service', async () => {
 			const model = store.add(new CloudProjectsOverviewModel(provider({
-				async getState() { return { repositories: [], concurrentWorkers: { atCapacity: true } }; },
+				async getState() { return { repositories: [], workers: {}, concurrentWorkers: { atCapacity: true } }; },
 				async getNeedsYouCount() { return 3; },
 				async listOutputs() { return { items: [output('1', [{ kind: 'pullRequest', url: 'https://github.com/o/r/pull/1' }])], partial: false }; },
 			}), project()));
@@ -301,6 +323,36 @@ suite('Cloud Projects overview and library', () => {
 			await stopped.poll();
 			const pending = store.add(new CloudProjectsOverviewModel(counting, project({ coordinator: null })));
 			assert.deepStrictEqual({ reads, stopped: stopped.condition, pending: pending.condition }, { reads: 1, stopped: 'stopped', pending: 'coordinatorPending' });
+		});
+
+		test('state, capacity and needs-you refresh when the digest is unchanged or its read fails, and a failed list read keeps the old digest', async () => {
+			let version = 1;
+			let digestFails = false;
+			let fingerprint = 'same';
+			let listFails = false;
+			let reads = 0;
+			const model = store.add(new CloudProjectsOverviewModel(provider({
+				async getDigest() { if (digestFails) { throw new Error('no'); } return { fingerprint }; },
+				async getState() { return { repositories: [], workers: { live: version }, concurrentWorkers: { atCapacity: false } }; },
+				async getNeedsYouCount() { return version; },
+				async listOutputs() { reads++; if (listFails) { throw new Error('no'); } return { items: [output(`${version}`)], partial: false }; },
+			}), project()));
+			await model.refresh();
+			version = 2;
+			await model.poll();
+			const unchanged = [reads, model.state?.workers.live, model.needsYou];
+			version = 3;
+			digestFails = true;
+			await model.poll();
+			const failedDigest = [model.state?.workers.live, model.needsYou];
+			digestFails = false;
+			fingerprint = 'changed';
+			listFails = true;
+			await model.poll();
+			const before = reads;
+			listFails = false;
+			await model.poll();
+			assert.deepStrictEqual({ unchanged, failedDigest, rereadAfterFailure: reads > before }, { unchanged: [1, 2, 2], failedDigest: [3, 3], rereadAfterFailure: true });
 		});
 
 		test('an unchanged digest means the list is not read again, and a changed one reads it', async () => {

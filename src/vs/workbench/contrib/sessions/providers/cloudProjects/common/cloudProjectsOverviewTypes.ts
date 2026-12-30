@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { localize } from '../../../../../../nls.js';
 import { asRecord, asRepositoryId, asString } from './cloudProjects.js';
 import { ICloudProjectsPage, parseCloudProjectsList, parseCloudProjectsPage, sanitizeCloudProjectsText, sanitizeGitHubUrl } from './cloudProjectsDataModels.js';
 
@@ -47,8 +48,29 @@ export interface ICloudProjectState {
 	readonly version?: string;
 	readonly inProgress?: number;
 	readonly inProgressComplete?: boolean;
-	readonly repositories: readonly { readonly repositoryId: string; readonly inProgress?: number; readonly workers?: number }[];
+	readonly repositories: readonly { readonly repositoryId: string; readonly inProgress?: number; readonly workers: ICloudProjectWorkerCounts }[];
+	/** The workers of the whole project. */
+	readonly workers: ICloudProjectWorkerCounts;
+	readonly needsYou?: { readonly cap?: number; readonly count?: number; readonly deferred?: number };
+	readonly dailyWorkerCap?: number;
+	readonly usage?: { readonly day?: number; readonly allocations?: number; readonly remaining?: number };
 	readonly concurrentWorkers: ICloudProjectConcurrentWorkers;
+}
+
+/** How many workers are in each stage. An unknown count is left out. */
+export interface ICloudProjectWorkerCounts {
+	readonly live?: number;
+	readonly settingUp?: number;
+	readonly working?: number;
+	readonly needsAnswer?: number;
+	readonly unverified?: number;
+	readonly complete?: boolean;
+}
+
+function parseWorkerCounts(value: unknown): ICloudProjectWorkerCounts {
+	// Older shapes sent a single number.
+	const record = asRecord(value);
+	return { live: num(record?.live) ?? num(value), settingUp: num(record?.settingUp), working: num(record?.working), needsAnswer: num(record?.needsAnswer), unverified: num(record?.unverified), complete: bool(record?.complete) };
 }
 
 export function parseCloudProjectState(value: unknown): ICloudProjectState {
@@ -61,21 +83,29 @@ export function parseCloudProjectState(value: unknown): ICloudProjectState {
 		repositories: parseCloudProjectsList(record?.repositories, [], entry => {
 			const repository = asRecord(entry);
 			const repositoryId = asRepositoryId(repository?.repositoryId);
-			return repository && repositoryId ? { repositoryId, inProgress: num(repository.inProgress), workers: num(repository.workers) } : undefined;
+			return repository && repositoryId ? { repositoryId, inProgress: num(repository.inProgress), workers: parseWorkerCounts(repository.workers) } : undefined;
 		}),
+		workers: parseWorkerCounts(record?.workers),
+		needsYou: record?.needsYou ? { cap: num(asRecord(record.needsYou)?.cap), count: num(asRecord(record.needsYou)?.count), deferred: num(asRecord(record.needsYou)?.deferred) } : undefined,
+		dailyWorkerCap: num(record?.dailyWorkerCap),
+		usage: record?.usage ? { day: num(asRecord(record.usage)?.day), allocations: num(asRecord(record.usage)?.allocations), remaining: num(asRecord(record.usage)?.remaining) } : undefined,
 		concurrentWorkers: parseConcurrentWorkers(record?.concurrentWorkers),
 	};
 }
 
 export interface ICloudProjectCapacity {
+	/** A null limit or count is unknown or unlimited, and is left out rather than shown as zero. */
 	readonly ownerConcurrency?: { readonly limit?: number; readonly inUse?: number };
 	/** A gate such as a rate limit that holds runs back, and when it is expected to lift. Both are open values. */
 	readonly ownerWait?: { readonly gate?: string; readonly resetAt?: string };
 	readonly concurrentWorkers: ICloudProjectConcurrentWorkers;
-	readonly totals: { readonly queued?: number; readonly waiting?: number; readonly blocked?: number; readonly complete?: boolean };
+	readonly totals: { readonly queued?: number; readonly waiting?: number; readonly blocked?: number; readonly stalled?: number; readonly held?: number; readonly complete?: boolean };
 	readonly repositories: readonly {
 		readonly quotaLimiting: boolean;
 		readonly quotaResetAt?: string;
+		readonly quotaRemaining?: number;
+		readonly quotaLimit?: number;
+		readonly backlog: { readonly queued?: number; readonly waiting?: number; readonly blocked?: number; readonly more?: boolean; readonly complete?: boolean };
 		/** The reasons of the backlog items, open values. */
 		readonly backlogReasons: readonly string[];
 	}[];
@@ -91,17 +121,21 @@ export function parseCloudProjectCapacity(value: unknown): ICloudProjectCapacity
 		ownerConcurrency: owner ? { limit: num(owner.limit), inUse: num(owner.inUse) } : undefined,
 		ownerWait: wait ? { gate: title(wait.gate), resetAt: title(wait.resetAt) } : undefined,
 		concurrentWorkers: parseConcurrentWorkers(record?.concurrentWorkers),
-		totals: { queued: num(totals?.queued), waiting: num(totals?.waiting), blocked: num(totals?.blocked), complete: bool(totals?.complete) },
+		totals: { queued: num(totals?.queued), waiting: num(totals?.waiting), blocked: num(totals?.blocked), stalled: num(totals?.stalled), held: num(totals?.held), complete: bool(totals?.complete) },
 		repositories: parseCloudProjectsList(record?.repositories, [], entry => {
 			const repository = asRecord(entry);
 			if (!repository) {
 				return undefined;
 			}
 			const quota = asRecord(repository.quota);
-			const items = asRecord(repository.backlog)?.items;
+			const backlog = asRecord(repository.backlog);
+			const items = backlog?.items;
 			return {
 				quotaLimiting: quota?.limiting === true,
 				quotaResetAt: title(quota?.resetAt),
+				quotaRemaining: num(quota?.remaining),
+				quotaLimit: num(quota?.limit),
+				backlog: { queued: num(backlog?.queued), waiting: num(backlog?.waiting), blocked: num(backlog?.blocked), more: bool(backlog?.more), complete: bool(backlog?.complete) },
 				backlogReasons: parseCloudProjectsList(items, [], item => title(asRecord(item)?.reason)),
 			};
 		}),
@@ -114,8 +148,11 @@ export interface ICloudProjectDigest {
 	readonly fingerprint: string;
 }
 
+/** The window and observation time move on every read, so they are left out of the fingerprint. */
+const digestVolatileKeys: ReadonlySet<string> = new Set(['since', 'until', 'observedAt']);
+
 export function parseCloudProjectDigest(value: unknown): ICloudProjectDigest {
-	return { fingerprint: JSON.stringify(value ?? null) };
+	return { fingerprint: JSON.stringify(value ?? null, (key, entry) => digestVolatileKeys.has(key) ? undefined : entry) };
 }
 
 export interface ICloudProjectLink {
@@ -139,22 +176,40 @@ export interface ICloudProjectOutput {
 	readonly links: readonly ICloudProjectLink[];
 }
 
+function url0(record: Record<string, unknown>): string {
+	return typeof record.url === 'string' ? record.url : '';
+}
+
+/** A readable label for an output that has no title, such as "Pull request #18 opened". */
+function describeOutput(kind: string, action: string | undefined, url: string | undefined): string {
+	const number = url ? /\/(?:pull|issues)\/(?<number>\d+)/.exec(url)?.groups?.number : undefined;
+	const noun = kind === 'pullRequest' || kind === 'pull_request' ? localize('cloudProjects.output.pullRequest', "Pull request") : kind === 'issue' ? localize('cloudProjects.output.issue', "Issue") : kind;
+	const label = number ? `${noun} #${number}` : noun;
+	return action ? localize('cloudProjects.output.labelWithAction', "{0} {1}", label, action) : label;
+}
+
 export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | undefined {
 	const record = asRecord(value);
-	const id = asRepositoryId(record?.outputId ?? record?.id);
-	if (!record || !id) {
+	if (!record) {
+		return undefined;
+	}
+	const createdAt = title(record.reportedAt ?? record.createdAt);
+	// A row without an id keeps a key built from its link and time.
+	const id = asRepositoryId(record.outputId ?? record.id) ?? ((url0(record) || createdAt) ? `${url0(record)}@${createdAt ?? ''}` : undefined);
+	if (!id) {
 		return undefined;
 	}
 	const kind = title(record.kind) ?? 'unknown';
 	const url = sanitizeGitHubUrl(record.url);
+	const action = title(record.action);
 	const links: ICloudProjectLink[] = url ? [{ kind, url, title: title(record.title), number: num(record.number), repository: title(record.repository) }] : [];
 	return {
 		id,
 		kind,
-		action: title(record.action),
-		text: sanitizeCloudProjectsText(asString(record.summary) ?? asString(record.text) ?? asString(record.title) ?? '', maxTextLength),
-		createdAt: title(record.createdAt),
-		sessionId: title(record.sessionId ?? record.sourceSessionId),
+		action,
+		text: sanitizeCloudProjectsText(asString(record.title) ?? asString(record.summary) ?? asString(record.text) ?? describeOutput(kind, action, url), maxTextLength),
+		createdAt,
+		sessionId: title(record.reportedBySessionId ?? record.sessionId ?? record.sourceSessionId),
 		links,
 	};
 }

@@ -96,21 +96,30 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 		return super._canPoll && canPollProject(this.project);
 	}
 
-	/** Reads the digest, and only reads the list again when the digest differs from the last one. */
-	override async poll(): Promise<void> {
+	/**
+	 * Refreshes the summaries, which can change on their own, and reads the list again only when the digest differs from the last one.
+	 * The new digest is kept only once that read succeeded, so a failed read is tried again on the next poll.
+	 */
+	override async poll(): Promise<boolean> {
 		if (!this._canPoll) {
-			return;
+			return false;
 		}
-		try {
-			const digest = await this._provider.getDigest(this.project.projectId);
-			if (digest.fingerprint === this._digest?.fingerprint) {
-				return;
+		const id = this.project.projectId;
+		const [digest] = await Promise.all([
+			this._provider.getDigest(id).catch(() => undefined),
+			this._provider.getState(id).then(value => this._state = value, () => undefined),
+			this._provider.getCapacity(id).then(value => this._capacity = value, () => undefined),
+			this._provider.getNeedsYouCount(id).then(value => this._needsYou = value, () => undefined),
+		]);
+		let read = false;
+		if (!digest || digest.fingerprint !== this._digest?.fingerprint) {
+			read = await super.poll();
+			if (read && digest) {
+				this._digest = digest;
 			}
-			this._digest = digest;
-		} catch {
-			return;
 		}
-		await super.poll();
+		this._fireChange();
+		return read;
 	}
 
 	protected _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectOutput>> {
