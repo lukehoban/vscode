@@ -178,6 +178,14 @@ export function parseCloudProjectsSharedChatMetadata(value: unknown): ICloudProj
 	};
 }
 
+function getHttpsLink(value: string | undefined): string | undefined {
+	try {
+		return value && new URL(value).protocol === 'https:' ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** Reads a shared project, which names its identifier `id` and has an owner. */
 export function parseCloudProjectsSharedProject(value: unknown): ICloudProject | undefined {
 	const record = asRecord(value);
@@ -195,6 +203,7 @@ export function parseCloudProjectsSharedProject(value: unknown): ICloudProject |
 		updatedAt: createdAt,
 		icon: asString(appearance?.icon),
 		color: asString(appearance?.color),
+		link: getHttpsLink(asString(record?.link) ?? asString(record?.url)),
 		repositories: {
 			mode: 'selected',
 			repositories: (Array.isArray(record?.repositories) ? record.repositories : []).flatMap(entry => {

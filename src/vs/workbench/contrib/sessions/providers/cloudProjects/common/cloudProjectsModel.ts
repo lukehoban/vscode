@@ -58,9 +58,9 @@ export interface ICloudProjectActionAvailability {
  * deleting one's own project, which stays available so a project can always be removed. Shared
  * projects are read-only for the person they are shared with.
  */
-export function getCloudProjectActionAvailability(writable: boolean, shared: boolean): ICloudProjectActionAvailability {
+export function getCloudProjectActionAvailability(writable: boolean, shared: boolean, orchestrator = false): ICloudProjectActionAvailability {
 	const canChange = writable && !shared;
-	return { create: writable, rename: canChange, appearance: canChange, repositories: canChange, stop: canChange, settings: canChange, delete: !shared };
+	return { create: writable, rename: canChange, appearance: canChange, repositories: canChange, stop: canChange, settings: canChange, delete: !shared && !orchestrator };
 }
 
 export interface ICloudProjectDetails {
@@ -82,6 +82,9 @@ export class CloudProjectsModel extends Disposable {
 
 	private _state: CloudProjectsViewState = { kind: 'loading' };
 	private _generation = 0;
+	private _refreshing = false;
+	private _current: Promise<void> | undefined;
+	private readonly _projectIdByCoordinator = new Map<string, string>();
 
 	constructor(private readonly management: () => ICloudProjectsManagement) {
 		super();
@@ -104,15 +107,45 @@ export class CloudProjectsModel extends Disposable {
 		return project ? { hold: project.coordinator?.hold, projectStopped: project.status === 'stopped', projectName: project.name } : undefined;
 	}
 
+	/**
+	 * Whether the coordinator was listed earlier and a successful read no longer lists its project, which means the project was deleted.
+	 * A replaced coordinator keeps its project, a failed read says nothing, and a session never listed as a coordinator is never called deleted.
+	 */
+	isCoordinatorGone(coordinatorSessionId: string): boolean {
+		const projectId = this._projectIdByCoordinator.get(coordinatorSessionId);
+		return this._state.kind === 'ready' && projectId !== undefined && !this._state.projects.some(project => project.projectId === projectId);
+	}
+
 	/** The loaded shared project with this identifier. */
 	getSharedProject(projectId: string): ICloudProject | undefined {
 		return this._state.kind === 'ready' ? this._state.shared.find(project => project.projectId === projectId) : undefined;
 	}
 
 	/** Reloads the index. A slower earlier refresh never replaces the result of a later one. */
-	async refresh(options: { readonly showLoading?: boolean } = {}): Promise<void> {
+	async refresh(options: { readonly showLoading?: boolean; readonly background?: boolean; readonly afterCurrent?: boolean } = {}): Promise<void> {
+		if (options.afterCurrent) {
+			// The caller needs a read that started after now, so a running one is waited for and not trusted.
+			await this._current?.catch(() => undefined);
+		} else if (options.background && this._refreshing) {
+			// A periodic refresh never overlaps a read that is still running.
+			return;
+		}
 		const generation = ++this._generation;
-		if (options.showLoading) {
+		this._refreshing = true;
+		const read = this._refresh(generation, options.showLoading, options.background === true);
+		this._current = read;
+		try {
+			await read;
+		} finally {
+			if (generation === this._generation) {
+				this._refreshing = false;
+				this._current = undefined;
+			}
+		}
+	}
+
+	private async _refresh(generation: number, showLoading: boolean | undefined, background: boolean): Promise<void> {
+		if (showLoading) {
 			this._setState({ kind: 'loading' });
 		}
 		const management = this.management();
@@ -126,8 +159,18 @@ export class CloudProjectsModel extends Disposable {
 			return;
 		}
 		if (index.status === 'rejected') {
-			this._setState(this._toErrorState(index.reason));
+			const errorState = this._toErrorState(index.reason);
+			// A background read that fails for a passing reason keeps the list the person already has.
+			if (background && this._state.kind === 'ready' && errorState.kind === 'error') {
+				return;
+			}
+			this._setState(errorState);
 			return;
+		}
+		for (const project of index.value.projects) {
+			if (project.coordinator?.sessionId) {
+				this._projectIdByCoordinator.set(project.coordinator.sessionId, project.projectId);
+			}
 		}
 		this._setState({
 			kind: 'ready',

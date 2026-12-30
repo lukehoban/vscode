@@ -20,6 +20,8 @@ export interface ICloudProject {
 	readonly color?: string;
 	readonly icon?: string;
 	readonly orchestrator?: boolean;
+	/** A link the service gave for opening the project on the web; only ever an https link. */
+	readonly link?: string;
 	/** The service-reported lifecycle state, such as `stopped`. Unknown values are preserved but not interpreted. */
 	readonly status?: string;
 	readonly repositories: {

@@ -16,11 +16,14 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../../../
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../common/contributions.js';
+import { IEditorService } from '../../../../../services/editor/common/editorService.js';
+import { closeCloudProjectsChatEditors } from './cloudProjectsChatEditors.js';
 import { IChatSession, IChatSessionsService } from '../../../../chat/common/chatSessionsService.js';
 import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constants.js';
 import { IChatAgentData, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
+import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CLOUD_PROJECTS_SHARED_SESSION_TYPE, CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, CloudProjectsSharedClient, parseCloudProjectsSharedResource } from '../common/cloudProjectsShared.js';
 import { CloudProjectsCoordinatorChatSession } from './cloudProjectsChatSession.js';
@@ -51,6 +54,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 		@ILogService private readonly _logService: ILogService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
+		@IEditorService private readonly _editorService: IEditorService,
 	) {
 		super();
 		this._update();
@@ -105,6 +109,15 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 						const project = this._cloudProjectsService.model.getSharedProject(projectId);
 						return project ? { hold: project.coordinator?.hold, projectStopped: project.status === 'stopped' } : undefined;
 					},
+					checkProjectGone: async () => {
+						// Only a refused read of this exact project says it isn't shared anymore; any other failure says nothing.
+						try {
+							return await client.getProject(projectId) ? undefined : 'notShared';
+						} catch (error) {
+							return error instanceof CloudProjectsApiError && (error.code === 'not_authorized' || error.status === 403 || error.status === 404 || error.status === 410) ? 'notShared' : undefined;
+						}
+					},
+					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),
 					pickRecovery: async () => undefined,
 					logService: this._logService,
 				});

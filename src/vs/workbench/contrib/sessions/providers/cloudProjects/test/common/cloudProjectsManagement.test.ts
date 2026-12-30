@@ -6,11 +6,15 @@
 import assert from 'assert';
 import { Codicon } from '../../../../../../../base/common/codicons.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import type { ICloudProject } from '../../common/cloudProjects.js';
+import { getRecentCloudProjects, parseCloudProjectIdList, recordOpenedCloudProject, sortPinnedCloudProjectsFirst, togglePinnedCloudProject } from '../../common/cloudProjectsPins.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { CloudProjectAutonomy, canRemoveCloudProjectRepository, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
-import { CloudProjectCondition, CloudProjectsModel, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
+import { getCloudProjectDefaultAutonomy } from '../../common/cloudProjectsAutonomy.js';
+import { parseCloudProjectsSharedProject } from '../../common/cloudProjectsShared.js';
+import { CloudProjectCondition, CloudProjectsModel, getCloudProjectActionAvailability, getCloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, runCloudProjectsWrite, type ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
 const project = (projectId: string, extra: Record<string, unknown> = {}) => ({
@@ -142,6 +146,85 @@ suite('Cloud Projects model', () => {
 	function createModel(management: CloudProjectsMockManagement): CloudProjectsModel {
 		return store.add(new CloudProjectsModel(() => management));
 	}
+
+	test('a background refresh does not overlap a read that is still running', async () => {
+		const management = new CloudProjectsMockManagement();
+		let reads = 0;
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		management.listProjects = async () => { reads++; await gate; return { projects: [], writable: true }; };
+		const model = createModel(management);
+		const first = model.refresh();
+		await model.refresh({ background: true });
+		release();
+		await first;
+		await model.refresh({ background: true });
+		assert.strictEqual(reads, 2);
+	});
+
+	test('a coordinator is gone only after a successful read stops listing it', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const project = model.state.kind === 'ready' ? model.state.projects.find(p => p.coordinator?.sessionId) : undefined;
+		const sessionId = project!.coordinator!.sessionId!;
+		const results = [model.isCoordinatorGone(sessionId), model.isCoordinatorGone('never-listed')];
+		const list = management.listProjects.bind(management);
+		management.listProjects = async () => { throw new Error('boom'); };
+		await model.refresh();
+		results.push(model.isCoordinatorGone(sessionId));
+		management.listProjects = async () => ({ ...(await list()), projects: [] });
+		await model.refresh();
+		results.push(model.isCoordinatorGone(sessionId), model.isCoordinatorGone('never-listed'));
+		assert.deepStrictEqual(results, [false, false, false, true, false]);
+	});
+
+	test('a refresh that needs a fresh answer waits for the running read and then reads again', async () => {
+		const management = new CloudProjectsMockManagement();
+		let reads = 0;
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		management.listProjects = async () => { reads++; if (reads === 1) { await gate; } return { projects: [], writable: true }; };
+		const model = createModel(management);
+		const first = model.refresh({ background: true });
+		const fresh = model.refresh({ background: true, afterCurrent: true });
+		release();
+		await Promise.all([first, fresh]);
+		assert.strictEqual(reads, 2);
+	});
+
+	test('a replaced coordinator is not a deleted project', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const original = model.state.kind === 'ready' ? model.state.projects.find(p => p.coordinator?.sessionId) : undefined;
+		const list = management.listProjects.bind(management);
+		management.listProjects = async () => {
+			const index = await list();
+			return { ...index, projects: index.projects.map(p => p.projectId === original!.projectId ? { ...p, coordinator: { sessionId: 'replacement' } } : p) };
+		};
+		await model.refresh();
+		assert.deepStrictEqual([model.isCoordinatorGone(original!.coordinator!.sessionId!), model.isCoordinatorGone('replacement')], [false, false]);
+	});
+
+	test('a background refresh that fails for a passing reason keeps the list, but sign-out still shows', async () => {
+		const management = new CloudProjectsMockManagement();
+		const model = createModel(management);
+		await model.refresh();
+		const list = management.listProjects.bind(management);
+		const kinds: string[] = [];
+		for (const failure of [new Error('boom'), new CloudProjectsApiError('x', 'not_authorized', 403, false)]) {
+			management.listProjects = async () => { throw failure; };
+			await model.refresh({ background: true });
+			kinds.push(model.state.kind);
+			management.listProjects = list;
+			await model.refresh();
+		}
+		management.listProjects = async () => { throw new Error('boom'); };
+		await model.refresh();
+		kinds.push(model.state.kind);
+		assert.deepStrictEqual(kinds, ['ready', 'notAuthorized', 'error']);
+	});
 
 	test('reports signed-out and not-authorized states, and recovers on refresh', async () => {
 		const failing = new CloudProjectsMockManagement();
@@ -283,5 +366,74 @@ suite('Cloud Projects coordinator info', () => {
 			stopped: { hold: undefined, projectName: 'stopped', projectStopped: true },
 			unknown: undefined,
 		});
+	});
+});
+
+suite('Cloud Projects pins and recent projects', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	const project = (projectId: string) => ({ projectId } as ICloudProject);
+
+	test('pinned projects come first in the order they were pinned and unknown stored values are ignored', () => {
+		const projects = ['a', 'b', 'c', 'd'].map(project);
+		assert.deepStrictEqual({
+			sorted: sortPinnedCloudProjectsFirst(projects, ['c', 'gone', 'a']).map(p => p.projectId),
+			toggled: [togglePinnedCloudProject(['a'], 'b'), togglePinnedCloudProject(['a', 'b'], 'a')],
+			parsed: [parseCloudProjectIdList('["a",1,"a","b"]'), parseCloudProjectIdList('nonsense'), parseCloudProjectIdList(undefined)],
+		}, {
+			sorted: ['c', 'a', 'b', 'd'],
+			toggled: [['a', 'b'], ['b']],
+			parsed: [['a', 'b'], [], []],
+		});
+	});
+
+	test('the last ten opened projects are kept, newest first and without repeats', () => {
+		let recent: readonly string[] = [];
+		for (let i = 0; i < 12; i++) {
+			recent = recordOpenedCloudProject(recent, `p${i}`);
+		}
+		recent = recordOpenedCloudProject(recent, 'p5');
+		assert.deepStrictEqual({
+			recent,
+			listed: getRecentCloudProjects(['p5', 'p11'].map(project), recent).map(p => p.projectId),
+		}, {
+			recent: ['p5', 'p11', 'p10', 'p9', 'p8', 'p7', 'p6', 'p4', 'p3', 'p2'],
+			listed: ['p5', 'p11'],
+		});
+	});
+});
+
+suite('Cloud Projects list details', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('a search route that refuses the token falls back to the own repositories and follows empty pages', async () => {
+		const urls: string[] = [];
+		const fetchFn: CloudProjectsFetch = async input => {
+			const url = String(input);
+			urls.push(url);
+			if (url.includes('repositories/search')) {
+				return json({ error: { code: 'person_token_required', message: 'x' } }, { status: 403 });
+			}
+			const body = url.includes('cursor=c1') ? { items: [{ id: 2, fullName: 'octo/Aster-cli' }, { id: '3', fullName: 'octo/other' }] } : { items: [], nextCursor: 'c1' };
+			return json(body);
+		};
+		const management = new CloudProjectsManagementClient(new CloudProjectsApiClient(async () => 'token', fetchFn), new CloudProjectsMockDataClient());
+		const found = await management.searchRepositories('aster');
+		const second = await management.searchRepositories('aster', 2);
+		assert.deepStrictEqual({ found, second, calls: urls.length }, { found: [{ repositoryId: '2', fullName: 'octo/Aster-cli' }], second: [], calls: 4 });
+	});
+
+	test('a shared project has a link only when the service gave an https one', () => {
+		const link = (value: unknown) => parseCloudProjectsSharedProject({ id: 'p', name: 'n', link: value })?.link;
+		assert.deepStrictEqual([link('https://example.com/p'), link('javascript:alert(1)'), link('http://example.com'), link(undefined), link('not a url')], ['https://example.com/p', undefined, undefined, undefined, undefined]);
+	});
+
+	test('new projects start at Suggest, and the project that runs the others cannot be deleted', () => {
+		assert.deepStrictEqual({
+			defaultAutonomy: getCloudProjectDefaultAutonomy(),
+			ordinary: getCloudProjectActionAvailability(true, false).delete,
+			orchestrator: getCloudProjectActionAvailability(true, false, true).delete,
+		}, { defaultAutonomy: CloudProjectAutonomy.L1, ordinary: true, orchestrator: false });
 	});
 });

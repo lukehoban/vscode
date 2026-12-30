@@ -69,6 +69,11 @@ export interface ICloudProjectsCoordinatorInfo {
 	readonly projectName?: string;
 }
 
+const projectGoneRetryMs = 30_000;
+
+/** Why the project of a conversation can no longer be read. */
+export type CloudProjectsProjectGoneReason = 'deleted' | 'notShared';
+
 export interface ICloudProjectsChatSessionOptions {
 	readonly sessionResource: URI;
 	readonly sessionId: string;
@@ -80,6 +85,10 @@ export interface ICloudProjectsChatSessionOptions {
 	/** Opens the project's settings, where its autonomy can be raised. */
 	readonly openProjectSettings?: () => Promise<void>;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
+	/** Says why the project of an unavailable conversation is gone, or `undefined` when that isn't known. A failed read must answer `undefined`. */
+	readonly checkProjectGone?: () => Promise<CloudProjectsProjectGoneReason | undefined>;
+	/** Closes this conversation's view. */
+	readonly close?: () => void;
 	/** Lets the user choose how a failed coordinator recovers; `undefined` when they decline. */
 	readonly pickRecovery: (recovery: ICloudProjectRecovery) => Promise<CloudProjectsRecoveryAction | undefined>;
 	readonly logService: ILogService;
@@ -191,6 +200,9 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _streamingSends = 0;
 	private _refreshing: Promise<void> | undefined;
 	private _isDisposed = false;
+	private _projectGone: CloudProjectsProjectGoneReason | undefined;
+	private _checkingProjectGone = false;
+	private _projectGoneCheckedAt: number | undefined;
 
 	private _pollFailures = 0;
 	private _retryAfterMs: number | undefined;
@@ -390,7 +402,30 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		const hasMoreOlder = !!this._before || !!this._predecessor && !this._visitedPredecessors.has(this._predecessor);
 		this._olderHistoryCursor.set(hasMoreOlder ? (this._before ?? this._predecessor) : undefined, undefined);
 		this._isInputBlocked.set(!canSendInCloudProjectsChatState(this._state), undefined);
+		this._checkProjectGone();
 		this._updateStatus();
+	}
+
+	/** An unavailable conversation reads its project when it becomes unavailable, and again at most every 30 s while that stays unanswered, to learn whether it was deleted or is no longer shared. */
+	private _checkProjectGone(): void {
+		if (this._state.kind !== 'unavailable') {
+			this._projectGone = undefined;
+			this._projectGoneCheckedAt = undefined;
+			return;
+		}
+		const now = Date.now();
+		if (this._projectGone || this._checkingProjectGone || !this._options.checkProjectGone || this._projectGoneCheckedAt !== undefined && now - this._projectGoneCheckedAt < projectGoneRetryMs) {
+			return;
+		}
+		this._projectGoneCheckedAt = now;
+		this._checkingProjectGone = true;
+		this._options.checkProjectGone().then(reason => {
+			this._checkingProjectGone = false;
+			if (reason && !this._isDisposed && this._state.kind === 'unavailable') {
+				this._projectGone = reason;
+				this._updateStatus();
+			}
+		}, () => { this._checkingProjectGone = false; });
 	}
 
 	private _updateStatus(): void {
@@ -453,6 +488,16 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			case 'signedOut':
 				return { kind: 'live', message: localize('cloudProjects.chat.status.signedOut', "Sign in to GitHub in VS Code to see this conversation.") };
 			case 'unavailable':
+				if (this._projectGone) {
+					const close = this._options.close;
+					return {
+						kind: 'live',
+						message: this._projectGone === 'deleted'
+							? localize('cloudProjects.chat.status.projectDeleted', "This project was deleted.")
+							: localize('cloudProjects.chat.status.projectNotShared', "This project isn't shared anymore."),
+						action: close ? { label: localize('cloudProjects.chat.close', "Close"), run: async () => close() } : undefined,
+					};
+				}
 				return { kind: 'live', message: localize('cloudProjects.chat.status.unavailable', "This conversation is unavailable. It may have been deleted, or your account may no longer have access.") };
 			case 'projectStopped':
 				return { kind: 'live', message: localize('cloudProjects.chat.status.projectStopped', "This project is stopped. Start it to continue the conversation.") };
