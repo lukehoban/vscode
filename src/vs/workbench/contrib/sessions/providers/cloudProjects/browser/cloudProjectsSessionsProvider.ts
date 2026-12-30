@@ -10,12 +10,12 @@ import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { getSessionApplication } from '../../../../../services/sessions/common/sessionApplication.js';
 import { ChatInteractivity, IChat, ISession, ISessionEnvironment, ISessionType, ISessionWorkspace, ISessionWorkspaceBrowseAction, SessionStatus, toSessionId } from '../../../../../services/sessions/common/session.js';
-import { IChatMovedEvent, ISessionChangeEvent, ISessionsProvider } from '../../../common/sessionsProvider.js';
+import { CLOUD_PROJECTS_SESSIONS_PROVIDER_ID } from '../../../common/cloudProjectsConstants.js';
+import { IChatMovedEvent, ISessionChangeEvent, ISessionModelPickerOptions, ISessionModelsSnapshot, ISessionsProvider } from '../../../common/sessionsProvider.js';
 import { ICloudProject } from '../common/cloudProjects.js';
 import { CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, getCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
 
-export const CLOUD_PROJECTS_SESSIONS_PROVIDER_ID = 'default-cloud-projects';
 
 interface IPublishedCoordinatorSession {
 	readonly session: ISession;
@@ -155,6 +155,19 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 		return this._sessions.get(resource.toString())?.session;
 	}
 
+	// The chat surface reads these for the active session. The service picks the model, so there is nothing to choose or write.
+	getModelsSnapshot(): ISessionModelsSnapshot {
+		return { models: [], desiredModelResolution: { kind: 'notRequested' }, modelTarget: undefined };
+	}
+
+	getModelPickerOptions(): ISessionModelPickerOptions {
+		return { showUnavailableFeatured: false, showManageModelsAction: false, showAutoModel: true };
+	}
+
+	setModel(): void {
+		// The service picks the model.
+	}
+
 	canMoveChat(): boolean {
 		return false;
 	}
@@ -175,8 +188,6 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 	moveSessionUnder = unsupported;
 	createNewSession = unsupported;
 	createQuickChat = unsupported;
-	getModelsSnapshot = unsupported;
-	getModelPickerOptions = unsupported;
 	createNewChat = unsupported;
 	getNestedChatWorkspaceSupport = unsupported;
 	resolveNestedChatFolder = unsupported;
@@ -187,7 +198,6 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 	sendRequest = unsupported;
 	renameChat = unsupported;
 	renameSession = unsupported;
-	setModel = unsupported;
 	archiveSession = unsupported;
 	unarchiveSession = unsupported;
 	deleteSession = unsupported;

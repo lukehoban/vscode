@@ -107,4 +107,21 @@ suite('Cloud Projects sessions provider', () => {
 			store.dispose();
 		}
 	});
+
+	test('the chat surface can read and write model state without reaching an unsupported operation', () => {
+		const store = new DisposableStore();
+		try {
+			const management = { listProjects: async () => ({ projects: [], writable: true }), listSharedProjects: async () => [], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+			const provider = store.add(new CloudProjectsSessionsProvider(store.add(new CloudProjectsModel(() => management))));
+			provider.setModel();
+			assert.deepStrictEqual(
+				{ snapshot: provider.getModelsSnapshot(), options: provider.getModelPickerOptions() },
+				{
+					snapshot: { models: [], desiredModelResolution: { kind: 'notRequested' }, modelTarget: undefined },
+					options: { showUnavailableFeatured: false, showManageModelsAction: false, showAutoModel: true },
+				});
+		} finally {
+			store.dispose();
+		}
+	});
 });

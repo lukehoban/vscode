@@ -63,6 +63,7 @@ import { ChatAutomationsEnabledContext } from '../../../chat/common/automations/
 import { AccessibleViewType } from '../../../../../platform/accessibility/browser/accessibleView.js';
 import { AccessibleViewRegistry } from '../../../../../platform/accessibility/browser/accessibleViewRegistry.js';
 import { SessionsListNotificationFocused } from './sessionsListNotification.js';
+import { CLOUD_PROJECTS_SESSIONS_PROVIDER_ID } from '../../common/cloudProjectsConstants.js';
 import { ISessionsProvidersService } from '../sessionsProvidersService.js';
 import { pickDateTime } from '../scheduledChatTimePicker.js';
 import { getInboxPullRequestMergeOperation, getSessionInboxSection, SessionInboxAction, SessionInboxSection } from '../../common/sessionInbox.js';
@@ -94,7 +95,8 @@ async function archiveSessionsWithUndo(
 	comparisonService: ISessionComparisonService,
 ): Promise<void> {
 	const archived: { session: ISession; groupId: string | undefined }[] = [];
-	const candidates = sessions.filter(session => !session.isArchived.get()).map(session => ({
+	// Cloud Projects conversations belong to a project and cannot be archived, so every archive path skips them.
+	const candidates = sessions.filter(session => !session.isArchived.get() && session.providerId !== CLOUD_PROJECTS_SESSIONS_PROVIDER_ID).map(session => ({
 		session,
 		groupId: groupsService.getGroupOfSession(session.sessionId),
 	}));
@@ -442,9 +444,6 @@ function triageSessions(modelService: ISessionsListModelService, undoService: IS
 	});
 }
 
-/** Cloud Projects conversations belong to a project and cannot be archived from the list. */
-const CLOUD_PROJECTS_PROVIDER_ID = 'default-cloud-projects';
-
 abstract class BaseArchiveSessionAction extends Action2 {
 	constructor(private readonly wording: ChatSessionArchiveActionWording) {
 		const action = getChatSessionArchiveActionPresentation(wording).archive;
@@ -456,17 +455,17 @@ abstract class BaseArchiveSessionAction extends Action2 {
 				id: Menus.SessionItemToolbar,
 				group: 'navigation',
 				order: 2,
-				when: ContextKeyExpr.and(ChatContextKeys.enabled, SessionIsArchivedContext.negate(), SessionProviderIdContext.notEqualsTo(CLOUD_PROJECTS_PROVIDER_ID)),
+				when: ContextKeyExpr.and(ChatContextKeys.enabled, SessionIsArchivedContext.negate(), SessionProviderIdContext.notEqualsTo(CLOUD_PROJECTS_SESSIONS_PROVIDER_ID)),
 			}, {
 				id: SessionItemContextMenuId,
 				group: '1_state',
 				order: 3,
-				when: ContextKeyExpr.and(ChatContextKeys.enabled, SessionIsArchivedContext.negate(), SessionProviderIdContext.notEqualsTo(CLOUD_PROJECTS_PROVIDER_ID)),
+				when: ContextKeyExpr.and(ChatContextKeys.enabled, SessionIsArchivedContext.negate(), SessionProviderIdContext.notEqualsTo(CLOUD_PROJECTS_SESSIONS_PROVIDER_ID)),
 			}, ...SessionHeaderMenus.map(id => ({
 				id,
 				group: 'secondary/1_state',
 				order: 20,
-				when: ContextKeyExpr.and(SessionIsCreatedContext, ContextKeyExpr.equals(SessionIsArchivedContext.key, false), SessionHeaderTargetsChatContext.negate(), SessionProviderIdContext.notEqualsTo(CLOUD_PROJECTS_PROVIDER_ID)),
+				when: ContextKeyExpr.and(SessionIsCreatedContext, ContextKeyExpr.equals(SessionIsArchivedContext.key, false), SessionHeaderTargetsChatContext.negate(), SessionProviderIdContext.notEqualsTo(CLOUD_PROJECTS_SESSIONS_PROVIDER_ID)),
 			}))]
 		});
 	}
