@@ -301,20 +301,22 @@ export class CloudProjectOverviewView extends Disposable {
 		const notice = getCloudProjectsPartialNotice({ hasMore: model.hasMore, failed: model.loadMoreFailed });
 		const pullRequests = getCloudProjectOpenPullRequests(model.items);
 		if (pullRequests.length === 0) {
-			dom.append(section, dom.$('.cloud-project-empty', undefined, notice ? localize('cloudProjects.overview.noOpenPullRequestsYet', "No open pull requests in the outputs loaded so far.") : localize('cloudProjects.overview.noOpenPullRequests', "No open pull requests.")));
+			dom.append(section, dom.$('.cloud-project-empty', undefined, notice ? localize('cloudProjects.overview.noOpenPullRequestsYet', "No open pull requests in the outputs loaded so far.") : localize('cloudProjects.overview.noOpenPullRequests', "No open pull requests in this project's outputs.")));
 		} else {
 			const list = dom.append(section, dom.$('ul.cloud-project-list'));
 			for (const pullRequest of pullRequests) {
 				const item = dom.append(list, dom.$('li.cloud-project-row'));
 				const text = dom.append(item, dom.$('span.cloud-project-row-text'));
 				dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(pullRequest.label)));
-				const when = relativeTime(pullRequest.createdAt);
-				if (when) {
-					dom.append(text, dom.$('span.cloud-project-row-detail', undefined, when));
+				const detail = [pullRequest.lastAction ? singleLine(pullRequest.lastAction) : undefined, relativeTime(pullRequest.createdAt)].filter((part): part is string => !!part).join(' · ');
+				if (detail) {
+					dom.append(text, dom.$('span.cloud-project-row-detail', undefined, detail));
 				}
-				this._renderLink(item, `pr:${pullRequest.url}`, localize('cloudProjects.overview.openPullRequest', "Open"), pullRequest.url);
+				// The link button's accessible name is "Open {label} on GitHub".
+				this._renderLink(item, `pr:${pullRequest.url}`, singleLine(pullRequest.label), pullRequest.url);
 			}
 		}
+		dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.openPullRequestsNote', "From this project's outputs. Some may have been merged or closed since.")));
 		if (notice) {
 			dom.append(section, dom.$('.cloud-project-empty', { role: 'status' }, notice));
 		}

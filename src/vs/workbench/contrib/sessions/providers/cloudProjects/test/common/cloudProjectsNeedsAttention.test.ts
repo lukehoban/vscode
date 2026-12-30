@@ -42,6 +42,26 @@ suite('Cloud Projects needs attention and open pull requests', () => {
 		assert.deepStrictEqual(open.map(pull => [pull.url, pull.lastAction]), [['https://github.com/o/r/pull/3', 'commented'], ['https://github.com/o/r/pull/2', 'opened']]);
 	});
 
+	test('the output listed first wins ties and missing times, and a dated output beats an undated one', () => {
+		const open = getCloudProjectOpenPullRequests([
+			output('m1', 'merged', 'https://github.com/o/r/pull/1', '2025-01-01T00:00:00Z'),
+			output('o1', 'opened', 'https://github.com/o/r/pull/1', '2025-01-01T00:00:00Z'),
+			{ ...output('m2', 'merged', 'https://github.com/o/r/pull/2', ''), createdAt: undefined },
+			{ ...output('o2', 'opened', 'https://github.com/o/r/pull/2', ''), createdAt: undefined },
+			{ ...output('u3', 'opened', 'https://github.com/o/r/pull/3', ''), createdAt: undefined },
+			output('m3', 'merged', 'https://github.com/o/r/pull/3', '2025-01-01T00:00:00Z'),
+		]);
+		assert.deepStrictEqual(open.map(pull => pull.url), []);
+	});
+
+	test('a trailing slash and different letter case are one pull request', () => {
+		const open = getCloudProjectOpenPullRequests([
+			output('a', 'opened', 'https://github.com/Owner/Repo/pull/7/', '2025-01-02T00:00:00Z'),
+			output('b', 'opened', 'https://github.com/owner/repo/pull/7', '2025-01-01T00:00:00Z'),
+		]);
+		assert.deepStrictEqual(open.map(pull => pull.url), ['https://github.com/owner/repo/pull/7']);
+	});
+
 	test('a partial list gets a notice and a complete one does not', () => {
 		assert.deepStrictEqual([getCloudProjectsPartialNotice({ hasMore: false }), !!getCloudProjectsPartialNotice({ hasMore: true }), !!getCloudProjectsPartialNotice({ hasMore: false, failed: true })], [undefined, true, true]);
 	});

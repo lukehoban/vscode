@@ -55,34 +55,43 @@ export interface ICloudProjectOpenPullRequest {
 	readonly createdAt?: string;
 }
 
-const pullRequestPath = /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/u;
+const pullRequestPath = /^\/[^/]+\/[^/]+\/pull\/\d+$/u;
 
-function time(value: string | undefined): number {
+function time(value: string | undefined): number | undefined {
 	const parsed = value ? Date.parse(value) : NaN;
-	return Number.isNaN(parsed) ? 0 : parsed;
+	return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/** Whether a later listed output replaces the current one: a dated one beats an undated one and a tie keeps the earlier listed. */
+function isNewer(candidate: number | undefined, current: number | undefined): boolean {
+	return candidate !== undefined && (current === undefined || candidate > current);
 }
 
 /**
- * The pull requests the outputs name that are not known to be merged or closed. Only https GitHub pull request
- * links count; the newest action on a pull request decides. The outputs read so far may be only part of the whole.
+ * The pull requests the outputs name that are not known to be merged or closed. The outputs are listed newest
+ * first, so on a tie or a missing time the output listed first wins; a dated output always beats an undated one.
+ * Only https GitHub pull request links count, and a trailing slash or different letter case is the same pull
+ * request. The outputs read so far may be only part of the whole.
  */
 export function getCloudProjectOpenPullRequests(outputs: readonly ICloudProjectOutput[]): readonly ICloudProjectOpenPullRequest[] {
-	const latest = new Map<string, { time: number; action: string | undefined; createdAt: string | undefined; title: string | undefined }>();
+	const latest = new Map<string, { time: number | undefined; action: string | undefined; createdAt: string | undefined; title: string | undefined }>();
 	for (const output of outputs) {
 		for (const link of output.links) {
-			const url = sanitizeGitHubUrl(link.url);
-			if (!url || !pullRequestPath.test(new URL(url).pathname)) {
+			const sanitized = sanitizeGitHubUrl(link.url);
+			const path = sanitized ? new URL(sanitized).pathname.toLowerCase().replace(/\/+$/u, '') : undefined;
+			if (!path || !pullRequestPath.test(path)) {
 				continue;
 			}
+			const url = `https://github.com${path}`;
 			const at = time(output.createdAt);
 			const current = latest.get(url);
-			if (!current || at >= current.time) {
+			if (!current || isNewer(at, current.time)) {
 				latest.set(url, { time: at, action: output.action, createdAt: output.createdAt, title: link.title ?? current?.title });
 			}
 		}
 	}
 	return [...latest.entries()]
 		.filter(([, value]) => !/^(?:merged|closed)$/iu.test(value.action ?? ''))
-		.sort((a, b) => b[1].time - a[1].time)
+		.sort((a, b) => (b[1].time ?? 0) - (a[1].time ?? 0))
 		.map(([url, value]) => ({ url, label: getCloudProjectLinkLabel(url, value.title), lastAction: value.action, createdAt: value.createdAt }));
 }

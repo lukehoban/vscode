@@ -35,8 +35,15 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 		const service = accessor.get(ICloudProjectsService);
 		const quickInput = accessor.get(IQuickInputService);
 		const editorService = accessor.get(IEditorService);
+		if (service.model.state.kind !== 'ready') {
+			await service.model.refresh({ showLoading: true });
+		}
 		const state = service.model.state;
-		const projects = state.kind === 'ready' ? [...state.projects, ...state.shared] : [];
+		if (state.kind !== 'ready') {
+			await quickInput.pick([], { placeHolder: localize('cloudProjects.needsAttention.projectsError', "Couldn't load your projects. Try again later.") });
+			return;
+		}
+		const projects = [...state.projects, ...state.shared];
 
 		let result;
 		try {
