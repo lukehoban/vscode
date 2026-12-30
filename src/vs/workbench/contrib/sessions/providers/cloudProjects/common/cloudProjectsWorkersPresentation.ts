@@ -5,6 +5,7 @@
 
 import { localize } from '../../../../../../nls.js';
 import { ICloudProjectSessionSummary } from './cloudProjectsDataModels.js';
+import type { ICloudProjectsArchiveFinishedResult } from './cloudProjectsWorkersModel.js';
 
 export const enum CloudProjectWorkerState {
 	Starting = 'starting',
@@ -154,4 +155,25 @@ export function groupCloudProjectWorkers(workers: readonly ICloudProjectSessionS
 		{ id: CloudProjectWorkerSectionId.Older, label: localize('cloudProjects.workers.section.older', "Ended and Older"), collapsed: true, workers: buckets[CloudProjectWorkerSectionId.Older] },
 	];
 	return sections.filter(section => section.workers.length > 0);
+}
+
+/** The message after Archive All Finished, with skipped and failed workers reported separately and never as archived. */
+export function describeCloudProjectsArchiveFinishedResult(result: ICloudProjectsArchiveFinishedResult): string {
+	if (result.readFailed) {
+		return localize('cloudProjects.workers.archiveFinished.readFailed', "The workers could not be read again, so nothing was archived. Refresh and try again.");
+	}
+	const parts: string[] = [result.archived === 1
+		? localize('cloudProjects.workers.archiveFinished.doneOne', "Archived 1 worker.")
+		: localize('cloudProjects.workers.archiveFinished.done', "Archived {0} workers.", result.archived)];
+	if (result.skipped.length) {
+		parts.push(result.skipped.length === 1
+			? localize('cloudProjects.workers.archiveFinished.skippedOne', "Skipped 1 worker that is no longer finished or has a descendant that is not finished.")
+			: localize('cloudProjects.workers.archiveFinished.skipped', "Skipped {0} workers that are no longer finished or have a descendant that is not finished.", result.skipped.length));
+	}
+	if (result.failed.length) {
+		parts.push(result.failed.length === 1
+			? localize('cloudProjects.workers.archiveFinished.failedOne', "1 worker could not be archived; try again.")
+			: localize('cloudProjects.workers.archiveFinished.failed', "{0} workers could not be archived; try again.", result.failed.length));
+	}
+	return parts.join(' ');
 }

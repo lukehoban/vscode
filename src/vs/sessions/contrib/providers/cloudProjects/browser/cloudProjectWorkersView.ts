@@ -13,7 +13,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { ICloudProjectSessionSummary } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsWriteOutcome } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsViewModelBase.js';
 import { CloudProjectsWorkersModel, CloudProjectsWorkersView } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersModel.js';
-import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
+import { describeCloudProjectsArchiveFinishedResult, describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { appendButton, captureFocus, describeWriteOutcome, relativeTime, restoreFocus, singleLine } from './cloudProjectInboxWorkersUtils.js';
 
 type WorkerEdit = { readonly sessionId: string; readonly mode: 'message' | 'rename' };
@@ -93,12 +93,13 @@ export class CloudProjectWorkersView extends Disposable {
 			if (view === model.view) {
 				this._content.setAttribute('aria-label', label);
 			}
-			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => { this._pendingFocus = `tab:${view}`; void model.setView(view); }));
+			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => { this._pendingFocus = `tab:${view}`; this._archiveMessage = undefined; void model.setView(view); }));
 			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
 				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 					event.preventDefault();
 					const next = view === 'active' ? 'archived' : 'active';
 					this._pendingFocus = `tab:${next}`;
+					this._archiveMessage = undefined;
 					void model.setView(next);
 				}
 			}));
@@ -148,10 +149,10 @@ export class CloudProjectWorkersView extends Disposable {
 		if (model.view === 'active' && finished > 0) {
 			appendButton(actions, this._rowStore, localize('cloudProjects.workers.archiveFinished', "Archive All Finished"), () => void this._archiveFinished(), { disabled: this._archiving, ariaLabel: localize('cloudProjects.workers.archiveFinishedLabel', "Archive All Finished ({0})", finished), key: 'archiveFinished' });
 		}
-		appendButton(actions, this._rowStore, localize('cloudProjects.workers.refresh', "Refresh"), () => void model.refresh(), { key: 'refresh' });
+		appendButton(actions, this._rowStore, localize('cloudProjects.workers.refresh', "Refresh"), () => { this._archiveMessage = undefined; void model.refresh(); }, { key: 'refresh' });
 	}
 
-	/** Confirms with the count, then archives only finished workers; running and waiting ones are never touched. */
+	/** Confirms with the count, then archives only workers that are still finished; running and waiting ones are never touched. */
 	private async _archiveFinished(): Promise<void> {
 		const model = this._model;
 		const workers = model?.getFinishedWorkers() ?? [];
@@ -159,8 +160,10 @@ export class CloudProjectWorkersView extends Disposable {
 			return;
 		}
 		const { confirmed } = await this._dialogService.confirm({
-			message: localize('cloudProjects.workers.archiveFinished.confirm', "Archive {0} finished workers?", workers.length),
-			detail: localize('cloudProjects.workers.archiveFinished.detail', "Workers that are running or waiting for input are not archived. You can unarchive them later."),
+			message: workers.length === 1
+				? localize('cloudProjects.workers.archiveFinished.confirmOne', "Archive 1 finished worker?")
+				: localize('cloudProjects.workers.archiveFinished.confirm', "Archive {0} finished workers?", workers.length),
+			detail: localize('cloudProjects.workers.archiveFinished.detail', "Finished or idle workers are archived. Workers that are running or waiting for input, and workers with a descendant that is not finished, are left alone. You can unarchive them later."),
 			primaryButton: localize({ key: 'cloudProjects.workers.archiveFinished.button', comment: ['&& denotes a mnemonic'] }, "&&Archive"),
 		});
 		if (!confirmed) {
@@ -170,10 +173,7 @@ export class CloudProjectWorkersView extends Disposable {
 		this._archiveMessage = undefined;
 		this._render();
 		try {
-			const result = await model.archiveFinished(workers);
-			this._archiveMessage = result.failed.length === 0
-				? localize('cloudProjects.workers.archiveFinished.done', "Archived {0} workers.", result.archived)
-				: localize('cloudProjects.workers.archiveFinished.partial', "Archived {0} of {1} workers. {2} could not be archived; try again.", result.archived, workers.length, result.failed.length);
+			this._archiveMessage = describeCloudProjectsArchiveFinishedResult(await model.archiveFinished(workers.map(worker => worker.sessionId)));
 			status(this._archiveMessage);
 		} finally {
 			this._archiving = false;
