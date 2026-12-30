@@ -17,14 +17,14 @@ import {
 	CloudProjectWorkerStatus,
 	describeCloudProjectWorkerStatus,
 	getCloudProjectActivityLabel,
+	getCloudProjectActivityRows,
 	getCloudProjectWorkerStatus,
-	ICloudProjectActivitySession,
-	sortCloudProjectActivity,
+	ICloudProjectActivityRow,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { CloudProjectHeaderLineKind, getCloudProjectHeaderLines } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
-import { ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
+import { describeCloudProjectOutputAction, getCloudProjectChartDays, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { appendIcon, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
@@ -33,7 +33,7 @@ const pollIntervalMs = 30_000;
 const countsDays = 7;
 const inboxSectionId = 'inbox';
 
-function statusIcon(session: ICloudProjectActivitySession): ThemeIcon {
+function statusIcon(session: { readonly status?: string; readonly state?: string }): ThemeIcon {
 	switch (getCloudProjectWorkerStatus(session.status, session.state)) {
 		case CloudProjectWorkerStatus.Running: return ThemeIcon.modify(Codicon.sync, 'spin');
 		case CloudProjectWorkerStatus.Starting: return Codicon.clock;
@@ -73,7 +73,7 @@ export class CloudProjectOverviewView extends Disposable {
 		this._register(this._model.onDidChange(() => this._render()));
 		const timer = this._register(new IntervalTimer());
 		timer.cancelAndSet(() => {
-			if (!dom.getActiveWindow().document.hidden) {
+			if (!dom.getWindow(this._root).document.hidden) {
 				void this._model.poll();
 			}
 		}, pollIntervalMs);
@@ -190,13 +190,13 @@ export class CloudProjectOverviewView extends Disposable {
 			this._renderInlineMessage(section, model.activityFailed ? localize('cloudProjects.overview.activityError', "Couldn't load activity.") : localize('cloudProjects.overview.activityLoading', "Loading activity…"), model.activityFailed);
 			return;
 		}
-		const sessions = sortCloudProjectActivity(activity.sessions.filter(session => !session.archived));
-		if (sessions.length === 0) {
-			dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.noActivity', "No activity yet.")));
+		const rows = getCloudProjectActivityRows(activity.sessions);
+		if (rows.length === 0) {
+			dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.noActivity', "Nothing happened in the last 24 hours.")));
 		} else {
 			const list = dom.append(section, dom.$('ul.cloud-project-list'));
-			for (const session of sessions) {
-				this._renderSession(list, session);
+			for (const row of rows) {
+				this._renderRow(list, row);
 			}
 		}
 		if (activity.partial) {
@@ -206,34 +206,43 @@ export class CloudProjectOverviewView extends Disposable {
 			if (model.loadingMoreActivity) {
 				this._renderInlineMessage(section, localize('cloudProjects.view.loadingMore', "Loading…"), false);
 			} else {
-				this._button(section, 'activity-more', localize('cloudProjects.view.loadMore', "Load More"), () => void model.loadMoreActivity());
+				this._button(section, 'activity-more', model.loadMoreActivityFailed ? localize('cloudProjects.view.retryMore', "Couldn't Load More. Retry") : localize('cloudProjects.view.loadMore', "Load More"), () => void model.loadMoreActivity());
 			}
 		}
 	}
 
-	private _renderSession(list: HTMLElement, session: ICloudProjectActivitySession): void {
-		const label = singleLine(getCloudProjectActivityLabel(session));
-		const statusLabel = describeCloudProjectWorkerStatus(session.status, session.state);
-		const step = session.step?.label ? `${singleLine(session.step.label)}${session.step.done !== undefined && session.step.total ? ` (${session.step.done}/${session.step.total})` : ''}` : undefined;
-		const repository = session.repositoryFullName ? singleLine(session.repositoryFullName) : undefined;
-		const when = relativeTime(session.lastActivityAt ?? session.startedAt);
+	private _renderRow(list: HTMLElement, row: ICloudProjectActivityRow): void {
+		const session = row.session;
+		const label = singleLine(row.title);
+		const step = session?.step?.label ? `${singleLine(session.step.label)}${session.step.done !== undefined && session.step.total ? ` (${session.step.done}/${session.step.total})` : ''}` : undefined;
+		const repository = session?.repositoryFullName ? singleLine(session.repositoryFullName) : undefined;
+		const when = session ? relativeTime(session.lastActivityAt ?? session.startedAt) : undefined;
 		const details = [repository, step, when].filter((part): part is string => !!part);
+		// A folded row already says its automation and the number of runs.
+		const description = row.runs !== undefined ? [row.detail] : [row.detail, ...details];
 
 		const item = dom.append(list, dom.$('li.cloud-project-row'));
-		const row = dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' }));
-		row.className = 'cloud-project-row-button';
-		row.dataset.key = `session:${session.sessionId}`;
+		const content = session ? dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' })) : dom.append(item, dom.$('div'));
+		content.className = 'cloud-project-row-button';
+		content.dataset.key = row.key;
 		// The state is in the label and the text, not only in the icon or its colour.
-		row.setAttribute('aria-label', [label, statusLabel, ...details].join(', '));
-		appendIcon(row, statusIcon(session));
-		const text = dom.append(row, dom.$('span.cloud-project-row-text'));
-		dom.append(text, dom.$('span.cloud-project-row-title', undefined, label));
-		dom.append(text, dom.$('span.cloud-project-row-detail', undefined, [statusLabel, ...details].join(' · ')));
-		if (session.error) {
+		if (session) {
+			content.setAttribute('aria-label', [label, ...description].join(', '));
+		}
+		appendIcon(content, statusIcon(session ?? { status: 'completed' }));
+		const text = dom.append(content, dom.$('span.cloud-project-row-text'));
+		if (row.runs === undefined) {
+			dom.append(text, dom.$('span.cloud-project-row-title', undefined, label));
+		}
+		dom.append(text, dom.$(row.runs === undefined ? 'span.cloud-project-row-detail' : 'span.cloud-project-row-title', undefined, description.join(' · ')));
+		if (session?.error) {
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, singleLine(session.error)));
 		}
+		if (!session) {
+			return;
+		}
 		// Opening shows the conversation only; the sandbox starts when the user sends input.
-		this._renderStore.add(dom.addDisposableListener(row, dom.EventType.CLICK, () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: session.sessionId })));
+		this._renderStore.add(dom.addDisposableListener(content, dom.EventType.CLICK, () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: session.sessionId })));
 		for (const link of session.linkedItems) {
 			this._renderLink(item, `link:${session.sessionId}:${link.url}`, singleLine(link.title ?? link.url), link.url);
 		}
@@ -299,11 +308,32 @@ export class CloudProjectOverviewView extends Disposable {
 			? localize('cloudProjects.overview.countsPartial', "At least {0} outputs", counts.total ?? 0)
 			: localize('cloudProjects.overview.countsTotal', "{0} outputs", counts.total ?? 0);
 		dom.append(section, dom.$('.cloud-project-counts-total', undefined, summary));
+		this._renderBars(section, counts);
 		if (counts.byKindAction.length > 0) {
 			const list = dom.append(section, dom.$('ul.cloud-project-list'));
 			for (const entry of counts.byKindAction) {
-				dom.append(list, dom.$('li.cloud-project-row', undefined, localize('cloudProjects.overview.countEntry', "{0} {1}: {2}", singleLine(entry.kind), singleLine(entry.action), entry.outputs)));
+				dom.append(list, dom.$('li.cloud-project-row', undefined, localize('cloudProjects.overview.countEntry', "{0} {1}: {2}", singleLine(entry.kind), singleLine(describeCloudProjectOutputAction(entry.action)), entry.outputs)));
 			}
+		}
+	}
+
+	/** Bars per day, with the same numbers as a list for screen readers. Without readable buckets only the totals above are shown. */
+	private _renderBars(section: HTMLElement, counts: ICloudProjectOutputCounts): void {
+		const days = getCloudProjectChartDays(counts);
+		if (!days) {
+			return;
+		}
+		const peak = Math.max(1, ...days.map(day => day.outputs));
+		const chart = dom.append(section, dom.$('.cloud-project-chart'));
+		chart.setAttribute('aria-hidden', 'true');
+		for (const day of days) {
+			const bar = dom.append(chart, dom.$('.cloud-project-chart-bar'));
+			bar.style.height = `${Math.round((day.outputs / peak) * 100)}%`;
+			bar.title = `${day.date}: ${day.outputs}`;
+		}
+		const text = dom.append(section, dom.$('ul.cloud-project-chart-text'));
+		for (const day of days) {
+			dom.append(text, dom.$('li', undefined, localize('cloudProjects.overview.chartDay', "{0}: {1} outputs", day.date, day.outputs)));
 		}
 	}
 

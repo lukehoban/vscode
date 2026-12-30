@@ -33,6 +33,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	private _needsYou: number | undefined;
 	private _activity: ICloudProjectActivity | undefined;
 	private _activityFailed = false;
+	private _loadMoreActivityFailed = false;
 	private _loadingMoreActivity = false;
 
 	constructor(
@@ -66,6 +67,11 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 		return this._activityFailed;
 	}
 
+	/** Whether the last Load More of the activity failed. It is offered again as a retry. */
+	get loadMoreActivityFailed(): boolean {
+		return this._loadMoreActivityFailed;
+	}
+
 	get loadingMoreActivity(): boolean {
 		return this._loadingMoreActivity;
 	}
@@ -90,11 +96,13 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			return;
 		}
 		this._loadingMoreActivity = true;
+		this._loadMoreActivityFailed = false;
 		this._fireChange();
 		try {
 			this._activity = mergeCloudProjectActivity(this._activity, await this._provider.getActivity(this.project.projectId, { cursor }));
 		} catch {
-			// Keep what is shown. Load More is still offered.
+			// Keep what is shown. Load More is offered again as a retry.
+			this._loadMoreActivityFailed = true;
 		}
 		this._loadingMoreActivity = false;
 		this._fireChange();
@@ -154,6 +162,7 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 			return false;
 		}
 		const id = this.project.projectId;
+		const before = this._visibleSignature();
 		const [digest] = await Promise.all([
 			this._provider.getDigest(id).catch(() => undefined),
 			this._provider.getState(id).then(value => this._state = value, () => undefined),
@@ -168,8 +177,15 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 				this._digest = digest;
 			}
 		}
-		this._fireChange();
+		// Every change rebuilds the view, so a poll that found nothing new says nothing.
+		if (this._visibleSignature() !== before) {
+			this._fireChange();
+		}
 		return read;
+	}
+
+	private _visibleSignature(): string {
+		return JSON.stringify([this._state, this._capacity, this._needsYou, this._activity, this.items.map(item => item.id)]);
 	}
 
 	protected _fetch(page: ICloudProjectsPageParams): Promise<ICloudProjectsPage<ICloudProjectOutput>> {

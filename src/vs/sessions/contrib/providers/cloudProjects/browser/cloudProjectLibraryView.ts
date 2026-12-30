@@ -12,11 +12,13 @@ import { Disposable, DisposableStore } from '../../../../../base/common/lifecycl
 import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { IFileDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
+import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
+import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IFileService } from '../../../../../platform/files/common/files.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
-import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
+import { sanitizeCloudProjectsText, sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsLibraryModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { filterCloudProjectArtifacts, getCloudProjectArtifactKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { CloudProjectArtifactPresentation, ICloudProjectArtifact, ICloudProjectArtifactContent } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
@@ -42,6 +44,7 @@ export class CloudProjectLibraryView extends Disposable {
 	private _lastStatus: CloudProjectsListStatus | undefined;
 	private _lastShown: number | undefined;
 	private _previewRequest = 0;
+	private _showMarkdownSource = false;
 
 	constructor(
 		private readonly _container: HTMLElement,
@@ -50,6 +53,8 @@ export class CloudProjectLibraryView extends Disposable {
 		@IFileDialogService private readonly _fileDialogService: IFileDialogService,
 		@IFileService private readonly _fileService: IFileService,
 		@IEditorService private readonly _editorService: IEditorService,
+		@IMarkdownRendererService private readonly _markdownRendererService: IMarkdownRendererService,
+		@IOpenerService private readonly _openerService: IOpenerService,
 	) {
 		super();
 		this._model = this._register(new CloudProjectsLibraryModel(this._cloudProjectsService.overview, _project));
@@ -60,7 +65,7 @@ export class CloudProjectLibraryView extends Disposable {
 		this._register({ dispose: () => this._releaseImage() });
 		const timer = this._register(new IntervalTimer());
 		timer.cancelAndSet(() => {
-			if (!dom.getActiveWindow().document.hidden) {
+			if (!dom.getWindow(this._root).document.hidden) {
 				void this._model.poll();
 			}
 		}, pollIntervalMs);
@@ -236,7 +241,18 @@ export class CloudProjectLibraryView extends Disposable {
 			image.alt = localize('cloudProjects.library.imageAlt', "Preview of the selected image");
 			this._button(pane, 'copy-image', localize('cloudProjects.library.copyImage', "Copy Image"), () => void this._copyImage(content));
 		} else if (content.text !== undefined) {
-			// Text, Markdown and HTML are all shown as plain source; nothing from the file is ever rendered.
+			if (content.presentation === CloudProjectArtifactPresentation.Markdown) {
+				this._button(pane, 'markdown-toggle', this._showMarkdownSource ? localize('cloudProjects.library.showRendered', "Show Rendered") : localize('cloudProjects.library.showSource', "Show Source"), () => {
+					this._showMarkdownSource = !this._showMarkdownSource;
+					this._render();
+				});
+			}
+			if (content.presentation === CloudProjectArtifactPresentation.Markdown && !this._showMarkdownSource) {
+				this._renderMarkdown(pane, content.text);
+				this._button(pane, 'save', localize('cloudProjects.library.saveAs', "Save As…"), () => void this._save(content));
+				return;
+			}
+			// Text and HTML are shown as plain source; HTML is never rendered.
 			const pre = dom.append(pane, dom.$('pre.cloud-project-preview-text'));
 			pre.tabIndex = 0;
 			pre.setAttribute('aria-label', localize('cloudProjects.library.textLabel', "File contents"));
@@ -245,6 +261,28 @@ export class CloudProjectLibraryView extends Disposable {
 			dom.append(pane, dom.$('.cloud-project-note', undefined, localize('cloudProjects.library.noPreview', "This type of file can't be previewed. Save it to open it.")));
 		}
 		this._button(pane, 'save', localize('cloudProjects.library.saveAs', "Save As…"), () => void this._save(content));
+	}
+
+	/** Markdown goes through the sanitizing renderer: raw HTML is shown as text, command links are not trusted and no image is loaded. */
+	private _renderMarkdown(pane: HTMLElement, text: string): void {
+		const container = dom.append(pane, dom.$('.cloud-project-markdown'));
+		container.tabIndex = 0;
+		container.setAttribute('aria-label', localize('cloudProjects.library.markdownLabel', "Rendered file contents"));
+		const rendered = this._markdownRendererService.render({ value: text, isTrusted: false, supportHtml: false }, {
+			// An image in the file would be a request to a server the file chose, so none is loaded.
+			transformUri: (href, kind) => kind === 'image' ? '' : href,
+			sanitizerConfig: { replaceWithPlaintext: true, remoteImageIsAllowed: () => false },
+			// Only GitHub addresses are opened, and in the browser.
+			actionHandler: link => {
+				const url = sanitizeGitHubUrl(link);
+				if (url) {
+					void this._openerService.open(url, { openExternal: true });
+				}
+				return Promise.resolve(false);
+			},
+		});
+		this._renderStore.add(rendered);
+		container.appendChild(rendered.element);
 	}
 
 	//#endregion
@@ -287,7 +325,7 @@ export class CloudProjectLibraryView extends Disposable {
 
 	private async _copyImage(content: ICloudProjectArtifactContent): Promise<void> {
 		try {
-			const view = dom.getActiveWindow();
+			const view = dom.getWindow(this._root);
 			await view.navigator.clipboard.write([new ClipboardItem({ [content.contentType]: new Blob([content.bytes as BlobPart], { type: content.contentType }) })]);
 			status(localize('cloudProjects.library.copied', "Image copied."));
 		} catch {

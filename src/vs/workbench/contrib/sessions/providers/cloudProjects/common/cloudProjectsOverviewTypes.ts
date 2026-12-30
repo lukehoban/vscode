@@ -53,7 +53,7 @@ export interface ICloudProjectState {
 	readonly workers: ICloudProjectWorkerCounts;
 	readonly needsYou?: { readonly cap?: number; readonly count?: number; readonly deferred?: number };
 	readonly dailyWorkerCap?: number;
-	readonly usage?: { readonly day?: number; readonly allocations?: number; readonly remaining?: number };
+	readonly usage?: { readonly day?: number | string; readonly allocations?: number; readonly remaining?: number };
 	readonly concurrentWorkers: ICloudProjectConcurrentWorkers;
 }
 
@@ -88,7 +88,7 @@ export function parseCloudProjectState(value: unknown): ICloudProjectState {
 		workers: parseWorkerCounts(record?.workers),
 		needsYou: record?.needsYou ? { cap: num(asRecord(record.needsYou)?.cap), count: num(asRecord(record.needsYou)?.count), deferred: num(asRecord(record.needsYou)?.deferred) } : undefined,
 		dailyWorkerCap: num(record?.dailyWorkerCap),
-		usage: record?.usage ? { day: num(asRecord(record.usage)?.day), allocations: num(asRecord(record.usage)?.allocations), remaining: num(asRecord(record.usage)?.remaining) } : undefined,
+		usage: record?.usage ? { day: num(asRecord(record.usage)?.day) ?? title(asRecord(record.usage)?.day), allocations: num(asRecord(record.usage)?.allocations), remaining: num(asRecord(record.usage)?.remaining) } : undefined,
 		concurrentWorkers: parseConcurrentWorkers(record?.concurrentWorkers),
 	};
 }
@@ -180,12 +180,32 @@ function url0(record: Record<string, unknown>): string {
 	return typeof record.url === 'string' ? record.url : '';
 }
 
+/** The label of a known output action in lowercase, such as "opened". An unknown action is shown as the service sent it, without a status look. */
+function getKnownActionVerb(action: string): string | undefined {
+	switch (action.toLowerCase()) {
+		case 'opened': case 'created': return localize('cloudProjects.output.action.opened', "opened");
+		case 'merged': return localize('cloudProjects.output.action.merged', "merged");
+		case 'closed': return localize('cloudProjects.output.action.closed', "closed");
+		case 'reopened': return localize('cloudProjects.output.action.reopened', "reopened");
+		case 'updated': return localize('cloudProjects.output.action.updated', "updated");
+		case 'commented': return localize('cloudProjects.output.action.commented', "commented");
+		case 'reviewed': return localize('cloudProjects.output.action.reviewed', "reviewed");
+		default: return undefined;
+	}
+}
+
+/** The label of an output action, with a capital letter. Unknown actions are shown as they are. */
+export function describeCloudProjectOutputAction(action: string): string {
+	const verb = getKnownActionVerb(action);
+	return verb ? verb.charAt(0).toUpperCase() + verb.slice(1) : action;
+}
+
 /** A readable label for an output that has no title, such as "Pull request #18 opened". */
 function describeOutput(kind: string, action: string | undefined, url: string | undefined): string {
 	const number = url ? /\/(?:pull|issues)\/(?<number>\d+)/.exec(url)?.groups?.number : undefined;
 	const noun = kind === 'pullRequest' || kind === 'pull_request' ? localize('cloudProjects.output.pullRequest', "Pull request") : kind === 'issue' ? localize('cloudProjects.output.issue', "Issue") : kind;
 	const label = number ? `${noun} #${number}` : noun;
-	return action ? localize('cloudProjects.output.labelWithAction', "{0} {1}", label, action) : label;
+	return action ? localize('cloudProjects.output.labelWithAction', "{0} {1}", label, getKnownActionVerb(action) ?? action) : label;
 }
 
 export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | undefined {
@@ -252,6 +272,32 @@ export function parseCloudProjectOutputCounts(value: unknown): ICloudProjectOutp
 		}),
 		partial: asRecord(aggregation?.coverage)?.partial === true,
 	};
+}
+
+/** One day of the output chart. */
+export interface ICloudProjectChartDay {
+	/** The local date, `YYYY-MM-DD`. */
+	readonly date: string;
+	readonly outputs: number;
+}
+
+/**
+ * The days of the output chart, read leniently from the buckets: buckets of the same day are added, and the value of a bucket
+ * is the sum of the numbers in its counts. Returns `undefined` when no bucket can be read, so the caller falls back to the totals.
+ */
+export function getCloudProjectChartDays(counts: ICloudProjectOutputCounts): readonly ICloudProjectChartDay[] | undefined {
+	const days = new Map<string, number>();
+	for (const bucket of counts.buckets) {
+		const time = Date.parse(bucket.start);
+		const values = Object.values(bucket.counts);
+		if (Number.isNaN(time) || values.length === 0) {
+			continue;
+		}
+		const start = new Date(time);
+		const date = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+		days.set(date, (days.get(date) ?? 0) + values.reduce((sum, value) => sum + Math.max(0, value), 0));
+	}
+	return days.size === 0 ? undefined : [...days].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([date, outputs]) => ({ date, outputs }));
 }
 
 //#endregion
