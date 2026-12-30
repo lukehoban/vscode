@@ -23,6 +23,7 @@ import { CloudProjectsApiError } from '../common/cloudProjectsApiError.js';
 import { CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
 import { CloudProjectsImageError, reencodeCloudProjectsImage } from './cloudProjectsImageEncoder.js';
 import { CloudProjectsImageProblem, checkCloudProjectsImageTypes, CLOUD_PROJECTS_UPLOAD_CONTENT_TYPE } from '../common/cloudProjectsImages.js';
+import { CloudProjectsRefusalAutonomy } from '../common/cloudProjectsAutonomy.js';
 import { CloudProjectsRefusalReason, parseCloudProjectsRefusal } from '../common/cloudProjectsToolCards.js';
 import { presentCloudProjectsMessages } from '../common/cloudProjectsChatVisibility.js';
 import {
@@ -58,6 +59,7 @@ import {
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
 
 /** Reads come every 3 seconds while a turn runs and every 4 seconds otherwise, backing off to 120 seconds when they fail. */
+const autonomyReadIntervalMs = 60_000;
 const activePollIntervalMs = 3000;
 const idlePollIntervalMs = 4000;
 const maxPollIntervalMs = 120_000;
@@ -88,6 +90,8 @@ export interface ICloudProjectsChatSessionOptions {
 	/** Opens the project's settings, where its autonomy can be raised. */
 	/** Puts a refused request's text and images back in the chat input. */
 	readonly restoreDraft?: (request: IChatAgentRequest) => void;
+	/** Reads the project's effective autonomy; `undefined` when it can't be read. */
+	readonly readEffectiveAutonomy?: () => Promise<string | undefined>;
 	readonly openProjectSettings?: () => Promise<void>;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
 	/** Says why the project of an unavailable conversation is gone, or `undefined` when that isn't known. A failed read must answer `undefined`. */
@@ -225,6 +229,10 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _pollFailures = 0;
 	private _retryAfterMs: number | undefined;
 	private _lastSendMayHaveBeenSent = false;
+	private readonly _refusalAutonomy = new CloudProjectsRefusalAutonomy();
+	private _refusalKey: string | undefined;
+	private _autonomyReadAt = 0;
+	private _isReadingAutonomy = false;
 	private readonly _poller = this._register(new RunOnceScheduler(() => void this._refresh(), activePollIntervalMs));
 
 	constructor(private readonly _options: ICloudProjectsChatSessionOptions) {
@@ -483,12 +491,26 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _describeRefusal(): IChatSessionHistoryStatus | undefined {
 		const messages = this._messages();
 		let reason: CloudProjectsRefusalReason | undefined;
+		let key: string | undefined;
 		for (let i = messages.length - 1; i >= 0 && messages[i].role !== 'user'; i--) {
 			for (const tool of messages[i].tools) {
-				reason ??= parseCloudProjectsRefusal(tool);
+				const found = parseCloudProjectsRefusal(tool);
+				if (found && !reason) {
+					reason = found;
+					key = `${messages[i].id}:${tool.id}`;
+				}
 			}
 		}
+		if (key !== this._refusalKey) {
+			this._refusalKey = key;
+			this._autonomyReadAt = 0;
+			this._refusalAutonomy.observe(key, undefined);
+		}
 		if (!reason) {
+			return undefined;
+		}
+		this._readAutonomy();
+		if (this._refusalAutonomy.raised) {
 			return undefined;
 		}
 		const openSettings = this._options.openProjectSettings;
@@ -499,6 +521,29 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 				: localize('cloudProjects.chat.notice.autonomy', "The agent asked for more autonomy."),
 			action: openSettings ? { label: localize('cloudProjects.chat.openProjectSettings', "Open Project Settings"), run: openSettings } : undefined,
 		};
+	}
+
+	/** Reads the effective level when the chat opens and then at most once a minute while the notice is up, not on every render. */
+	private _readAutonomy(): void {
+		const read = this._options.readEffectiveAutonomy;
+		const now = Date.now();
+		if (!read || this._isReadingAutonomy || now - this._autonomyReadAt < autonomyReadIntervalMs) {
+			return;
+		}
+		this._isReadingAutonomy = true;
+		this._autonomyReadAt = now;
+		const key = this._refusalKey;
+		read().catch(() => undefined).then(level => {
+			this._isReadingAutonomy = false;
+			if (this._isDisposed || key !== this._refusalKey) {
+				return;
+			}
+			const wasRaised = this._refusalAutonomy.raised;
+			this._refusalAutonomy.observe(key, level);
+			if (wasRaised !== this._refusalAutonomy.raised) {
+				this._updateStatus();
+			}
+		});
 	}
 
 	private _describeState(): IChatSessionHistoryStatus | undefined {

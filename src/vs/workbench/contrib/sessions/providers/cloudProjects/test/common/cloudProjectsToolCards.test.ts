@@ -8,6 +8,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../ba
 import { ICloudProjectMessage, ICloudProjectToolCall } from '../../common/cloudProjects.js';
 import { groupCloudProjectMessagesIntoTurns, neutralizeExternalCloudProjectImages } from '../../common/cloudProjectsChat.js';
 import { createCloudProjectsToolPart } from '../../common/cloudProjectsChatHistory.js';
+import { CloudProjectsRefusalAutonomy } from '../../common/cloudProjectsAutonomy.js';
 import { classifyCloudProjectsTool, parseCloudProjectsRefusal } from '../../common/cloudProjectsToolCards.js';
 
 function tool(name: string, output: string | undefined, extra: Partial<ICloudProjectToolCall> = {}): ICloudProjectToolCall {
@@ -25,6 +26,24 @@ suite('Cloud Projects tool cards', () => {
 			reviews: value.match(/command:cloudProjects\.chat\.reviewProposal\?[^)]*/gu)?.map(link => decodeURIComponent(link.split('?')[1])),
 			apply: /apply/iu.test(value),
 		}, { reviews: ['["coord","p1"]', '["coord","p2"]'], apply: false });
+	});
+
+	test('the refusal notice goes away only when a read shows the level rose since the refusal', () => {
+		const tracker = new CloudProjectsRefusalAutonomy();
+		const steps: boolean[] = [];
+		const step = (refusal: string | undefined, level: string | undefined) => {
+			tracker.observe(refusal, level);
+			steps.push(tracker.raised);
+		};
+		step('r1', 'L2'); // the level at the refusal
+		step('r1', 'L2'); // unchanged
+		step('r1', undefined); // failed read keeps the notice
+		step('r1', 'L3'); // raised
+		step('r1', 'L1'); // lowered again
+		step('r2', 'L3'); // a new refusal starts from the level read then
+		step('r2', 'L3');
+		step('r2', 'bogus'); // unknown levels are never higher
+		assert.deepStrictEqual(steps, [false, false, false, true, false, false, false, false]);
 	});
 
 	test('a finished kit proposal becomes a team card of at most 32 lanes', () => {

@@ -104,7 +104,7 @@ export function createCloudProjectsToolPart(tool: ICloudProjectMessage['tools'][
 			text.appendMarkdown('**').appendText(localize('cloudProjects.chat.kitTeam', "{0} team", card.kitName)).appendMarkdown('**');
 			for (const lane of card.lanes) {
 				text.appendMarkdown('\n- ').appendText(lane.title || lane.name);
-				// Apply is not offered: the Automations section sends proposals to be approved on GitHub.
+				// The card only offers Review; applying a proposal is left to the Automations section.
 				if (coordinator && lane.proposalId) {
 					text.appendText(' ');
 					appendCommandLink(text, localize('cloudProjects.chat.reviewProposal', "Review"), CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND, [coordinator, lane.proposalId]);
