@@ -158,3 +158,28 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
 	});
 	return history;
 }
+
+/**
+ * What to show for a tool call while its turn streams. A running call is a
+ * progress line that is replaced in place whenever its text changes; when it
+ * finishes the line is removed and the finished card takes its place. `shown`
+ * remembers what was last emitted per call, so a poll that changed nothing emits nothing.
+ */
+export function getCloudProjectsToolProgress(shown: Map<string, string>, tool: ICloudProjectMessage['tools'][number]): IChatProgress[] {
+	const id = `tool:${tool.id}`;
+	const previous = shown.get(tool.id);
+	if (toolStatusIsDone(tool.status)) {
+		if (previous === 'done') {
+			return [];
+		}
+		shown.set(tool.id, 'done');
+		const card = createCloudProjectsToolInvocation(tool);
+		return previous === undefined ? [card] : [{ kind: 'progressMessage', id, remove: true, content: new MarkdownString() }, card];
+	}
+	const text = tool.progressMessage ?? tool.name;
+	if (previous === text) {
+		return [];
+	}
+	shown.set(tool.id, text);
+	return [{ kind: 'progressMessage', id, content: new MarkdownString().appendText(text) }];
+}

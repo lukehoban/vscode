@@ -33,6 +33,7 @@ export interface ICloudProjectsCommandReceipt {
 export interface ICloudProjectsModel {
 	readonly id: string;
 	readonly name: string;
+	readonly description?: string;
 }
 
 export type CloudProjectsRecoveryAction = 'reconnect' | 'fresh' | 'replacement';
@@ -71,6 +72,27 @@ function parseSlice(value: unknown): ICloudProjectsHistorySlice {
 
 const deliveredStatuses = new Set(['delivered', 'consumed', 'applied', 'completed', 'processed']);
 const rejectedStatuses = new Set(['rejected', 'failed', 'refused', 'expired']);
+
+/** Reads the model catalog tolerantly: a list or `{models}`, entries without a name fall back to their id, entries without an id are skipped. */
+export function parseCloudProjectsModels(value: unknown): readonly ICloudProjectsModel[] {
+	const list = Array.isArray(value) ? value : asRecord(value)?.models;
+	if (!Array.isArray(list)) {
+		return [];
+	}
+	const seen = new Set<string>();
+	const models: ICloudProjectsModel[] = [];
+	for (const entry of list) {
+		const record = asRecord(entry);
+		const id = typeof entry === 'string' ? entry : typeof record?.id === 'string' ? record.id : undefined;
+		if (!id || seen.has(id)) {
+			continue;
+		}
+		seen.add(id);
+		const name = [record?.name, record?.displayName, record?.label].find((candidate): candidate is string => typeof candidate === 'string' && !!candidate);
+		models.push({ id, name: name ?? id, description: typeof record?.description === 'string' ? record.description : undefined });
+	}
+	return models;
+}
 
 export function parseCloudProjectsCommandReceipt(commandId: string, value: unknown): ICloudProjectsCommandReceipt {
 	const record = asRecord(value);
@@ -142,12 +164,6 @@ export class CloudProjectsChatClient implements ICloudProjectsChatBackend {
 	}
 
 	async listModels(): Promise<readonly ICloudProjectsModel[]> {
-		const result = asRecord(await this.api.get<unknown>('copilot-models'));
-		const models = Array.isArray(result?.models) ? result.models : [];
-		return models.flatMap(model => {
-			const record = asRecord(model);
-			const id = typeof record?.id === 'string' ? record.id : undefined;
-			return id ? [{ id, name: typeof record?.name === 'string' ? record.name : id }] : [];
-		});
+		return parseCloudProjectsModels(await this.api.get<unknown>('copilot-models'));
 	}
 }
