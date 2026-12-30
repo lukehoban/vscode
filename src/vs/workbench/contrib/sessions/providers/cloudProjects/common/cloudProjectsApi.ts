@@ -83,6 +83,7 @@ const maxResends = 2;
 const minResendDelayMs = 400;
 const maxResendWaitMs = 10_000;
 const maxGatewayMissRetries = 2;
+const maxLoggedRefusals = 50;
 
 /** Only a short identifier is taken from a response, so nothing else the service sent can end up in a log or a label. */
 function getIdentifier(value: unknown): string | undefined {
@@ -94,6 +95,24 @@ function getServerCode(body: unknown): string | undefined {
 	return typeof error === 'object' && error !== null ? getIdentifier((error as { code?: unknown }).code) : undefined;
 }
 
+/** Who refused: the service answers with an `error` object, GitHub itself with a top-level `message`. The message is never read out. */
+function getRefusalSource(body: unknown): 'service' | 'github' | 'unknown' {
+	if (typeof body !== 'object' || body === null) {
+		return 'unknown';
+	}
+	const { error, message } = body as { error?: unknown; message?: unknown };
+	if (typeof error === 'object' && error !== null) {
+		return 'service';
+	}
+	return typeof message === 'string' ? 'github' : 'unknown';
+}
+
+/** Only the names of OAuth scopes are kept from a header. */
+function getScopeNames(response: Response, header: string): string | undefined {
+	const names = (response.headers.get(header) ?? '').split(',').map(name => name.trim()).filter(name => /^[a-z_:]+$/.test(name));
+	return names.length ? names.join(',') : undefined;
+}
+
 function getRequestId(response: Response): string | undefined {
 	return getIdentifier(response.headers.get('X-GitHub-Request-Id') ?? response.headers.get('X-Request-Id'));
 }
@@ -103,7 +122,9 @@ const knownPathSegments = new Set([
 	'projects', 'repositories', 'automations', 'automation-runs', 'automation-proposals', 'automation-trigger-catalog', 'automation-trigger-validation',
 	'artifacts', 'inbox', 'sessions', 'workers', 'environments', 'credentials', 'revisions', 'runs', 'outputs', 'usage', 'enabled', 'stop', 'dismiss',
 	'settings', 'selectors', 'preview', 'commands', 'copilot-models', 'user', 'memory', 'capacity', 'digest', 'activity', 'archive', 'rename', 'reply',
-	'reconnect', 'open', 'snooze', 'grant', 'live',
+	'reconnect', 'open', 'snooze', 'grant', 'live', 'connectors', 'connection', 'system-agents', 'multiplayer', 'attachments', 'receipts', 'looked',
+	'catalog', 'events', 'messages', 'history', 'chat', 'appearance', 'autonomy', 'ensure-ready', 'recovery', 'restore', 'worker-limit', 'state',
+	'replacement', 'abort', 'content', 'proposals',
 ]);
 
 /** The path of a request without its query, with every identifier replaced, for a log line. */
@@ -193,8 +214,8 @@ export function createCloudProjectsAccessTokenProvider(
  * credential or deterministic tests without changing request behavior.
  */
 export class CloudProjectsApiClient {
-	/** The refusal that was logged last, so that a refresh that is refused the same way again does not fill the log. */
-	private _lastLoggedRefusal: string | undefined;
+	/** The refusals that were logged since a request last succeeded, so that a refresh refused the same way again does not fill the log. */
+	private readonly _loggedRefusals = new Set<string>();
 
 	constructor(
 		private readonly getAccessToken: CloudProjectsAccessTokenProvider,
@@ -207,10 +228,22 @@ export class CloudProjectsApiClient {
 	private _httpError(method: string, path: string, response: Response, body: unknown, outcomeUnknown: boolean): CloudProjectsApiError {
 		const error = createHttpError(response, body, outcomeUnknown);
 		if (response.status === 401 || response.status === 403) {
-			const described = `${method} ${describeCloudProjectsPathForLog(path)} status=${response.status} code=${error.serverCode ?? 'none'}${error.requestId ? ` requestId=${error.requestId}` : ''}`;
-			if (described !== this._lastLoggedRefusal) {
-				this._lastLoggedRefusal = described;
-				this.logger?.warn(`Cloud Projects request refused: ${described}`);
+			const refusal = `${method} ${describeCloudProjectsPathForLog(path)} status=${response.status} code=${error.serverCode ?? 'none'}`;
+			if (!this._loggedRefusals.has(refusal)) {
+				if (this._loggedRefusals.size >= maxLoggedRefusals) {
+					this._loggedRefusals.clear();
+				}
+				this._loggedRefusals.add(refusal);
+				const scopes = getScopeNames(response, 'X-OAuth-Scopes');
+				const acceptedScopes = getScopeNames(response, 'X-Accepted-OAuth-Scopes');
+				const details = [
+					`source=${getRefusalSource(body)}`,
+					error.requestId ? `requestId=${error.requestId}` : undefined,
+					scopes ? `scopes=${scopes}` : undefined,
+					acceptedScopes ? `acceptedScopes=${acceptedScopes}` : undefined,
+					/^required/i.test(response.headers.get('X-GitHub-SSO') ?? '') ? 'sso=required' : undefined,
+				].filter(detail => detail);
+				this.logger?.warn(`Cloud Projects request refused: ${refusal} ${details.join(' ')}`);
 			}
 		}
 		return error;
@@ -452,7 +485,7 @@ export class CloudProjectsApiClient {
 				continue;
 			}
 			if (response.ok) {
-				this._lastLoggedRefusal = undefined;
+				this._loggedRefusals.clear();
 			}
 			return { response, ...parsed };
 		}

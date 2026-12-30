@@ -219,7 +219,7 @@ export class CloudProjectsModel extends Disposable {
 			case CloudProjectErrorKind.SignedOut:
 				return { kind: 'signedOut' };
 			case CloudProjectErrorKind.NotAuthorized:
-				return error instanceof CloudProjectsApiError ? { kind: 'notAuthorized', status: error.status, code: error.serverCode ?? error.code } : { kind: 'notAuthorized' };
+				return error instanceof CloudProjectsApiError ? { kind: 'notAuthorized', status: error.status, code: error.serverCode } : { kind: 'notAuthorized' };
 			default:
 				return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
 		}

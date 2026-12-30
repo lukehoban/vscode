@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
-import { CloudProjectsApiClient } from '../../common/cloudProjectsApi.js';
+import { CloudProjectsApiClient, describeCloudProjectsPathForLog } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { describeCloudProjectsRefusal } from '../../common/cloudProjectsModel.js';
 import { classifyCloudProjectsError, CloudProjectErrorKind } from '../../common/cloudProjectsManagement.js';
@@ -37,7 +37,7 @@ suite('Cloud Projects refused requests', () => {
 		const logs: string[] = [];
 		const client = createClient(() => new Response(JSON.stringify({ error: { code: 'bad_credentials', message: 'body for Acme project' } }), { status: 401, headers: { 'X-GitHub-Request-Id': 'ABCD:1234', 'Set-Cookie': 'session=hidden' } }), logs);
 		await client.get('/projects/acme-project-42/sessions?cursor=abc&token=zzz').catch(() => undefined);
-		assert.deepStrictEqual(logs, ['Cloud Projects request refused: GET projects/:id/sessions status=401 code=bad_credentials requestId=ABCD:1234']);
+		assert.deepStrictEqual(logs, ['Cloud Projects request refused: GET projects/:id/sessions status=401 code=bad_credentials source=service requestId=ABCD:1234']);
 		assert.ok(!logs.join('').includes(secretToken) && !/Acme|hidden|cursor|Bearer/.test(logs.join('')));
 	});
 
@@ -45,20 +45,45 @@ suite('Cloud Projects refused requests', () => {
 		const logs: string[] = [];
 		const client = createClient(() => new Response(JSON.stringify({ error: { code: 'has spaces and Acme', message: 'x' } }), { status: 403, headers: { 'X-Request-Id': 'a b' } }), logs);
 		const error = await client.get('/projects').then(() => undefined, (e: CloudProjectsApiError) => e);
-		assert.deepStrictEqual({ logs, serverCode: error?.serverCode, requestId: error?.requestId }, { logs: ['Cloud Projects request refused: GET projects status=403 code=none'], serverCode: undefined, requestId: undefined });
+		assert.deepStrictEqual({ logs, serverCode: error?.serverCode, requestId: error?.requestId }, { logs: ['Cloud Projects request refused: GET projects status=403 code=none source=service'], serverCode: undefined, requestId: undefined });
 	});
 
-	test('the same refusal repeated is logged once until a request succeeds', async () => {
+	test('the same refusal repeated is logged once, even with a new request id, until a request succeeds', async () => {
 		const logs: string[] = [];
 		let status = 401;
-		const client = createClient(() => status === 200 ? new Response('{}') : new Response('{}', { status }), logs);
+		let count = 0;
+		const client = createClient(() => status === 200 ? new Response('{}') : new Response('{}', { status, headers: { 'X-Request-Id': `r${++count}` } }), logs);
 		await client.get('/projects').catch(() => undefined);
 		await client.get('/projects').catch(() => undefined);
+		await client.get('/projects/a/sessions').catch(() => undefined);
+		await client.get('/projects').catch(() => undefined);
+		await client.get('/projects/a/sessions').catch(() => undefined);
+		const loggedBeforeSuccess = logs.length;
 		status = 200;
 		await client.get('/projects');
 		status = 401;
 		await client.get('/projects').catch(() => undefined);
-		assert.strictEqual(logs.length, 2);
+		assert.deepStrictEqual({ loggedBeforeSuccess, total: logs.length }, { loggedBeforeSuccess: 2, total: 3 });
+	});
+
+	test('the log line tells GitHub from the service, and keeps scope names and the SSO requirement without their values', async () => {
+		const logs: string[] = [];
+		const headers = { 'X-OAuth-Scopes': 'repo, read:org, BAD scope!', 'X-Accepted-OAuth-Scopes': 'admin:org', 'X-GitHub-SSO': 'required; url=https://github.com/orgs/x/sso?authorization_request=SECRET' };
+		await createClient(() => new Response(JSON.stringify({ message: 'Resource protected by organization SAML enforcement' }), { status: 403, headers }), logs).get('/projects').catch(() => undefined);
+		await createClient(() => new Response('plain', { status: 401 }), logs).get('/user').catch(() => undefined);
+		assert.deepStrictEqual(logs, [
+			'Cloud Projects request refused: GET projects status=403 code=none source=github scopes=repo,read:org acceptedScopes=admin:org sso=required',
+			'Cloud Projects request refused: GET user status=401 code=none source=unknown',
+		]);
+	});
+
+	test('path words of the service are kept and identifiers replaced', () => {
+		assert.strictEqual(describeCloudProjectsPathForLog('/projects/p1/connectors/c1/system-agents/multiplayer/attachments?x=1'), 'projects/:id/connectors/:id/system-agents/multiplayer/attachments');
+	});
+
+	test('a refusal with no code of the service shows only the status', async () => {
+		const error = await createClient(() => new Response('{}', { status: 403 }), []).get('/projects').then(() => undefined, (e: CloudProjectsApiError) => e);
+		assert.deepStrictEqual(describeCloudProjectsRefusal({ status: error?.status, code: error?.serverCode }), { text: `This GitHub account or app isn't allowed to use Cloud Projects.`, detail: 'Status 403' });
 	});
 
 	test('other failures are not logged as refusals', async () => {
