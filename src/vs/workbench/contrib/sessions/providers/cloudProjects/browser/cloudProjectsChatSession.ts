@@ -58,6 +58,7 @@ import {
 	isCloudProjectsPermissionConfirmationData,
 	isCloudProjectsQuestionConfirmationData,
 } from '../common/cloudProjectsChatHistory.js';
+import { CloudProjectsNeedsYou } from '../common/cloudProjectsNeedsYou.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
 
 /** The effective autonomy is read again at most this often while a refusal notice is shown. */
@@ -105,6 +106,8 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly close?: () => void;
 	/** Lets the user choose how a failed coordinator recovers; `undefined` when they decline. */
 	readonly pickRecovery: (recovery: ICloudProjectRecovery) => Promise<CloudProjectsRecoveryAction | undefined>;
+	/** Counts what waits on the person in this project; shown as an entry when nothing more urgent is. */
+	readonly needsYou?: CloudProjectsNeedsYou;
 	readonly logService: ILogService;
 }
 
@@ -252,6 +255,10 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			}
 		}));
 		this._register(toDisposable(() => this._poller.cancel()));
+		if (this._options.needsYou) {
+			this._register(this._options.needsYou);
+			this._register(this._options.needsYou.onDidChange(() => this._updateStatus()));
+		}
 		this._register(this._options.outbox.onDidChange(sessionId => {
 			if (sessionId === this._options.sessionId) {
 				this._updateStatus();
@@ -438,6 +445,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		this._olderHistoryCursor.set(hasMoreOlder ? (this._before ?? this._predecessor) : undefined, undefined);
 		this._isInputBlocked.set(!canSendInCloudProjectsChatState(this._state), undefined);
 		this._checkProjectGone();
+		this._options.needsYou?.refresh();
 		this._updateStatus();
 	}
 
@@ -492,7 +500,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			}, undefined);
 			return;
 		}
-		this._historyStatus.set(this._describeState() ?? this._describeRefusal(), undefined);
+		this._historyStatus.set(this._describeState() ?? this._describeRefusal() ?? this._options.needsYou?.describe(), undefined);
 	}
 
 	/** Tells the person when the coordinator's latest turn was refused for lack of autonomy. It goes away with the next turn. */
