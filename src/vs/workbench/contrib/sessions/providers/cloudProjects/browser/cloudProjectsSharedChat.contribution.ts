@@ -24,6 +24,7 @@ import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CLOUD_PROJECTS_SHARED_SESSION_TYPE, CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, CloudProjectsSharedClient, parseCloudProjectsSharedResource } from '../common/cloudProjectsShared.js';
 import { CloudProjectsCoordinatorChatSession } from './cloudProjectsChatSession.js';
+import { ICloudProjectsRequestService } from '../common/cloudProjectsRequestService.js';
 import { ICloudProjectsService } from './cloudProjectsService.js';
 
 const outboxStorageKey = 'cloudProjects.sharedOutbox';
@@ -49,6 +50,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 		@IStorageService private readonly _storageService: IStorageService,
 		@ILogService private readonly _logService: ILogService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
+		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
 	) {
 		super();
 		this._update();
@@ -69,7 +71,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 
 		const client = this._configurationService.getValue<boolean>(CLOUD_PROJECTS_USE_MOCK_SETTING)
 			? new CloudProjectsMockSharedClient()
-			: new CloudProjectsSharedClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService)));
+			: new CloudProjectsSharedClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch));
 		const backend = new CloudProjectsSharedChatBackend(client);
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
 

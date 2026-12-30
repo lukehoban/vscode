@@ -22,6 +22,7 @@ import { CloudProjectsDataClient, ICloudProjectsDataProvider } from '../common/c
 import { CloudProjectsMockDataClient } from '../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsManagementClient, CloudProjectsMockManagement, ICloudProjectsManagement } from '../common/cloudProjectsManagement.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
+import { ICloudProjectsRequestService } from '../common/cloudProjectsRequestService.js';
 
 /**
  * An entry shown under every project in the project tree. Project views such as the Overview, Library,
@@ -103,6 +104,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 		@IAuthenticationService private readonly authenticationService: IAuthenticationService,
 		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
+		@ICloudProjectsRequestService private readonly requestService: ICloudProjectsRequestService,
 	) {
 		super();
 		this._enabled = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_ENABLED_SETTING) === true;
@@ -139,7 +141,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 			return this._mock ??= new CloudProjectsMockManagement();
 		}
 		if (!this._client) {
-			const api = new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService));
+			const api = this._createApiClient();
 			this._client = new CloudProjectsManagementClient(api, new CloudProjectsDataClient(api));
 		}
 		return this._client;
@@ -149,27 +151,25 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 		if (this._useMock) {
 			return this._mockData ??= new CloudProjectsMockDataClient();
 		}
-		return this._dataClient ??= new CloudProjectsDataClient(new CloudProjectsApiClient(
-			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
-		));
+		return this._dataClient ??= new CloudProjectsDataClient(this._createApiClient());
 	}
 
 	get automations(): ICloudProjectAutomationsProvider {
 		if (this._useMock) {
 			return this._mockAutomations ??= new CloudProjectAutomationsMock();
 		}
-		return this._automationsClient ??= new CloudProjectAutomationsClient(new CloudProjectsApiClient(
-			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
-		));
+		return this._automationsClient ??= new CloudProjectAutomationsClient(this._createApiClient());
 	}
 
 	get overview(): ICloudProjectOverviewProvider {
 		if (this._useMock) {
 			return this._mockOverview ??= new CloudProjectOverviewMock();
 		}
-		return this._overviewClient ??= new CloudProjectOverviewClient(new CloudProjectsApiClient(
-			createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService),
-		));
+		return this._overviewClient ??= new CloudProjectOverviewClient(this._createApiClient());
+	}
+
+	private _createApiClient(): CloudProjectsApiClient {
+		return new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this.authenticationService, this.defaultAccountService), this.requestService.fetch);
 	}
 
 	registerSection(section: ICloudProjectSection): IDisposable {

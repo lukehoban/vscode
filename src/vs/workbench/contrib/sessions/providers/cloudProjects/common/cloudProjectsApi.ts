@@ -5,11 +5,10 @@
 
 import { asGitHubAccount } from '../../../../../../base/common/defaultAccount.js';
 import { localize } from '../../../../../../nls.js';
+import { CLOUD_PROJECTS_API_BASE_URL } from '../../../../../../platform/cloudProjects/common/cloudProjectsRequestIpc.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
-
-export const CLOUD_PROJECTS_API_BASE_URL = 'https://api.github.com/takeoff/api/v1';
 
 export type CloudProjectsAccessTokenProvider = () => Promise<string>;
 export type CloudProjectsFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -43,8 +42,19 @@ function getErrorEnvelope(value: unknown): { code: string; message: string } | u
 		: undefined;
 }
 
+/** Like `response.text()`, which reports every failure of the body, a cancellation included, as a `TypeError`. */
+async function readText(response: Response): Promise<string> {
+	const reader = response.body?.getReader();
+	const decoder = new TextDecoder();
+	let text = '';
+	for (let part = await reader?.read(); reader && part && !part.done; part = await reader.read()) {
+		text += decoder.decode(part.value, { stream: true });
+	}
+	return text + decoder.decode();
+}
+
 async function parseResponseBody(response: Response): Promise<{ body: unknown; invalid: boolean }> {
-	const text = await response.text();
+	const text = await readText(response);
 	if (!text) {
 		return { body: undefined, invalid: false };
 	}
@@ -150,7 +160,7 @@ export function createCloudProjectsAccessTokenProvider(
 export class CloudProjectsApiClient {
 	constructor(
 		private readonly getAccessToken: CloudProjectsAccessTokenProvider,
-		private readonly fetcher: CloudProjectsFetch = globalThis.fetch,
+		private readonly fetcher: CloudProjectsFetch,
 		private readonly baseUrl = CLOUD_PROJECTS_API_BASE_URL,
 	) { }
 

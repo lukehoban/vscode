@@ -14,6 +14,7 @@ import { getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, g
 import { parseCloudProjectAutomation } from '../../common/cloudProjectsAutomationsTypes.js';
 import { parseCloudProjectCapacity } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectActivityRows, getCloudProjectAutomationName, parseCloudProjectActivity } from '../../common/cloudProjectsActivity.js';
+import { describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../common/cloudProjectsAccessibility.js';
 import { describeCloudProjectOutputAction, getCloudProjectChartDays, getCloudProjectCountLines, getCloudProjectLinkLabel, parseCloudProjectOutputCounts, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
 
 const testProject: ICloudProject = {
@@ -226,5 +227,16 @@ suite('Cloud Projects wording and chart', () => {
 			['2030-06-01T11:10:00.000Z', '2030-06-01T11:20:00.000Z', '2030-06-01T11:30:00.000Z'],
 			['2030-06-01T11:30:00.000Z', '2030-06-01T11:35:00.000Z', '2030-06-01T11:40:00.000Z', '2030-06-01T11:45:00.000Z'],
 		]);
+	});
+
+	test('row labels carry the states that are otherwise only visual', () => {
+		assert.deepStrictEqual([
+			joinCloudProjectAriaLabel('Aster', 'Stopped'),
+			joinCloudProjectAriaLabel('Aster', undefined, ''),
+			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(1)),
+			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(3)),
+			joinCloudProjectAriaLabel('Inbox', describeCloudProjectInboxCount(0)),
+			joinCloudProjectAriaLabel('Could not load', describeCloudProjectRowAction('Retry')),
+		], ['Aster, Stopped', 'Aster', 'Inbox, 1 item needs attention', 'Inbox, 3 items need attention', 'Inbox', 'Could not load, press Enter to retry']);
 	});
 });

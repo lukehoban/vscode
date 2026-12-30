@@ -75,7 +75,7 @@ export class CloudProjectInboxView extends Disposable {
 
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');
-		this._content = dom.append(root, dom.$('.cp-content'));
+		this._content = dom.append(root, dom.$('.cp-content', { role: 'tabpanel' }));
 
 		for (const model of [this._open, this._snoozed, this._history]) {
 			this._register(model.onDidChange(() => this._render()));
@@ -164,6 +164,9 @@ export class CloudProjectInboxView extends Disposable {
 			const element = dom.append(this._tabs, dom.$('button.cp-tab', { type: 'button', role: 'tab', tabindex: tab.id === this._tab ? '0' : '-1' }, tab.label));
 			element.setAttribute('aria-selected', String(tab.id === this._tab));
 			element.dataset.focusKey = `tab:${tab.id}`;
+			if (tab.id === this._tab) {
+				this._content.setAttribute('aria-label', tab.label);
+			}
 			this._itemStore.add(dom.addDisposableListener(element, dom.EventType.CLICK, () => void this._selectTab(tab.id)));
 			this._itemStore.add(dom.addDisposableListener(element, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
 				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

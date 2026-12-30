@@ -24,6 +24,11 @@ suite('Cloud Projects inbox and workers presentation', () => {
 		assert.deepStrictEqual({ unknown: describeCloudProjectInboxSource('mystery'), none: describeCloudProjectInboxSource(undefined), recent: ages.every(age => age >= 0 && age < 24 * 3600_000) }, { unknown: undefined, none: undefined, recent: true });
 	});
 
+	test('different unknown sources share one group', () => {
+		const sections = groupCloudProjectInboxItems([entry('a', { source: 'x1' }), entry('b', { source: 'x2' }), entry('c', { source: 'watch' })], [], 'source', 'newest');
+		assert.deepStrictEqual(sections.map(section => section.items.map(item => item.itemId).join(',')).sort(), ['a,b', 'c']);
+	});
+
 	test('items are grouped by the chosen field, sorted, and snoozed items come last under Later', () => {
 		const open = [
 			entry('task', { kind: 'task', repository: 'o/a', createdAt: '2025-01-02T00:00:00Z' }),

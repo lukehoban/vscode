@@ -6,8 +6,10 @@
 import * as dom from '../../../../../base/browser/dom.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
+import { IAction, Separator, toAction } from '../../../../../base/common/actions.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
+import { IContextMenuService } from '../../../../../platform/contextview/browser/contextView.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
@@ -25,6 +27,7 @@ import {
 	getAutomationKey,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
 import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationOriginal, ICloudProjectAutomationProposal, ICloudProjectAutomationRun } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
@@ -35,7 +38,7 @@ function formatTime(value: string | undefined): string | undefined {
 		return undefined;
 	}
 	const date = new Date(value);
-	return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString();
+	return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 /** The outcome, or while a run is active its state. Both are open sets, so an unknown value is shown as it is. */
@@ -61,6 +64,24 @@ function describeRunStatus(state: string | undefined, outcome: string | undefine
 			return localize('cloudProjects.automations.run.skipped', "Skipped");
 		default:
 			return outcome ?? state ?? '';
+	}
+}
+
+/** The state of the check that guards a proposal. The set is open, so an unknown value is made readable instead of hidden. */
+function describeGate(value: string): string {
+	switch (value) {
+		case 'observing': return localize('cloudProjects.automations.gate.observing', "Check: watching results");
+		case 'pending': return localize('cloudProjects.automations.gate.pending', "Check: waiting");
+		case 'passed':
+		case 'success':
+		case 'succeeded': return localize('cloudProjects.automations.gate.passed', "Check: passed");
+		case 'failed':
+		case 'failure': return localize('cloudProjects.automations.gate.failed', "Check: failed");
+		case 'skipped': return localize('cloudProjects.automations.gate.skipped', "Check: skipped");
+		case 'cancelled': return localize('cloudProjects.automations.gate.cancelled', "Check: cancelled");
+		case 'timed_out': return localize('cloudProjects.automations.gate.timedOut', "Check: timed out");
+		case 'unavailable': return localize('cloudProjects.automations.gate.unavailable', "Check: unavailable");
+		default: return localize('cloudProjects.automations.gate.other', "Check: {0}", sanitizeCloudProjectsText(value.replace(/[_-]+/g, ' ').toLowerCase(), 40));
 	}
 }
 
@@ -108,6 +129,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		@INotificationService private readonly _notificationService: INotificationService,
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 		@IOpenerService private readonly _openerService: IOpenerService,
+		@IContextMenuService private readonly _contextMenuService: IContextMenuService,
 	) {
 		super();
 
@@ -284,7 +306,7 @@ export class CloudProjectAutomationsView extends Disposable {
 					if (this._model.canAuthor && !readOnly) {
 						const create = this._rowStore.add(new Button(empty, { ...defaultButtonStyles }));
 						create.label = localize('cloudProjects.automations.new', "New Automation");
-						this._buttons.set('new', create);
+						this._buttons.set('emptyNew', create);
 						this._rowStore.add(create.onDidClick(() => void this._openForm(undefined)));
 					}
 				} else {
@@ -331,7 +353,7 @@ export class CloudProjectAutomationsView extends Disposable {
 				? localize('cloudProjects.automations.proposal.create', "New")
 				: localize('cloudProjects.automations.proposal.update', "Change")));
 			if (proposal.gate) {
-				dom.append(line, dom.$('span.automation-badge', undefined, localize('cloudProjects.automations.proposal.gate', "Check: {0}", proposal.gate.outcome ?? proposal.gate.state)));
+				dom.append(line, dom.$('span.automation-badge', undefined, describeGate(proposal.gate.outcome ?? proposal.gate.state)));
 			}
 			const actions = dom.append(line, dom.$('.automation-actions'));
 			const busy = this._model.isBusy(proposal.proposalId);
@@ -429,6 +451,7 @@ export class CloudProjectAutomationsView extends Disposable {
 
 	private _renderAutomations(automations: readonly ICloudProjectAutomation[], executionEnabled: boolean): void {
 		const section = dom.append(this._list, dom.$('section.automations-section'));
+		dom.append(section, dom.$('h2', undefined, localize('cloudProjects.automations.listHeading', "Automations")));
 		const list = dom.append(section, dom.$('ul.automations-items', { role: 'list' }));
 		const readOnly = this._readOnly;
 		const multipleRepositories = new Set(automations.map(automation => automation.repositoryId)).size > 1;
@@ -477,18 +500,13 @@ export class CloudProjectAutomationsView extends Disposable {
 			this._button(actions, automation.enabled ? localize('cloudProjects.automations.disable', "Disable") : localize('cloudProjects.automations.enable', "Enable"), `toggle:${key}`, () => void this._model.setEnabled(automation, !automation.enabled), { disabled: busy || readOnly });
 			if (this._model.canAuthor) {
 				this._button(actions, localize('cloudProjects.automations.edit', "Edit"), `edit:${key}`, () => void this._openForm(automation), { disabled: busy || readOnly });
-				this._button(actions, localize('cloudProjects.automations.delete', "Delete"), `delete:${key}`, () => void this._delete(automation), { disabled: busy || readOnly });
-			}
-			this._button(actions, localize('cloudProjects.automations.runWithInstructions', "Run With Instructions…"), `run-with:${key}`, () => void this._runWithInstructions(automation), { disabled: busy || readOnly || !executionEnabled, secondary: true });
-			if (this._model.canManageCredentials) {
-				this._button(actions, localize('cloudProjects.automations.credentials.open', "Credentials…"), `credentials:${key}`, () => this._openCredentials(automation), { secondary: true });
 			}
 			const insightsOpen = this._expandedInsights.has(key);
-			this._button(actions, insightsOpen ? localize('cloudProjects.automations.hideInsights', "Hide Insights") : localize('cloudProjects.automations.showInsights', "Insights"), `insights:${key}`, () => this._toggleInsights(automation), { secondary: true });
 			const revisionsOpen = this._expandedRevisions.has(key);
-			this._button(actions, revisionsOpen ? localize('cloudProjects.automations.hideRevisions', "Hide Changes") : localize('cloudProjects.automations.showRevisions', "Changes"), `revisions:${key}`, () => this._toggleRevisions(automation), { secondary: true });
 			const expanded = this._expandedHistory.has(key);
 			this._button(actions, expanded ? localize('cloudProjects.automations.hideHistory', "Hide History") : localize('cloudProjects.automations.showHistory', "History"), `history:${key}`, () => this._toggleHistory(automation));
+			const more = this._button(actions, localize('cloudProjects.automations.moreActions', "More Actions"), `more:${key}`, () => this._showMoreActions(more, automation, { busy, executionEnabled, insightsOpen, revisionsOpen }));
+			more.element.setAttribute('aria-haspopup', 'menu');
 			if (expanded) {
 				this._renderHistory(item, automation, history);
 			}
@@ -499,6 +517,27 @@ export class CloudProjectAutomationsView extends Disposable {
 				this._renderRevisions(item, automation);
 			}
 		}
+	}
+
+	private _showMoreActions(anchor: Button, automation: ICloudProjectAutomation, state: { readonly busy: boolean; readonly executionEnabled: boolean; readonly insightsOpen: boolean; readonly revisionsOpen: boolean }): void {
+		const key = getAutomationKey(automation);
+		const readOnly = this._readOnly;
+		const actions: IAction[] = [
+			toAction({ id: 'runWithInstructions', label: localize('cloudProjects.automations.runWithInstructions', "Run With Instructions…"), enabled: !state.busy && !readOnly && state.executionEnabled, run: () => this._runWithInstructions(automation) }),
+			toAction({ id: 'insights', label: state.insightsOpen ? localize('cloudProjects.automations.hideInsights', "Hide Insights") : localize('cloudProjects.automations.showInsights', "Insights"), run: () => this._toggleInsights(automation) }),
+			toAction({ id: 'revisions', label: state.revisionsOpen ? localize('cloudProjects.automations.hideRevisions', "Hide Changes") : localize('cloudProjects.automations.showRevisions', "Changes"), run: () => this._toggleRevisions(automation) }),
+		];
+		if (this._model.canManageCredentials) {
+			actions.push(toAction({ id: 'credentials', label: localize('cloudProjects.automations.credentials.open', "Credentials…"), run: () => this._openCredentials(automation) }));
+		}
+		if (this._model.canAuthor) {
+			actions.push(new Separator(), toAction({ id: 'delete', label: localize('cloudProjects.automations.delete', "Delete"), enabled: !state.busy && !readOnly, run: () => this._delete(automation) }));
+		}
+		this._contextMenuService.showContextMenu({
+			getAnchor: () => anchor.element,
+			getActions: () => actions,
+			onHide: () => this._buttons.get(`more:${key}`)?.focus(),
+		});
 	}
 
 	private _toggleInsights(automation: ICloudProjectAutomation): void {
