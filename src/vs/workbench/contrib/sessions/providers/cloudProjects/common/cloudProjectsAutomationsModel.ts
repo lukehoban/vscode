@@ -27,6 +27,7 @@ import {
 	ICloudProjectAutomationProposal,
 	ICloudProjectAutomationProposalDetail,
 	ICloudProjectAutomationRun,
+	ICloudProjectAutomationRunOutput,
 	ICloudProjectAutomationModelOption,
 	ICloudProjectTriggerCatalogEntry,
 	ICloudProjectTriggerValidation,
@@ -345,6 +346,16 @@ export type CloudProjectAutomationHistoryState =
 	| { readonly kind: 'error'; readonly message: string }
 	| { readonly kind: 'ready'; readonly runs: readonly ICloudProjectAutomationRun[]; readonly exhausted: boolean; readonly details: ICloudProjectAutomationDetails | undefined };
 
+/** After a menu closes, the focus goes back to its button unless an action ran and the focus is somewhere it moved to. */
+export function shouldRestoreFocusAfterMenu(actionRan: boolean, focusIsLost: boolean): boolean {
+	return !actionRan || focusIsLost;
+}
+
+export type CloudProjectAutomationRunOutputsState =
+	| { readonly kind: 'loading' }
+	| { readonly kind: 'error'; readonly message: string }
+	| { readonly kind: 'ready'; readonly outputs: readonly ICloudProjectAutomationRunOutput[]; readonly truncated: boolean };
+
 export type CloudProjectAutomationInsightsState =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'error'; readonly message: string }
@@ -397,6 +408,7 @@ export class CloudProjectAutomationsModel extends Disposable {
 	private _state: CloudProjectAutomationsState = { kind: 'loading' };
 	private _generation = 0;
 	private readonly _history = new Map<string, CloudProjectAutomationHistoryState>();
+	private readonly _runOutputs = new Map<string, CloudProjectAutomationRunOutputsState>();
 	private readonly _insights = new Map<string, CloudProjectAutomationInsightsState>();
 	private readonly _credentials = new Map<string, CloudProjectAutomationCredentialsState>();
 	private readonly _revisions = new Map<string, CloudProjectAutomationRevisionsState>();
@@ -455,6 +467,34 @@ export class CloudProjectAutomationsModel extends Disposable {
 
 	getHistory(automation: ICloudProjectAutomation): CloudProjectAutomationHistoryState | undefined {
 		return this._history.get(getAutomationKey(automation));
+	}
+
+	getRunOutputs(run: ICloudProjectAutomationRun): CloudProjectAutomationRunOutputsState | undefined {
+		return this._runOutputs.get(run.runId);
+	}
+
+	/** Whether the runs of this service have outputs that can be read. */
+	get canReadRunOutputs(): boolean {
+		return !!this._provider.getRunOutputs;
+	}
+
+	/** Reads the outputs of one run. Called when the run is expanded, never for the whole history. */
+	async loadRunOutputs(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<void> {
+		if (!this._provider.getRunOutputs) {
+			return;
+		}
+		this._runOutputs.set(run.runId, { kind: 'loading' });
+		this._onDidChange.fire();
+		let next: CloudProjectAutomationRunOutputsState;
+		try {
+			next = { kind: 'ready', ...await this._provider.getRunOutputs(automation, run) };
+		} catch (error) {
+			next = { kind: 'error', message: errorMessage(error) };
+		}
+		if (!this._store.isDisposed) {
+			this._runOutputs.set(run.runId, next);
+			this._onDidChange.fire();
+		}
 	}
 
 	getProposalDetail(proposal: ICloudProjectAutomationProposal): CloudProjectAutomationProposalDetailState | undefined {

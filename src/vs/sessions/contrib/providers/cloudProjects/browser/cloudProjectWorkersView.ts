@@ -7,12 +7,13 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
+import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { ICloudProjectSessionSummary } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsWriteOutcome } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsViewModelBase.js';
 import { CloudProjectsWorkersModel, CloudProjectsWorkersView } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersModel.js';
-import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
+import { describeCloudProjectsArchiveFinishedResult, describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { appendButton, captureFocus, describeWriteOutcome, relativeTime, restoreFocus, singleLine } from './cloudProjectInboxWorkersUtils.js';
 
 type WorkerEdit = { readonly sessionId: string; readonly mode: 'message' | 'rename' };
@@ -32,11 +33,15 @@ export class CloudProjectWorkersView extends Disposable {
 	private _renderedSignature: string | undefined;
 	private _pendingFocus: string | undefined;
 	private _edit: WorkerEdit | undefined;
+	private _headerActions: HTMLElement | undefined;
+	private _archiveMessage: string | undefined;
+	private _archiving = false;
 
 	constructor(
 		container: HTMLElement,
 		private readonly _project: ICloudProject,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
+		@IDialogService private readonly _dialogService: IDialogService,
 	) {
 		super();
 		const root = this._root = dom.append(container, dom.$('.cloud-project-workers'));
@@ -52,7 +57,7 @@ export class CloudProjectWorkersView extends Disposable {
 			return;
 		}
 		this._model = this._register(new CloudProjectsWorkersModel(this._cloudProjectsService.data, coordinatorSessionId));
-		appendButton(dom.append(header, dom.$('.cp-header-actions')), this._register(new DisposableStore()), localize('cloudProjects.workers.refresh', "Refresh"), () => void this._model?.refresh(), { key: 'refresh' });
+		this._headerActions = dom.append(header, dom.$('.cp-header-actions'));
 		this._register(this._model.onDidChange(() => this._render()));
 		this._render();
 		void this._model.refresh();
@@ -69,7 +74,7 @@ export class CloudProjectWorkersView extends Disposable {
 		}
 		const signature = JSON.stringify([
 			model.view, model.workers, model.loadError, model.loading, this._edit,
-			[...this._busy], [...this._messages], [...this._collapsed],
+			[...this._busy], [...this._messages], [...this._collapsed], this._archiveMessage, this._archiving,
 		]);
 		if (signature === this._renderedSignature) {
 			return;
@@ -77,6 +82,7 @@ export class CloudProjectWorkersView extends Disposable {
 		this._renderedSignature = signature;
 		const focus = captureFocus(this._root);
 		this._rowStore.clear();
+		this._renderHeaderActions(model);
 		dom.clearNode(this._tabs);
 		dom.clearNode(this._content);
 		for (const view of ['active', 'archived'] as const) {
@@ -87,15 +93,19 @@ export class CloudProjectWorkersView extends Disposable {
 			if (view === model.view) {
 				this._content.setAttribute('aria-label', label);
 			}
-			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => { this._pendingFocus = `tab:${view}`; void model.setView(view); }));
+			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => { this._pendingFocus = `tab:${view}`; this._archiveMessage = undefined; void model.setView(view); }));
 			this._rowStore.add(dom.addDisposableListener(tab, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
 				if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 					event.preventDefault();
 					const next = view === 'active' ? 'archived' : 'active';
 					this._pendingFocus = `tab:${next}`;
+					this._archiveMessage = undefined;
 					void model.setView(next);
 				}
 			}));
+		}
+		if (this._archiveMessage) {
+			dom.append(this._content, dom.$('.cp-message', { role: 'status' }, this._archiveMessage));
 		}
 		if (model.loadError) {
 			dom.append(this._content, dom.$('.cp-message.error', { role: 'alert' }, localize('cloudProjects.workers.loadError', "Couldn't load the workers: {0}", singleLine(model.loadError))));
@@ -127,6 +137,48 @@ export class CloudProjectWorkersView extends Disposable {
 		}
 		restoreFocus(this._root, this._pendingFocus ? { key: this._pendingFocus, selectionStart: null, selectionEnd: null } : focus);
 		this._pendingFocus = undefined;
+	}
+
+	private _renderHeaderActions(model: CloudProjectsWorkersModel): void {
+		const actions = this._headerActions;
+		if (!actions) {
+			return;
+		}
+		dom.clearNode(actions);
+		const finished = model.getFinishedWorkers().length;
+		if (model.view === 'active' && finished > 0) {
+			appendButton(actions, this._rowStore, localize('cloudProjects.workers.archiveFinished', "Archive All Finished"), () => void this._archiveFinished(), { disabled: this._archiving, ariaLabel: localize('cloudProjects.workers.archiveFinishedLabel', "Archive All Finished ({0})", finished), key: 'archiveFinished' });
+		}
+		appendButton(actions, this._rowStore, localize('cloudProjects.workers.refresh', "Refresh"), () => { this._archiveMessage = undefined; void model.refresh(); }, { key: 'refresh' });
+	}
+
+	/** Confirms with the count, then archives only workers that are still finished; running and waiting ones are never touched. */
+	private async _archiveFinished(): Promise<void> {
+		const model = this._model;
+		const workers = model?.getFinishedWorkers() ?? [];
+		if (!model || this._archiving || workers.length === 0) {
+			return;
+		}
+		const { confirmed } = await this._dialogService.confirm({
+			message: workers.length === 1
+				? localize('cloudProjects.workers.archiveFinished.confirmOne', "Archive 1 finished worker?")
+				: localize('cloudProjects.workers.archiveFinished.confirm', "Archive {0} finished workers?", workers.length),
+			detail: localize('cloudProjects.workers.archiveFinished.detail', "Finished or idle workers are archived. Workers that are running or waiting for input, and workers with a descendant that is not finished, are left alone. You can unarchive them later."),
+			primaryButton: localize({ key: 'cloudProjects.workers.archiveFinished.button', comment: ['&& denotes a mnemonic'] }, "&&Archive"),
+		});
+		if (!confirmed) {
+			return;
+		}
+		this._archiving = true;
+		this._archiveMessage = undefined;
+		this._render();
+		try {
+			this._archiveMessage = describeCloudProjectsArchiveFinishedResult(await model.archiveFinished(workers.map(worker => worker.sessionId)));
+			status(this._archiveMessage);
+		} finally {
+			this._archiving = false;
+			this._render();
+		}
 	}
 
 	private _renderList(parent: HTMLElement, workers: readonly ICloudProjectSessionSummary[]): void {

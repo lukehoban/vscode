@@ -34,6 +34,7 @@ import {
 	parseCloudProjectAutomationModels,
 	parseCloudProjectTriggerCatalog,
 	ICloudProjectAutomationRun,
+	ICloudProjectAutomationRunOutput,
 	ICloudProjectAutomationRunsPage,
 	ICloudProjectAutomationStopResult,
 	normalizeProposalChange,
@@ -41,6 +42,7 @@ import {
 	parseCloudProjectAutomationDetails,
 	parseCloudProjectAutomationProposal,
 	parseCloudProjectAutomationRun,
+	parseCloudProjectAutomationRunOutputs,
 	parseCloudProjectAutomationStopResult,
 	parseCloudProjectAutomationValue,
 } from './cloudProjectsAutomationsTypes.js';
@@ -79,6 +81,8 @@ export interface ICloudProjectAutomationsProvider {
 	/** The history of changes, newest first, a page at a time. */
 	listRevisions(automation: ICloudProjectAutomation, cursor?: string): Promise<ICloudProjectAutomationRevisionsPage>;
 	getRevision(automation: ICloudProjectAutomation, revisionId: string): Promise<ICloudProjectAutomationRevision>;
+	/** What a run produced. Read only when a person expands the run. */
+	getRunOutputs?(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<{ readonly outputs: readonly ICloudProjectAutomationRunOutput[]; readonly truncated: boolean }>;
 	stopRun(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun, commandId: string): Promise<ICloudProjectAutomationStopResult>;
 	listProposals(projectId: string): Promise<ICloudProjectAutomationProposalList>;
 	getProposal(proposal: ICloudProjectAutomationProposal): Promise<ICloudProjectAutomationProposalDetail>;
@@ -328,6 +332,14 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 			expectedRevisionId: automation.revisionId || undefined,
 			expectedGeneration: automation.revisionId ? automation.generation : undefined,
 		}, { idField: 'requestId' });
+	}
+
+	async getRunOutputs(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun): Promise<{ readonly outputs: readonly ICloudProjectAutomationRunOutput[]; readonly truncated: boolean }> {
+		const parsed = parseCloudProjectAutomationRunOutputs(await this._api.get<unknown>(cloudProjectsPaths.automationRunOutputs(automation.repositoryId, run.runId)));
+		if (!parsed) {
+			throw new CloudProjectsApiError('The outputs could not be read.', 'invalid_response', 200, false);
+		}
+		return parsed;
 	}
 
 	async stopRun(automation: ICloudProjectAutomation, run: ICloudProjectAutomationRun, commandId: string): Promise<ICloudProjectAutomationStopResult> {
