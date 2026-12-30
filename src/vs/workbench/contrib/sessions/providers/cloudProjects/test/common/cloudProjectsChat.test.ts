@@ -22,6 +22,7 @@ import {
 	isCloudProjectModelPickable,
 	parseCloudProjectModelConfig,
 	parseCloudProjectModelSelection,
+	mayCloudProjectsSendHaveBeenDelivered,
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
 } from '../../common/cloudProjectsChat.js';
@@ -39,6 +40,15 @@ function snapshot(status: string, extra: Partial<ICloudProjectChatSnapshot> = {}
 suite('Cloud Projects chat', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('only a definite refusal may put the draft back in the input', () => {
+		assert.deepStrictEqual({
+			unknown: mayCloudProjectsSendHaveBeenDelivered({ kind: 'unknownOutcome' }),
+			notReady: mayCloudProjectsSendHaveBeenDelivered({ kind: 'sessionNotReady' }),
+			refused: mayCloudProjectsSendHaveBeenDelivered({ kind: 'rejected', code: 'queue_full', message: 'x' }),
+			archived: mayCloudProjectsSendHaveBeenDelivered({ kind: 'archived' }),
+		}, { unknown: true, notReady: true, refused: false, archived: false });
+	});
 
 	test('derives the state the chat presents', () => {
 		const derive = (input: Parameters<typeof deriveCloudProjectsChatState>[0]) => deriveCloudProjectsChatState(input).kind;

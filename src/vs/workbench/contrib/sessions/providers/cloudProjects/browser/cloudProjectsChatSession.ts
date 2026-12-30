@@ -48,6 +48,7 @@ import {
 	mergeCloudProjectMessages,
 	validateCloudProjectsAttachments,
 	CLOUD_PROJECTS_MAX_ATTACHMENTS,
+	mayCloudProjectsSendHaveBeenDelivered,
 } from '../common/cloudProjectsChat.js';
 import {
 	createCloudProjectsHistory,
@@ -58,8 +59,9 @@ import {
 } from '../common/cloudProjectsChatHistory.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
 
-/** Reads come every 3 seconds while a turn runs and every 4 seconds otherwise, backing off to 120 seconds when they fail. */
+/** The effective autonomy is read again at most this often while a refusal notice is shown. */
 const autonomyReadIntervalMs = 60_000;
+/** Reads come every 3 seconds while a turn runs and every 4 seconds otherwise, backing off to 120 seconds when they fail. */
 const activePollIntervalMs = 3000;
 const idlePollIntervalMs = 4000;
 const maxPollIntervalMs = 120_000;
@@ -87,11 +89,11 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly outbox: CloudProjectsOutbox;
 	/** Called when the service replaced the coordinator, so the project should be read again for the new one. */
 	readonly onCoordinatorReplaced?: () => void;
-	/** Opens the project's settings, where its autonomy can be raised. */
 	/** Puts a refused request's text and images back in the chat input. */
 	readonly restoreDraft?: (request: IChatAgentRequest) => void;
 	/** Reads the project's effective autonomy; `undefined` when it can't be read. */
 	readonly readEffectiveAutonomy?: () => Promise<string | undefined>;
+	/** Opens the project's settings, where its autonomy can be raised. */
 	readonly openProjectSettings?: () => Promise<void>;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
 	/** Says why the project of an unavailable conversation is gone, or `undefined` when that isn't known. A failed read must answer `undefined`. */
@@ -228,7 +230,6 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	private _pollFailures = 0;
 	private _retryAfterMs: number | undefined;
-	private _lastSendMayHaveBeenSent = false;
 	private readonly _refusalAutonomy = new CloudProjectsRefusalAutonomy();
 	private _refusalKey: string | undefined;
 	private _autonomyReadAt = 0;
@@ -650,18 +651,18 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	 * reported honestly: stored is not delivered, and an unknown outcome is said so.
 	 */
 	async send(request: IChatAgentRequest, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<IChatAgentResult> {
-		const result = await this._send(request, progress, token);
+		const { result, mayHaveBeenSent } = await this._send(request, progress, token);
 		// A refused message goes back to the input with its images; one whose outcome is unknown does not, as it may have been sent.
-		if (result.errorDetails && !this._getConfirmationAnswer(request) && !this._lastSendMayHaveBeenSent) {
+		if (result.errorDetails && !mayHaveBeenSent && !this._getConfirmationAnswer(request)) {
 			this._options.restoreDraft?.(request);
 		}
 		return result;
 	}
 
-	private async _send(request: IChatAgentRequest, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<IChatAgentResult> {
-		this._lastSendMayHaveBeenSent = false;
+	/** The result of one send, with whether that send's command may have reached the service. */
+	private async _send(request: IChatAgentRequest, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<{ readonly result: IChatAgentResult; readonly mayHaveBeenSent: boolean }> {
 		if (!canSendInCloudProjectsChatState(this._state)) {
-			return { errorDetails: { message: this._describeState()?.message ?? localize('cloudProjects.chat.cannotSend', "This conversation can't receive messages right now."), isExpectedError: true } };
+			return { result: { errorDetails: { message: this._describeState()?.message ?? localize('cloudProjects.chat.cannotSend', "This conversation can't receive messages right now."), isExpectedError: true } }, mayHaveBeenSent: false };
 		}
 
 		const response = this._getConfirmationAnswer(request);
@@ -670,7 +671,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		if (response?.kind === 'permission') {
 			const pending = this._snapshot?.pendingPermission;
 			if (response.approved && pending?.id === response.requestId && pending.descriptionShortened) {
-				return { errorDetails: { message: localize('cloudProjects.chat.permissionShortenedRefusal', "This request was shortened, so it can't be allowed here. You can still deny it."), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.permissionShortenedRefusal', "This request was shortened, so it can't be allowed here. You can still deny it."), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			kind = CloudProjectsCommandKind.Permission;
 			payload = { requestId: response.requestId, approved: response.approved };
@@ -681,20 +682,20 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			const input = this._state.input;
 			const answer = request.message.trim();
 			if (!answer) {
-				return { errorDetails: { message: localize('cloudProjects.chat.typeAnAnswer', "Type your answer, or decline the question."), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.typeAnAnswer', "Type your answer, or decline the question."), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			if (!input.allowFreeform && !input.choices.includes(answer)) {
-				return { errorDetails: { message: localize('cloudProjects.chat.chooseAnAnswer', "Reply with one of the choices: {0}", input.choices.join(', ')), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.chooseAnAnswer', "Reply with one of the choices: {0}", input.choices.join(', ')), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			kind = CloudProjectsCommandKind.Input;
 			payload = { requestId: input.id, answer };
 		} else {
 			if (isCloudProjectsMessageTooLong(request.message)) {
-				return { errorDetails: { message: localize('cloudProjects.chat.messageTooLong', "A message can be at most {0} KiB of text.", CLOUD_PROJECTS_MAX_MESSAGE_BYTES / 1024), isExpectedError: true } };
+				return { result: { errorDetails: { message: localize('cloudProjects.chat.messageTooLong', "A message can be at most {0} KiB of text.", CLOUD_PROJECTS_MAX_MESSAGE_BYTES / 1024), isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			const attachments = await this._uploadAttachments(request);
 			if (typeof attachments === 'string') {
-				return { errorDetails: { message: attachments, isExpectedError: true } };
+				return { result: { errorDetails: { message: attachments, isExpectedError: true } }, mayHaveBeenSent: false };
 			}
 			kind = CloudProjectsCommandKind.Send;
 			payload = { text: request.message, attachments: attachments.map(id => ({ id })) };
@@ -704,14 +705,13 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		const entry = await this._options.outbox.submit(this._options.sessionId, kind, payload);
 		if (entry.failure) {
 			// Only a definite refusal is taken back; anything else stays in the outbox, which retries or reports it.
-			if (entry.failure.kind === 'unknownOutcome' || entry.failure.kind === 'sessionNotReady') {
-				this._lastSendMayHaveBeenSent = true;
-			} else {
+			const mayHaveBeenSent = mayCloudProjectsSendHaveBeenDelivered(entry.failure);
+			if (!mayHaveBeenSent) {
 				this._options.outbox.discard(entry.commandId);
 			}
-			return { errorDetails: { message: describeFailure(entry.failure), isExpectedError: true } };
+			return { result: { errorDetails: { message: describeFailure(entry.failure), isExpectedError: true } }, mayHaveBeenSent };
 		}
-		return this._follow(baseline, progress, token);
+		return { result: await this._follow(baseline, progress, token), mayHaveBeenSent: false };
 	}
 
 	private _getConfirmationAnswer(request: IChatAgentRequest): { kind: 'permission'; requestId: string; approved: boolean } | { kind: 'decline'; requestId: string } | undefined {
