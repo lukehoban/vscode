@@ -37,6 +37,8 @@ import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsCha
 import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { buildCloudProjectModelPicker, CLOUD_PROJECTS_EFFORT_OPTION_GROUP_ID as EFFORT_OPTION_GROUP_ID, CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID as MODEL_OPTION_GROUP_ID, getCloudProjectModelChangeBlock } from '../common/cloudProjectsModelPicker.js';
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
+import { CloudProjectsSharedRead } from '../common/cloudProjectsChatPolling.js';
+import { createCloudProjectsTabVisibility } from './cloudProjectsChatTabVisibility.js';
 import { CloudProjectsNeedsYou } from '../common/cloudProjectsNeedsYou.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from './cloudProjectsChatSession.js';
@@ -60,6 +62,8 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 	/** The model each open conversation last accepted, to restore the picker when a change is refused. */
 	private readonly _acceptedModels = new ResourceMap<string>();
 	private _isRevertingModel = false;
+	// One Inbox read serves every open conversation, whatever its project.
+	private readonly _inboxSummary = new CloudProjectsSharedRead(() => this._cloudProjectsService.data.getInboxSummary(), 15_000);
 
 	constructor(
 		@IConfigurationService private readonly _configurationService: IConfigurationService,
@@ -176,7 +180,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 							if (!project) {
 								throw new Error('The project is not known.');
 							}
-							return (await this._cloudProjectsService.data.getInboxSummary()).projects.find(entry => entry.projectId === project.projectId)?.open ?? 0;
+							return (await this._inboxSummary.read()).projects.find(entry => entry.projectId === project.projectId)?.open ?? 0;
 						},
 						() => {
 							const project = this._findProject(sessionId);
@@ -185,6 +189,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 							}
 						}),
 					logService: this._logService,
+					tabVisibility: createCloudProjectsTabVisibility(this._chatWidgetService, sessionResource),
 				});
 				this._sessions.set(sessionResource, session);
 				session.onWillDispose(() => {

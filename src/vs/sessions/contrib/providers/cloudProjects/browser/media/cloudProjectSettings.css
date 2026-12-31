@@ -39,10 +39,27 @@
 
 .cloud-project-settings .row.toggle {
 	margin: 4px 0 8px;
+	gap: 4px;
+}
+
+.cloud-project-settings .row.toggle .monaco-custom-toggle {
+	margin: 0;
+}
+
+.cloud-project-settings .responsibilities li .name {
+	flex: 1;
+}
+
+.cloud-project-settings .responsibilities li .value {
+	font-weight: 600;
+	text-align: right;
 }
 
 .cloud-project-settings .select .monaco-select-box {
-	padding: 2px 8px;
+	padding: 2px 24px 2px 8px;
+	text-overflow: ellipsis;
+	box-sizing: border-box;
+	max-width: 100%;
 }
 
 .cloud-project-settings .cloud-project-settings-page {
@@ -123,6 +140,7 @@
 
 .cloud-project-settings .row .select {
 	min-width: 160px;
+	max-width: 60%;
 }
 
 .cloud-project-settings .monaco-button {
@@ -132,9 +150,13 @@
 	align-items: center;
 	justify-content: center;
 	gap: 4px;
+	line-height: 18px;
+}
+
+/* Text buttons use the UI font; the icon inside a label keeps its own codicon font. */
+.cloud-project-settings .monaco-button:not(.codicon) {
 	font-family: inherit;
 	font-size: inherit;
-	line-height: 18px;
 }
 
 .cloud-project-settings .section .monaco-inputbox {

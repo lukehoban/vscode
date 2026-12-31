@@ -29,7 +29,7 @@ import {
 	parseCloudProjectOutputsPage,
 } from '../../common/cloudProjectsOverviewTypes.js';
 import { getCloudProjectOpenPullRequests } from '../../common/cloudProjectsNeedsAttention.js';
-import { shouldOpenCloudProjectsTreeElement } from '../../common/cloudProjectsModel.js';
+import { shouldOpenCloudProjectsTreeElement, shouldSwallowCloudProjectsBackdropPress } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsListStatus } from '../../common/cloudProjectsPagedModel.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
 
@@ -212,6 +212,14 @@ suite('Cloud Projects overview and library', () => {
 				{ label: 'Improve navigation', title: 'Improve navigation', repository: 'octo/aster', number: 42 },
 				{ label: 'Pull request #43', title: undefined, repository: 'octo/aster', number: 43 },
 			]);
+		});
+
+		test('a press on the modal backdrop right after a section opened is swallowed, later or elsewhere it is not', () => {
+			assert.deepStrictEqual([
+				shouldSwallowCloudProjectsBackdropPress(true, 150),
+				shouldSwallowCloudProjectsBackdropPress(true, 5000),
+				shouldSwallowCloudProjectsBackdropPress(false, 150),
+			], [true, false, false]);
 		});
 
 		test('versions compare by etag ignoring quotes and weak markers', () => {

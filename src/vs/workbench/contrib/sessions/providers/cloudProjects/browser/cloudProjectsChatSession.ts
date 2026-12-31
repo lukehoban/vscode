@@ -58,6 +58,8 @@ import {
 	isCloudProjectsPermissionConfirmationData,
 	isCloudProjectsQuestionConfirmationData,
 } from '../common/cloudProjectsChatHistory.js';
+import type { ICloudProjectsTabVisibility } from './cloudProjectsChatTabVisibility.js';
+import { CloudProjectsMessageRestorer, getCloudProjectsPollDelay } from '../common/cloudProjectsChatPolling.js';
 import { CloudProjectsNeedsYou } from '../common/cloudProjectsNeedsYou.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
 
@@ -112,6 +114,8 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly logService: ILogService;
 	/** How often to read while a turn runs and while idle; a conversation with its own cadence sets both. */
 	readonly pollIntervalsMs?: { readonly active: number; readonly idle: number };
+	/** Whether this conversation's tab is showing. Without it the conversation counts as visible. */
+	readonly tabVisibility?: ICloudProjectsTabVisibility;
 }
 
 function describeImageProblem(problem: CloudProjectsImageProblem): string {
@@ -256,7 +260,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _autoLoadedPages = 0;
 	private _predecessor: string | undefined;
 	private readonly _visitedPredecessors = new Set<string>();
-	private readonly _restoredMessages = new Map<string, ICloudProjectMessage>();
+	private readonly _restorer = new CloudProjectsMessageRestorer(message => this._options.backend.restoreMessage(this._options.sessionId, message), Date.now, error => this._options.logService.warn(`[CloudProjects] Could not restore a shortened message of ${this._options.sessionId}`, error));
 	private _streamingSends = 0;
 	private _refreshing: Promise<void> | undefined;
 	private _isDisposed = false;
@@ -276,11 +280,28 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		super();
 		// Polling stops while the window is hidden and picks up again, with a read, when it is shown.
 		this._register(addDisposableListener(mainWindow.document, 'visibilitychange', () => {
-			if (!mainWindow.document.hidden) {
+			if (!mainWindow.document.hidden && this._isTabVisible()) {
 				void this._refresh();
 			}
 		}));
-		this._register(addDisposableListener(mainWindow, 'focus', () => void this._refresh()));
+		// A hidden conversation has nothing to show, so it reads again when its tab is shown instead.
+		this._register(addDisposableListener(mainWindow, 'focus', () => {
+			if (this._isTabVisible()) {
+				void this._refresh();
+			}
+		}));
+		if (this._options.tabVisibility) {
+			this._register(this._options.tabVisibility);
+			this._register(this._options.tabVisibility.onDidChange(() => {
+				if (this._isTabVisible()) {
+					// A slow timer of a hidden chat must not hold up the normal cadence.
+					this._poller.cancel();
+					void this._refresh();
+				} else if (!this._isWorking()) {
+					this._poller.cancel();
+				}
+			}));
+		}
 		this._register(toDisposable(() => this._poller.cancel()));
 		if (this._options.needsYou) {
 			this._register(this._options.needsYou);
@@ -373,7 +394,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _resetHistory(): void {
 		this._older = [];
 		this._autoLoadedPages = 0;
-		this._restoredMessages.clear();
+		this._restorer.clear();
 		this._visitedPredecessors.clear();
 		this._before = undefined;
 		this._historyInfo = undefined;
@@ -399,26 +420,11 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	/** Shortened messages are rebuilt from verified slices; one that fails keeps its shortened text. */
 	private async _restoreMessages(messages: readonly ICloudProjectMessage[]): Promise<readonly ICloudProjectMessage[]> {
-		return Promise.all(messages.map(async message => {
-			if (!message.content) {
-				return message;
-			}
-			const key = `${message.id}:${message.content.digest}`;
-			const cached = this._restoredMessages.get(key);
-			if (cached) {
-				return cached;
-			}
-			try {
-				const restored = await this._options.backend.restoreMessage(this._options.sessionId, message);
-				if (restored) {
-					this._restoredMessages.set(key, restored);
-					return restored;
-				}
-			} catch (error) {
-				this._options.logService.warn(`[CloudProjects] Could not restore message ${message.id}`, error);
-			}
-			return { ...message, text: `${message.text}\n\n${localize('cloudProjects.chat.messageShortened', "_This message is shortened because its full text could not be loaded._")}` };
-		}));
+		return Promise.all(messages.map(async message => await this._restorer.restore(message) ?? this._shortened(message)));
+	}
+
+	private _shortened(message: ICloudProjectMessage): ICloudProjectMessage {
+		return { ...message, text: `${message.text}\n\n${localize('cloudProjects.chat.messageShortened', "_This message is shortened because its full text could not be loaded._")}` };
 	}
 
 	private async _loadOlder(): Promise<void> {
@@ -698,18 +704,32 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		await this._refresh();
 	}
 
+	private _isTabVisible(): boolean {
+		return this._options.tabVisibility?.isVisible() ?? true;
+	}
+
+	private _isWorking(): boolean {
+		return this._state.kind === 'working' || this._streamingSends > 0;
+	}
+
 	private _ensurePolling(): void {
-		if (this._isDisposed || this._poller.isScheduled() || mainWindow.document.hidden) {
+		if (this._isDisposed || this._poller.isScheduled()) {
 			return;
 		}
-		const isWorking = this._state.kind === 'working' || this._streamingSends > 0;
-		if (!isWorking && !mainWindow.document.hasFocus()) {
-			// An idle conversation in an unfocused window has nothing to catch up on until the window is focused again.
-			return;
+		const delay = getCloudProjectsPollDelay({
+			isWorking: this._isWorking(),
+			windowHidden: mainWindow.document.hidden,
+			windowFocused: mainWindow.document.hasFocus(),
+			tabVisible: this._isTabVisible(),
+			activeIntervalMs: this._options.pollIntervalsMs?.active ?? activePollIntervalMs,
+			idleIntervalMs: this._options.pollIntervalsMs?.idle ?? idlePollIntervalMs,
+			maxIntervalMs: maxPollIntervalMs,
+			failures: this._pollFailures,
+			retryAfterMs: this._retryAfterMs,
+		});
+		if (delay !== undefined) {
+			this._poller.schedule(delay);
 		}
-		const base = isWorking ? this._options.pollIntervalsMs?.active ?? activePollIntervalMs : this._options.pollIntervalsMs?.idle ?? idlePollIntervalMs;
-		const backedOff = Math.min(base * 2 ** Math.min(this._pollFailures, 10), maxPollIntervalMs);
-		this._poller.schedule(Math.max(backedOff, this._retryAfterMs ?? 0));
 	}
 
 	/**

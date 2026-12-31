@@ -74,6 +74,11 @@ export function isCustomCloudProjectAutonomy(level: string | undefined, factory:
 	return level !== undefined && factory !== undefined && getCloudProjectPairedFactoryAutonomy(level) !== factory;
 }
 
+/** Says in words what a level and automation-change pair that no level describes allows. */
+export function describeCustomCloudProjectAutonomy(level: string, factory: string): string {
+	return localize('cloudProjects.autonomy.custom', "Custom: {0} level, {1} for automation changes", getCloudProjectAutonomyLabel(level), getCloudProjectFactoryAutonomyLabel(factory));
+}
+
 export interface ICloudProjectResponsibility {
 	readonly label: string;
 	readonly value: string;

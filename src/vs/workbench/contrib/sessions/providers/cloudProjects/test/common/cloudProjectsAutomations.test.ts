@@ -92,9 +92,10 @@ suite('Cloud Projects automations', () => {
 		const [automation] = (await mock.listAutomations(['981234'])).automations;
 		assert.deepStrictEqual({
 			text: describeCloudProjectCron('0 9 * * 1').endsWith('(UTC)'),
+			strayFullStop: describeCloudProjectCron('0 9 * * 1').includes('.'),
 			invalid: describeCloudProjectCron('nonsense'),
 			lastRun: automation.lastRun?.createdAt,
-		}, { text: true, invalid: 'nonsense', lastRun: '2031-05-12T09:00:00.000Z' });
+		}, { text: true, strayFullStop: false, invalid: 'nonsense', lastRun: '2031-05-12T09:00:00.000Z' });
 	});
 
 	test('lists are compared item by item', () => {

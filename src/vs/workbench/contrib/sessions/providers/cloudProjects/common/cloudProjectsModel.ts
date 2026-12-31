@@ -244,3 +244,14 @@ export class CloudProjectsModel extends Disposable {
 export function shouldOpenCloudProjectsTreeElement(elementType: string, eventType: string | undefined): boolean {
 	return !(eventType === 'dblclick' && (elementType === 'section' || elementType === 'inbox'));
 }
+
+/** How long after a section opened from a click a press on the modal's backdrop is taken for the tail of a double-click. */
+export const CLOUD_PROJECTS_DOUBLE_CLICK_GUARD_MS = 600;
+
+/**
+ * Whether a press is the second click of a double-click on a tree row. The section opens in a modal editor on the first click and
+ * its backdrop covers the tree, so the second press lands on the backdrop, which closes the modal again.
+ */
+export function shouldSwallowCloudProjectsBackdropPress(onBackdrop: boolean, elapsedMs: number): boolean {
+	return onBackdrop && elapsedMs >= 0 && elapsedMs < CLOUD_PROJECTS_DOUBLE_CLICK_GUARD_MS;
+}

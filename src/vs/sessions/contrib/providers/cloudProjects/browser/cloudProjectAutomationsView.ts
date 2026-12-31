@@ -16,6 +16,7 @@ import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.j
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { defaultButtonStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
+import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
@@ -35,7 +36,9 @@ import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProject
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
+import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
+import { relativeTime } from './cloudProjectViewUtils.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
 
 /** What started a run, in plain words. A value this client does not know is shown as the service sent it. */
@@ -126,6 +129,9 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _list: HTMLElement;
 	private readonly _formContainer: HTMLElement;
 	private readonly _newButton: Button | undefined;
+	private readonly _templateButton: Button | undefined;
+	/** Identifiers of template requests that were not confirmed, so adding again sends the same request. */
+	private readonly _templateCommandIds = new CloudProjectTemplateCommandIds();
 	private readonly _rowStore = this._register(new DisposableStore());
 	private readonly _form = this._register(new MutableDisposable<CloudProjectAutomationForm>());
 	private readonly _credentialsPanel = this._register(new MutableDisposable<CloudProjectAutomationCredentialsPanel>());
@@ -150,6 +156,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		@IOpenerService private readonly _openerService: IOpenerService,
 		@IContextMenuService private readonly _contextMenuService: IContextMenuService,
 		@IDefaultAccountService private readonly _defaultAccountService: IDefaultAccountService,
+		@IQuickInputService private readonly _quickInputService: IQuickInputService,
 	) {
 		super();
 
@@ -174,6 +181,11 @@ export class CloudProjectAutomationsView extends Disposable {
 			this._newButton = this._register(new Button(headerActions, { ...defaultButtonStyles }));
 			this._newButton.label = localize('cloudProjects.automations.new', "New Automation");
 			this._register(this._newButton.onDidClick(() => void this._openForm(undefined)));
+		}
+		if (this._cloudProjectsService.automations.templates) {
+			this._templateButton = this._register(new Button(headerActions, { ...defaultButtonStyles, secondary: true }));
+			this._templateButton.label = localize('cloudProjects.templates.add', "Add from Template");
+			this._register(this._templateButton.onDidClick(() => void this._addFromTemplate()));
 		}
 		const refresh = this._register(new Button(headerActions, { ...defaultButtonStyles, secondary: true }));
 		refresh.label = localize('cloudProjects.automations.refresh', "Refresh");
@@ -257,6 +269,92 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._render();
 	}
 
+	/** Chooses a template and the repositories, confirms, then applies it. Nothing is sent before the confirmation. */
+	private async _addFromTemplate(): Promise<void> {
+		const provider = this._cloudProjectsService.automations.templates;
+		if (!provider || this._readOnly) {
+			return;
+		}
+		const trigger = this._templateButton ?? this._buttons.get('emptyTemplate');
+		try {
+			let templates: readonly ICloudProjectTemplate[];
+			try {
+				templates = await provider.list();
+			} catch (error) {
+				this._notificationService.error(localize('cloudProjects.templates.loadFailed', "Templates could not be loaded: {0}", error instanceof Error ? error.message : String(error)));
+				return;
+			}
+			if (!templates.length) {
+				this._notificationService.info(localize('cloudProjects.templates.none', "No templates are available."));
+				return;
+			}
+			const picked = await this._quickInputService.pick(templates.map((template): IQuickPickItem & { readonly template: ICloudProjectTemplate } => ({
+				label: template.title,
+				detail: template.description || undefined,
+				description: template.adds.length ? localize('cloudProjects.templates.adds', "Adds: {0}", template.adds.join(', ')) : undefined,
+				template,
+			})), { placeHolder: localize('cloudProjects.templates.choose', "Choose a template to add") });
+			if (!picked) {
+				return;
+			}
+			const template = picked.template;
+			const repositories = this._currentProject.repositories.repositories;
+			if (!repositories.length) {
+				this._notificationService.info(localize('cloudProjects.templates.noRepositories', "Add a repository to the project before adding a template."));
+				return;
+			}
+			let chosen = repositories;
+			if (repositories.length > 1) {
+				const selection = await this._quickInputService.pick(repositories.map((repository): IQuickPickItem & { readonly repositoryId: string } => ({ label: sanitizeCloudProjectsText(repository.fullName || repository.repositoryId, 120), repositoryId: repository.repositoryId })), {
+					canPickMany: true,
+					placeHolder: localize('cloudProjects.templates.chooseRepositories', "Choose the repositories to add \"{0}\" to", template.title),
+				});
+				if (!selection?.length) {
+					return;
+				}
+				chosen = repositories.filter(repository => selection.some(item => item.repositoryId === repository.repositoryId));
+			}
+			const names = chosen.map(repository => sanitizeCloudProjectsText(repository.fullName || repository.repositoryId, 120)).join(', ');
+			const confirmation = await this._dialogService.confirm({
+				message: localize('cloudProjects.templates.confirm.message', "Add the template \"{0}\"?", template.title),
+				detail: localize('cloudProjects.templates.confirm.detail', "Repositories: {0}. Its automations stay turned off unless you turn them on below.", names),
+				checkbox: { label: localize('cloudProjects.templates.confirm.enable', "Turn on its automations"), checked: false },
+				primaryButton: localize({ key: 'cloudProjects.templates.confirm.add', comment: ['&& denotes a mnemonic'] }, "&&Add Template"),
+			});
+			if (!confirmation.confirmed) {
+				return;
+			}
+			const enable = confirmation.checkboxChecked === true;
+			const commandIds = this._templateCommandIds.get(template, enable);
+			const ui: ICloudProjectsWriteUi = {
+				confirmRetryAfterUnknownOutcome: async actionLabel => (await this._dialogService.confirm({
+					type: 'warning',
+					message: localize('cloudProjects.templates.unknownOutcome.message', "The result of adding \"{0}\" is unknown.", actionLabel),
+					detail: localize('cloudProjects.templates.unknownOutcome.detail', "The connection failed before the service answered, so the template may or may not have been added. Retrying sends the same request again, which the service applies at most once."),
+					primaryButton: localize({ key: 'cloudProjects.templates.unknownOutcome.retry', comment: ['&& denotes a mnemonic'] }, "&&Retry"),
+					cancelButton: localize('cloudProjects.templates.unknownOutcome.check', "Check First"),
+				})).confirmed,
+				showError: () => undefined,
+			};
+			const results = await applyCloudProjectTemplate(provider, ui, this._project.projectId, template, chosen, { enable }, commandIds);
+			const summary = describeCloudProjectTemplateResults(template, results);
+			const text = summary.lines.join('\n');
+			status(summary.lines.join(' '));
+			if (summary.needsAttention) {
+				this._notificationService.warn(text);
+			} else {
+				this._notificationService.info(text);
+			}
+			if (results.some(result => result.status === CloudProjectTemplateApplyStatus.Applied || result.status === CloudProjectTemplateApplyStatus.AlreadyApplied || result.status === CloudProjectTemplateApplyStatus.Unknown)) {
+				await this._model.refresh();
+			}
+		} finally {
+			if (!this._store.isDisposed) {
+				(trigger && trigger.element.isConnected ? trigger : this._templateButton ?? this._buttons.get('emptyTemplate'))?.focus();
+			}
+		}
+	}
+
 	private _openCredentials(automation: ICloudProjectAutomation): void {
 		this._editing = { automation };
 		this._formContainer.style.display = '';
@@ -282,6 +380,9 @@ export class CloudProjectAutomationsView extends Disposable {
 		const readOnly = this._readOnly;
 		if (this._newButton) {
 			this._newButton.enabled = !readOnly && !this._editing;
+		}
+		if (this._templateButton) {
+			this._templateButton.enabled = !readOnly && !this._editing;
 		}
 		if (this._editing) {
 			return;
@@ -334,6 +435,12 @@ export class CloudProjectAutomationsView extends Disposable {
 						create.label = localize('cloudProjects.automations.new', "New Automation");
 						this._buttons.set('emptyNew', create);
 						this._rowStore.add(create.onDidClick(() => void this._openForm(undefined)));
+					}
+					if (this._cloudProjectsService.automations.templates && !readOnly) {
+						const fromTemplate = this._rowStore.add(new Button(empty, { ...defaultButtonStyles, secondary: true }));
+						fromTemplate.label = localize('cloudProjects.templates.add', "Add from Template");
+						this._buttons.set('emptyTemplate', fromTemplate);
+						this._rowStore.add(fromTemplate.onDidClick(() => void this._addFromTemplate()));
 					}
 				} else {
 					this._renderAutomations(state.automations, state.executionEnabled);
@@ -507,17 +614,22 @@ export class CloudProjectAutomationsView extends Disposable {
 				dom.append(details, dom.$('span', undefined, localize('cloudProjects.automations.createdByYou', "Created by You")));
 			}
 			const lastRun = automation.lastRun;
-			const lastRunTime = formatTime(lastRun?.updatedAt ?? lastRun?.createdAt);
+			const lastRunAt = lastRun?.updatedAt ?? lastRun?.createdAt;
+			const lastRunTime = relativeTime(lastRunAt);
 			if (automation.activeRuns.running > 0 || !automation.activeRuns.complete) {
 				dom.append(details, dom.$('span', undefined, automation.activeRuns.complete
 					? localize('cloudProjects.automations.activeRuns', "{0} running", automation.activeRuns.running)
 					: localize('cloudProjects.automations.activeRunsAtLeast', "At least {0} running", automation.activeRuns.running)));
 			}
-			dom.append(details, dom.$('span', undefined, lastRun
+			const lastRunElement = dom.append(details, dom.$('span', undefined, lastRun
 				? lastRunTime
 					? localize('cloudProjects.automations.lastRun', "Last run: {0}, {1}", describeRunStatus(lastRun.state, lastRun.outcome), lastRunTime)
 					: localize('cloudProjects.automations.lastRunNoTime', "Last run: {0}", describeRunStatus(lastRun.state, lastRun.outcome))
 				: localize('cloudProjects.automations.lastRunNever', "Last run: never")));
+			// The same relative time as the overview; the exact date is the tooltip.
+			if (lastRunTime) {
+				lastRunElement.title = formatTime(lastRunAt) ?? '';
+			}
 			const history = this._model.getHistory(automation);
 			const nextRun = history?.kind === 'ready' && automation.enabled ? formatTime(history.details?.scheduleStartsAt) : undefined;
 			if (nextRun) {

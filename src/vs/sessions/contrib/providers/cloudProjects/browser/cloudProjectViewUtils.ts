@@ -4,10 +4,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import { CodeWindow } from '../../../../../base/browser/window.js';
 import { fromNow } from '../../../../../base/common/date.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { localize } from '../../../../../nls.js';
+import { IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { CLOUD_PROJECTS_DOUBLE_CLICK_GUARD_MS, shouldSwallowCloudProjectsBackdropPress } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 
 const maxLabelLength = 200;
@@ -95,4 +98,25 @@ export function findCloudProjectElements(root: HTMLElement, matches: (element: H
 		}
 	}
 	return found;
+}
+
+/**
+ * Swallows a press on a modal editor's backdrop for a moment, so the second click of a double-click on a row that opens a modal does
+ * not close it again. The listener runs in the capture phase, before the modal's own handler, and removes itself after the guard time.
+ */
+export function guardModalBackdropAfterOpen(targetWindow: CodeWindow): IDisposable {
+	const openedAt = Date.now();
+	const listener = (e: MouseEvent) => {
+		const target = e.target;
+		const onBackdrop = dom.isHTMLElement(target) && target.classList.contains('monaco-modal-editor-block');
+		if (shouldSwallowCloudProjectsBackdropPress(onBackdrop, Date.now() - openedAt)) {
+			dom.EventHelper.stop(e, true);
+		}
+	};
+	targetWindow.addEventListener('mousedown', listener, true);
+	const timer = targetWindow.setTimeout(() => targetWindow.removeEventListener('mousedown', listener, true), CLOUD_PROJECTS_DOUBLE_CLICK_GUARD_MS);
+	return toDisposable(() => {
+		targetWindow.clearTimeout(timer);
+		targetWindow.removeEventListener('mousedown', listener, true);
+	});
 }
