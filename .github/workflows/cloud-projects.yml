@@ -157,7 +157,7 @@ jobs:
           set -o pipefail
           log_file="$RUNNER_TEMP/cloud-projects-tests.log"
           xvfb-run -a ./scripts/test.sh --reporter dot \
-            --runGlob 'vs/{workbench/contrib/sessions/providers,sessions/contrib/providers}/cloudProjects/test/**/*.test.js' \
+            --runGlob 'vs/{{workbench/contrib/sessions/providers,sessions/contrib/providers}/cloudProjects/test/**/*,sessions/test/browser/workbench,sessions/contrib/layout/test/browser/sessions.layout.contribution}.test.js' \
             2>&1 | tee "$log_file"
           if ! grep -Eq '[1-9][0-9]* passing' "$log_file"; then
             echo "Cloud Projects test selection completed without reporting any passing tests." >&2

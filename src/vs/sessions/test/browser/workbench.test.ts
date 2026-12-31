@@ -178,7 +178,7 @@ suite('Sessions - Workbench', () => {
 	const isSecondarySideBarVisibleDesktop = DesktopWorkbench.prototype.isSecondarySideBarVisible as (this: ITestWorkbench) => boolean;
 	const toggleSidePane = DesktopWorkbench.prototype.toggleSidePane as (this: ITestWorkbench, options?: ISidePaneToggleOptions) => boolean;
 	const canOpenSidePaneAtEitherWidth = DesktopWorkbench.prototype.canOpenSidePaneAtEitherWidth as (this: ITestWorkbench) => boolean;
-	const setAutoHideSessionsList = Workbench.prototype.setAutoHideSessionsList as (this: ITestWorkbench, mode: SessionsListAutoHide) => void;
+	const setAutoHideSessionsList = Workbench.prototype.setAutoHideSessionsList as (this: ITestWorkbench, mode: SessionsListAutoHide | undefined) => void;
 	const getLinkedLayoutEffect = Workbench.prototype.getLinkedLayoutEffect as (this: ITestWorkbench, change: LinkedLayoutChange) => LinkedLayoutEffect | undefined;
 	const toggleSessionsList = Workbench.prototype.toggleSessionsList as (this: ITestWorkbench) => boolean;
 	const getSidePaneWidth = DesktopWorkbench.prototype.getSidePaneWidth as (this: ITestWorkbench) => SidePaneWidth | undefined;
@@ -196,6 +196,7 @@ suite('Sessions - Workbench', () => {
 	const toggleSecondarySideBar = Workbench.prototype.toggleSecondarySideBar as (this: ITestWorkbench) => void;
 	const restoreSessionsPartOnActivation = Reflect.get(Workbench.prototype, '_restoreSessionsPartOnActivation') as (this: ITestWorkbench) => void;
 	const restoreEditorPartOnActivation = Reflect.get(Workbench.prototype, '_restoreEditorPartOnActivation') as (this: ITestWorkbench) => void;
+	const layoutGridForWindow = Reflect.get(Workbench.prototype, '_layoutGridForWindow') as (this: ITestWorkbench) => void;
 	const layoutGrid = Reflect.get(Workbench.prototype, '_layoutGrid') as (this: IContainerResizeTestHarness) => void;
 	const layoutDesktopGrid = Reflect.get(DesktopWorkbench.prototype, '_layoutGrid') as (this: IContainerResizeTestHarness) => void;
 	const preserveSessionsEditorRatio = Reflect.get(DesktopWorkbench.prototype, '_preserveSessionsEditorRatio') as (this: IProportionalResizeTestHarness, previousSessionsWidth: number, previousEditorWidth: number) => void;
@@ -247,6 +248,7 @@ suite('Sessions - Workbench', () => {
 		sessionsPartView: object;
 		panelPartView: object;
 		customViewGridPartView: object;
+		sideBarPartView: object;
 		editorPartView: object;
 		workbenchGrid: {
 			getViewSize(view: object): IViewSize;
@@ -2133,6 +2135,110 @@ suite('Sessions - Workbench', () => {
 		});
 	});
 
+	/** A desktop host in a window of `windowWidth`, whose Sessions list, chat, side pane and Session Activity Bar need 270px, 300px, 300px and 36px. */
+	function createWindowHost(windowWidth: number, mode?: SessionsListAutoHide) {
+		const host = createHost({ single: true, windowWidth, partVisibility: { sidebar: true, editor: false, auxiliaryBar: false } });
+		let nextWindowWidth = windowWidth;
+		let scrolledToSidePane = 0;
+		Object.assign(host.sideBarPartView, { minimumWidth: 270 });
+		const sidePane = append(mainWindow.document.body, $('div', { tabIndex: -1 }));
+		store.add(toDisposable(() => sidePane.remove()));
+		sidePane.scrollIntoView = () => { scrolledToSidePane++; };
+		Object.assign(host.editorPartView, { element: sidePane });
+		Object.defineProperty(host.workbenchGrid, 'minimumWidth', {
+			get: () => (host.partVisibility.sidebar ? 270 : 0) + 300 + (host.partVisibility.editor || host.partVisibility.auxiliaryBar ? 300 : 0) + 36
+		});
+		Object.assign(host, {
+			restored: true,
+			editorGroupService: { mainPart: { groups: [{ id: 1 }] } },
+			_layoutGrid: () => Object.assign(host.workbenchGrid, { width: nextWindowWidth }),
+		});
+		setAutoHideSessionsList.call(host, mode);
+		return {
+			host,
+			sessionsListVisible: () => host.partVisibility.sidebar,
+			scrolledToSidePane: () => scrolledToSidePane,
+			focusSidePane: () => sidePane.focus(),
+			openEditor: () => { revealEditorOnOpenDesktop.call(host as unknown as IWillOpenTestHarness, { groupId: 1, editor: {} }); return host.partVisibility.sidebar; },
+			resizeWindow: (width: number) => { nextWindowWidth = width; layoutGridForWindow.call(host); return host.partVisibility.sidebar; },
+		};
+	}
+
+	test('opening the side pane hides the Sessions list where it would push the side pane off screen and scrolls to it if that is not enough, unless the user chose never', () => {
+		const opened = (windowWidth: number, mode?: SessionsListAutoHide) => {
+			const { host, openEditor, scrolledToSidePane } = createWindowHost(windowWidth, mode);
+			const whileOpen = openEditor();
+			setEditorHidden.call(host, true);
+			return { whileOpen, scrolled: scrolledToSidePane() > 0, afterClosing: host.partVisibility.sidebar };
+		};
+		const restored = createWindowHost(700);
+		Object.assign(restored.host, { _editorPartAutoVisibilitySuppressionCount: 1 });
+		setEditorHidden.call(restored.host, false);
+
+		assert.deepStrictEqual({
+			fits: opened(906),
+			tooNarrow: opened(905),
+			fitsWithoutList: opened(636),
+			narrowest: opened(400),
+			choseNever: opened(700, 'never'),
+			restoredBySwitchingSessions: restored.sessionsListVisible(),
+		}, {
+			fits: { whileOpen: true, scrolled: false, afterClosing: true },
+			tooNarrow: { whileOpen: false, scrolled: false, afterClosing: true },
+			fitsWithoutList: { whileOpen: false, scrolled: false, afterClosing: true },
+			narrowest: { whileOpen: false, scrolled: true, afterClosing: true },
+			choseNever: { whileOpen: true, scrolled: false, afterClosing: true },
+			restoredBySwitchingSessions: true,
+		});
+	});
+
+	test('resizing the window hides the Sessions list once the side pane no longer fits beside it and shows it again once it does', () => {
+		const resized = (mode?: SessionsListAutoHide) => {
+			const { openEditor, resizeWindow } = createWindowHost(1400, mode);
+			return [openEditor(), ...[906, 905, 700, 905, 906].map(resizeWindow)];
+		};
+		const closedSidePane = createWindowHost(1400);
+
+		assert.deepStrictEqual({ unset: resized(), never: resized('never'), closedSidePane: closedSidePane.resizeWindow(400) }, {
+			unset: [true, true, false, false, false, true],
+			never: [true, true, true, true, true, true],
+			closedSidePane: true,
+		});
+	});
+
+	test('resizing the window keeps the side pane in view where it fits with neither the Sessions list nor the chat, while it has focus', () => {
+		const scrolls = (focused: boolean) => {
+			const { openEditor, resizeWindow, scrolledToSidePane, focusSidePane } = createWindowHost(1400);
+			openEditor();
+			if (focused) {
+				focusSidePane();
+			}
+			return [636, 635, 400, 700].map(width => { const before = scrolledToSidePane(); resizeWindow(width); return scrolledToSidePane() > before; });
+		};
+
+		assert.deepStrictEqual({ focused: scrolls(true), notFocused: scrolls(false) }, {
+			focused: [false, true, true, false],
+			notFocused: [false, false, false, false],
+		});
+	});
+
+	test('a Sessions list that the user shows or hides in a narrow window stays so until the next editor opens', () => {
+		const shown = createWindowHost(700);
+		shown.openEditor();
+		toggleSessionsList.call(shown.host);
+		const hidden = createWindowHost(1400);
+		hidden.openEditor();
+		toggleSessionsList.call(hidden.host);
+
+		assert.deepStrictEqual({
+			shown: [shown.sessionsListVisible(), shown.resizeWindow(690), shown.openEditor(), shown.resizeWindow(1400)],
+			hidden: [hidden.resizeWindow(700), hidden.resizeWindow(1400)],
+		}, {
+			shown: [true, true, false, true],
+			hidden: [false, false],
+		});
+	});
+
 	test('double-clicking the boundary of the chat and the side pane swaps the side pane\'s stops with the edge tabs or while the Sessions list auto-hides for it, else balances the chat against editor content', () => {
 		const doubleClickedTwice = (sessionsWidth: number, settings: Record<string, unknown> = {}) => {
 			const host = keepSharedWidth(Object.assign(createHost({ single: true, sessionsWidth, editorWidth: 620, dockedWidth: 300, partVisibility: { sidebar: false, editor: true, auxiliaryBar: true } }), {
@@ -3149,6 +3255,7 @@ suite('Sessions - Workbench', () => {
 		isAuxiliaryBarFloating(): boolean;
 		setEditorHidden(hidden: boolean, explicit?: boolean): void;
 		restoreAttachedEditorMaximizedState(): void;
+		_bringOpenedSidePaneOnScreen(): void;
 	}
 
 	function createWillOpenHarness(overrides?: Partial<IWillOpenTestHarness>): { harness: IWillOpenTestHarness; setEditorHiddenCalls: { hidden: boolean; explicit?: boolean }[] } {
@@ -3162,6 +3269,7 @@ suite('Sessions - Workbench', () => {
 			isAuxiliaryBarFloating: () => false,
 			setEditorHidden: (hidden, explicit) => setEditorHiddenCalls.push({ hidden, explicit }),
 			restoreAttachedEditorMaximizedState: () => { },
+			_bringOpenedSidePaneOnScreen: () => { },
 			...overrides,
 		};
 		return { harness, setEditorHiddenCalls };

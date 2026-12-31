@@ -6,7 +6,7 @@
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
-import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IConfigurationService, isConfigured } from '../../../../platform/configuration/common/configuration.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { MobileLayoutController } from './mobileSessionLayoutController.js';
 import { IAgentWorkbenchLayoutService } from '../../../browser/workbench.js';
@@ -20,6 +20,7 @@ import product from '../../../../platform/product/common/product.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { SESSIONS_LAYOUT_SCOPE_SETTING } from '../../../common/chatLayout.js';
 import { LEGACY_SESSION_TOOLBAR_SETTING, SESSION_ACTIVITY_BAR_FIXED_COLUMN_SETTING, SESSION_ACTIVITY_BAR_LAYOUT_ACTIONS_SETTING, SESSION_ACTIVITY_BAR_SETTING, SESSIONS_FLOATING_DETAILS_SETTING, SESSIONS_DETAILS_POSITION_SETTING, DetailsPosition, SESSIONS_SIDE_CHATS_IN_SIDE_PANE_SETTING, SESSIONS_SPLIT_SIZING_SETTING, SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, SESSIONS_LAYOUT_EDGE_TABS_SETTING, toSessionsListAutoHide } from '../../../../workbench/contrib/sessions/common/sessionConfig.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ConfigurationKeyValuePairs, Extensions as WorkbenchConfigurationExtensions, IConfigurationMigrationRegistry } from '../../../../workbench/common/configuration.js';
 import { ISessionEditorWorkingSetService, SessionEditorWorkingSetService } from '../common/sessionEditorWorkingSet.js';
 
@@ -62,11 +63,16 @@ export class SessionsSidePaneLayoutContribution extends Disposable implements IW
 			const position = configurationService.getValue<DetailsPosition>(SESSIONS_DETAILS_POSITION_SETTING);
 			layoutService.setDetailsPosition(position === 'left' || position === 'top' || position === 'bottom' ? position : 'right');
 			layoutService.setAuxiliaryBarFloating(configurationService.getValue(SESSIONS_FLOATING_DETAILS_SETTING) === true);
-			layoutService.setAutoHideSessionsList(toSessionsListAutoHide(configurationService.getValue(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING)));
+			const autoHide = toSessionsListAutoHide(configurationService.getValue(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING));
+			// Only Cloud Projects keeps the side pane on screen in narrow windows, and only while the user chose no mode.
+			const keepsSidePaneOnScreen = autoHide === 'never'
+				&& configurationService.getValue(CLOUD_PROJECTS_ENABLED_SETTING) === true
+				&& !isConfigured(configurationService.inspect(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING));
+			layoutService.setAutoHideSessionsList(keepsSidePaneOnScreen ? undefined : autoHide);
 		};
 		update();
 		this._register(configurationService.onDidChangeConfiguration(event => {
-			if (event.affectsConfiguration(SESSIONS_DETAILS_POSITION_SETTING) || event.affectsConfiguration(SESSIONS_FLOATING_DETAILS_SETTING) || event.affectsConfiguration(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING)) {
+			if (event.affectsConfiguration(SESSIONS_DETAILS_POSITION_SETTING) || event.affectsConfiguration(SESSIONS_FLOATING_DETAILS_SETTING) || event.affectsConfiguration(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING) || event.affectsConfiguration(CLOUD_PROJECTS_ENABLED_SETTING)) {
 				update();
 			}
 		}));
@@ -113,7 +119,7 @@ Registry.as<IConfigurationRegistry>(Extensions.Configuration).registerConfigurat
 			default: 'never',
 			scope: ConfigurationScope.WINDOW,
 			tags: ['experimental'],
-			description: localize('sidePaneAutoHideSessionsList.description', "Controls whether opening the side panel of the desktop Agents window, for example to view Changes, hides the Sessions list and gives the side panel most of the width, keeping the chat readable. Resizing the side panel while it is sized this way is remembered for the next time. The Sessions list shows again when the side panel closes. Likewise, showing the Sessions list makes room by narrowing or closing the side panel, and hiding it again widens or reopens the side panel."),
+			description: localize('sidePaneAutoHideSessionsList.description', "Controls whether opening the side panel of the desktop Agents window, for example to view Changes, hides the Sessions list and gives the side panel most of the width, keeping the chat readable. Resizing the side panel while it is sized this way is remembered for the next time. The Sessions list shows again when the side panel closes. Likewise, showing the Sessions list makes room by narrowing or closing the side panel, and hiding it again widens or reopens the side panel. While Cloud Projects is turned on and this is not set, the Sessions list hides only in a window too narrow to show it beside the chat and the side panel, and shows again when it fits."),
 		},
 		[SESSIONS_LAYOUT_EDGE_TABS_SETTING]: {
 			type: 'boolean',
