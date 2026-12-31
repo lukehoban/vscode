@@ -5,7 +5,7 @@
 
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
-import { constObservable, observableValue } from '../../../../../../base/common/observable.js';
+import { constObservable, IReader, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { getSessionApplication } from '../../../../../services/sessions/common/sessionApplication.js';
@@ -191,7 +191,7 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 	createNewSession = unsupported;
 	createQuickChat = unsupported;
 	createNewChat = unsupported;
-	getNestedChatWorkspaceSupport(): undefined {
+	getNestedChatWorkspaceSupport(_sessionId: string, _chat: URI, _reader: IReader | undefined): undefined {
 		return undefined;
 	}
 	resolveNestedChatFolder = unsupported;
