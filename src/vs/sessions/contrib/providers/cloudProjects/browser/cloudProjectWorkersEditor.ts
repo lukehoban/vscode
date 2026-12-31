@@ -20,6 +20,7 @@ export class CloudProjectWorkersEditorInput extends CloudProjectPageEditorInput 
 	static readonly ID = 'sessions.input.cloudProjectWorkers';
 
 	override get typeId(): string { return CloudProjectWorkersEditorInput.ID; }
+	override get sectionId(): string { return 'cloudProjects.workers'; }
 	protected override get pageName(): string { return localize('cloudProjects.workers.editor.name', "Workers"); }
 	override getIcon() { return Codicon.organization; }
 }

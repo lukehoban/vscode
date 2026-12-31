@@ -20,6 +20,7 @@ export class CloudProjectLibraryEditorInput extends CloudProjectPageEditorInput 
 	static readonly ID = 'sessions.input.cloudProjectLibrary';
 
 	override get typeId(): string { return CloudProjectLibraryEditorInput.ID; }
+	override get sectionId(): string { return 'cloudProjects.library'; }
 	protected override get pageName(): string { return localize('cloudProjects.library.editor.name', "Library"); }
 	override getIcon() { return Codicon.library; }
 }

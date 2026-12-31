@@ -24,6 +24,7 @@ import { IWorkbenchLayoutService, Parts } from '../../../../../workbench/service
 import { ISessionsManagementService } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
+import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
 import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 
@@ -123,7 +124,9 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 	}
 
 	private _updateTabs(): void {
-		const pages = this._editorService.editors.filter(editor => editor instanceof CloudProjectPageEditorInput);
+		const editors = this._editorService.editors;
+		const pages = editors.filter(editor => editor instanceof CloudProjectPageEditorInput);
+		const settings = editors.filter(editor => editor instanceof CloudProjectSettingsEditorInput).filter(input => input.projectId !== undefined);
 		const state = this._cloudProjectsService.model.state;
 		const listed = state.kind === 'ready' ? [...state.projects, ...state.shared] : [];
 		if (state.kind === 'ready' && !state.sharedUnavailable && !state.sharedTruncated) {
@@ -131,9 +134,12 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 			this._drafts.retainProjects(new Set(listed.map(project => project.projectId)));
 		}
 		// The project is only named in the tabs when they would be ambiguous without it; the page itself always names it.
-		const showProjectName = new Set(pages.map(page => page.project.projectId)).size > 1;
+		const showProjectName = new Set([...pages, ...settings].map(page => page.projectId)).size > 1;
 		for (const page of pages) {
 			page.update(listed.find(project => project.projectId === page.project.projectId) ?? page.project, showProjectName);
+		}
+		for (const input of settings) {
+			input.updateLabel(listed.find(project => project.projectId === input.projectId)?.name, showProjectName);
 		}
 	}
 }

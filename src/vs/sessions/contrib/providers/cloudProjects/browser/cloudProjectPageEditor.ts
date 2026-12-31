@@ -23,12 +23,12 @@ import { EditorExtensions, IEditorFactoryRegistry, IEditorOpenContext, IEditorSe
 import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { deserializeCloudProjectPage, serializeCloudProjectPage } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPages.js';
+import { deserializeCloudProjectPage, ICloudProjectPage, serializeCloudProjectPage } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPages.js';
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { CloudProjectChatNotice } from './cloudProjectChatNotice.js';
 
 /** One page of a Cloud Project, shown as a tab beside the coordinator chat. There is one tab per page and project. */
-export abstract class CloudProjectPageEditorInput extends EditorInput {
+export abstract class CloudProjectPageEditorInput extends EditorInput implements ICloudProjectPage {
 	readonly resource = undefined;
 	private _showProjectName = false;
 
@@ -42,6 +42,11 @@ export abstract class CloudProjectPageEditorInput extends EditorInput {
 
 	/** The project as it was last listed. */
 	get project(): ICloudProject { return this._project; }
+
+	get projectId(): string { return this._project.projectId; }
+
+	/** The section of the project tree that opens this page. */
+	abstract readonly sectionId: string;
 
 	/** What the page shows, such as "Overview". */
 	protected abstract readonly pageName: string;

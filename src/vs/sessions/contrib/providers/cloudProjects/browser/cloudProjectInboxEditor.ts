@@ -20,6 +20,7 @@ export class CloudProjectInboxEditorInput extends CloudProjectPageEditorInput {
 	static readonly ID = 'sessions.input.cloudProjectInbox';
 
 	override get typeId(): string { return CloudProjectInboxEditorInput.ID; }
+	override get sectionId(): string { return 'inbox'; }
 	protected override get pageName(): string { return localize('cloudProjects.inbox.editor.name', "Inbox"); }
 	override getIcon() { return Codicon.inbox; }
 }

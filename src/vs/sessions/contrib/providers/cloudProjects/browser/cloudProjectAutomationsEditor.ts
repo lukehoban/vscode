@@ -20,6 +20,7 @@ export class CloudProjectAutomationsEditorInput extends CloudProjectPageEditorIn
 	static readonly ID = 'sessions.input.cloudProjectAutomations';
 
 	override get typeId(): string { return CloudProjectAutomationsEditorInput.ID; }
+	override get sectionId(): string { return 'automations'; }
 	protected override get pageName(): string { return localize('cloudProjects.automations.editor.name', "Automations"); }
 	override getIcon() { return Codicon.calendar; }
 }

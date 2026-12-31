@@ -18,7 +18,7 @@
 .cloud-project-automations .automations-header {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 8px;
 	flex-wrap: wrap;
 }
 
@@ -28,19 +28,29 @@
 	font-weight: 600;
 }
 
+/* Takes the free space, so a long name is shortened before the buttons wrap, and wrapped buttons start at the left. */
 .cloud-project-automations .automations-project {
+	flex: 1 1 0;
+	min-width: 48px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	color: var(--vscode-descriptionForeground);
 }
 
 .cloud-project-automations .automations-header-actions {
-	margin-left: auto;
 	display: flex;
 	gap: 6px;
 }
 
 .cloud-project-automations .automations-header-actions .monaco-button {
 	width: auto;
-	padding: 4px 12px;
+	flex: none;
+	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	line-height: 18px;
+	white-space: nowrap;
 }
 
 .cloud-project-automations .automations-message {
@@ -128,10 +138,6 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-}
-
-.cloud-project-automations .automation-line .automation-actions {
-	margin-left: auto;
 }
 
 .cloud-project-automations .automation-actions .monaco-button {

@@ -9,6 +9,7 @@
 }
 
 .cloud-project-settings {
+	container: cloud-project-page / inline-size;
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
@@ -76,35 +77,53 @@
 
 .cloud-project-settings .cloud-project-settings-page {
 	max-width: 720px;
-	margin: 0 auto;
 	padding: 16px 24px 32px;
+}
+
+@container cloud-project-page (max-width: 600px) {
+	.cloud-project-settings .cloud-project-settings-page {
+		padding: 12px 16px 32px;
+	}
 }
 
 .cloud-project-settings .header {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
+	gap: 8px;
+	flex-wrap: wrap;
 }
 
 .cloud-project-settings .header h1 {
 	margin: 0;
 	font-size: 18px;
 	font-weight: 600;
+}
+
+/* Takes the free space, so a long name is shortened before the buttons wrap, and wrapped buttons start at the left. */
+.cloud-project-settings .header .project {
+	flex: 1 1 0;
+	min-width: 48px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	color: var(--vscode-descriptionForeground);
 }
 
-.cloud-project-settings .header .monaco-button {
-	width: auto;
-	padding: 4px 10px;
+.cloud-project-settings .header .monaco-button:not(.codicon) {
+	flex: none;
+	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	font-size: 12px;
 }
 
 .cloud-project-settings .status {
-	min-height: 18px;
-	margin: 8px 0;
+	margin: 12px 0;
 	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-settings .status:empty {
+	margin-top: 0;
 }
 
 .cloud-project-settings .section {

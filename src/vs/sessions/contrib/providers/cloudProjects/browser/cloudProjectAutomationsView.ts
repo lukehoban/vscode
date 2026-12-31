@@ -552,7 +552,10 @@ export class CloudProjectAutomationsView extends Disposable {
 			if (proposal.gate) {
 				dom.append(line, dom.$('span.automation-badge', undefined, describeGate(proposal.gate.outcome ?? proposal.gate.state)));
 			}
-			const actions = dom.append(line, dom.$('.automation-actions'));
+			if (proposal.reason) {
+				dom.append(item, dom.$('.automation-note', undefined, proposal.reason));
+			}
+			const actions = dom.append(item, dom.$('.automation-actions'));
 			const busy = this._model.isBusy(proposal.proposalId);
 			const expanded = this._expandedChanges.has(proposal.proposalId);
 			this._button(actions, expanded ? localize('cloudProjects.automations.proposal.hideChanges', "Hide Changes") : localize('cloudProjects.automations.proposal.viewChanges', "View Changes"), `changes:${proposal.proposalId}`, () => {
@@ -568,9 +571,6 @@ export class CloudProjectAutomationsView extends Disposable {
 				this._button(actions, localize('cloudProjects.automations.proposal.openRepository', "Open on GitHub"), `open:${proposal.proposalId}`, () => void this._openerService.open(`https://github.com/${repository.fullName.split('/').map(encodeURIComponent).join('/')}`));
 			}
 			this._button(actions, localize('cloudProjects.automations.proposal.dismiss', "Dismiss"), `dismiss:${proposal.proposalId}`, () => void this._dismiss(proposal), { disabled: busy || this._readOnly });
-			if (proposal.reason) {
-				dom.append(item, dom.$('.automation-note', undefined, proposal.reason));
-			}
 			if (expanded) {
 				this._renderChanges(item, this._model.getProposalDetail(proposal));
 			}
