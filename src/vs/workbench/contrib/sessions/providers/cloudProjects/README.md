@@ -36,7 +36,7 @@ Each section registers itself with `ICloudProjectsService.registerSection`; the 
 
 ## Pages beside the chat
 
-A section opens as a tab in the side pane, and the project's coordinator chat shows next to it. There is one tab per section and project. A worker conversation opens as another tab, so the coordinator stays visible.
+A section opens as a tab in the side pane, and the project's coordinator chat shows next to it. There is one tab per section and project. A worker conversation opens as another tab, so the coordinator stays visible. Both use the same chat session type: `cloudProjectsChatIdentity.ts` names each chat after the agent it talks to, and each open chat publishes its own model and effort pickers.
 
 - Showing a chat follows up its undelivered messages, which can send them again. So opening a section leaves the current chat alone while `ICloudProjectsService.mayOpeningSend` says that could happen. Opening the coordinator itself is always possible.
 - The tabs belong to the chat they were opened beside: they come back when that chat is shown again and after a reload. Settings is not restored.
@@ -67,6 +67,6 @@ The `common` tests have no DOM or Electron dependency, so they also run bundled 
 
 - Desktop only; the web build reports Cloud Projects as unavailable.
 - Views have no DOM tests; only the logic in `common/` is tested.
-- The chat option groups (model and effort) are registered per session type, so with several coordinator chats open they reflect the most recently read one; the selected values are per chat.
 - A session opened from the Inbox has no worker name, so its tab uses the project name.
-- Sample data answers a sent message with a fixed, labelled reply and does not model long-running work.
+- While a worker conversation is empty, the chat input's session target button still reads "Project Coordinator". The shared chat code names it after the session type, which coordinators and workers share.
+- Sample data answers a sent message with a fixed, labelled reply and does not model long-running work or a changed model. Of the sample workers only the running one can be read; the others show that a conversation is unavailable.

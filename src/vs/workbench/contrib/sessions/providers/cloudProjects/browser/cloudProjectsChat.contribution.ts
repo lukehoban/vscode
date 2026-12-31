@@ -29,15 +29,16 @@ import { IChatWidgetService } from '../../../../chat/browser/chat.js';
 import { isImageVariableEntry } from '../../../../chat/common/attachments/chatVariableEntries.js';
 import { IChatSession, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem, IChatSessionsService } from '../../../../chat/common/chatSessionsService.js';
 import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constants.js';
-import { IChatAgentData, IChatAgentRequest, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
+import { IChatAgentData, IChatAgentImplementation, IChatAgentRequest, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
-import { getCloudProjectsCoordinatorResource, ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
+import { getCloudProjectsCoordinatorResource, ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, CLOUD_PROJECTS_WORKER_AGENT_ID, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
 import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { buildCloudProjectModelPicker, CLOUD_PROJECTS_EFFORT_OPTION_GROUP_ID as EFFORT_OPTION_GROUP_ID, CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID as MODEL_OPTION_GROUP_ID, getCloudProjectModelChangeBlock } from '../common/cloudProjectsModelPicker.js';
 import { CloudProjectsMockChatBackend } from '../common/cloudProjectsChatMock.js';
 import { CloudProjectsSharedRead } from '../common/cloudProjectsChatPolling.js';
+import { CloudProjectsChatIdentity, getCloudProjectsChatIdentity } from './cloudProjectsChatIdentity.js';
 import { createCloudProjectsTabVisibility } from './cloudProjectsChatTabVisibility.js';
 import { CloudProjectsNeedsYou } from '../common/cloudProjectsNeedsYou.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry, ICloudProjectsOutboxStorage } from '../common/cloudProjectsOutbox.js';
@@ -61,6 +62,10 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 	private readonly _sessions = new ResourceMap<CloudProjectsCoordinatorChatSession>();
 	/** The model each open conversation last accepted, to restore the picker when a change is refused. */
 	private readonly _acceptedModels = new ResourceMap<string>();
+	/** The pickers of each open conversation that has models. */
+	private readonly _optionGroups = new ResourceMap<readonly IChatSessionProviderOptionGroup[]>();
+	/** Tells the option groups of the conversations apart; a number stays with its conversation, because the chat surface remembers values by group. */
+	private readonly _optionGroupNumbers = new ResourceMap<number>();
 	private _isRevertingModel = false;
 	// One Inbox read serves every open conversation, whatever its project.
 	private readonly _inboxSummary = new CloudProjectsSharedRead(() => this._cloudProjectsService.data.getInboxSummary(), 15_000);
@@ -109,7 +114,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 		store.add(this._chatSessionsService.registerChatSessionContribution({
 			type: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
 			name: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
-			displayName: localize('cloudProjects.chat.displayName', "Project Coordinator"),
+			displayName: getCloudProjectsChatIdentity(false).displayName,
 			description: localize('cloudProjects.chat.description', "Chat with a project's coordinator."),
 			hideFromSessionTypePicker: true,
 			icon: '$(organization)',
@@ -118,6 +123,24 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 			// The service picks the model, so sending must not depend on models being available in VS Code.
 			supportsAutoModel: true,
 		}));
+		// Only gives a worker's conversation its own words: it is never opened as a session type of its own.
+		const worker = getCloudProjectsChatIdentity(true);
+		store.add(this._chatSessionsService.registerChatSessionContribution({
+			type: worker.id,
+			name: worker.id,
+			displayName: worker.displayName,
+			description: localize('cloudProjects.chat.worker.description', "Chat with one of a project's workers."),
+			hideFromSessionTypePicker: true,
+			icon: '$(comment)',
+			inputPlaceholder: worker.inputPlaceholder,
+			welcomeTitle: worker.displayName,
+			welcomeMessage: localize('cloudProjects.chat.worker.welcome', "Messages you send here go to this worker, not to the project coordinator."),
+			canDelegate: false,
+			supportsDelegation: false,
+			supportsAutoModel: true,
+		}));
+		const identity = store.add(new CloudProjectsChatIdentity(this._chatWidgetService, resource => this._sessions.get(resource)?.isWorker));
+		store.add(this._cloudProjectsService.model.onDidChange(() => identity.update()));
 
 		store.add(toDisposable(() => this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined)));
 		store.add(CommandsRegistry.registerCommand(CLOUD_PROJECTS_OPEN_SESSION_COMMAND, (_accessor, coordinatorSessionId: unknown, sessionId: unknown) => {
@@ -140,7 +163,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 				return;
 			}
 			for (const groupId of [MODEL_OPTION_GROUP_ID, EFFORT_OPTION_GROUP_ID]) {
-				const value = e.updates.get(groupId);
+				const value = e.updates.get(this._getOptionGroupId(session.sessionResource, groupId));
 				if (value) {
 					void this._applyModel(session, groupId, typeof value === 'string' ? value : value.id);
 				}
@@ -158,6 +181,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 					sessionResource,
 					sessionId,
 					participant: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
+					workerParticipant: CLOUD_PROJECTS_WORKER_AGENT_ID,
 					backend,
 					outbox,
 					onCoordinatorReplaced: () => void this._cloudProjectsService.model.refresh(),
@@ -199,11 +223,12 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 				const listeners = new DisposableStore();
 				listeners.add(session.onWillDispose(() => {
 					listeners.dispose();
-					this._acceptedModels.delete(sessionResource);
 					if (this._sessions.get(sessionResource) === session) {
 						this._sessions.delete(sessionResource);
+						this._setOptionGroups(sessionResource, undefined);
 					}
 				}));
+				listeners.add(session.onDidChangeIsWorker(() => identity.update()));
 				await session.load();
 				// The chat surface only offers a picker for an option the session has set, so the first values are handed over with the session.
 				session.options = this._publishModels(session);
@@ -212,25 +237,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 			},
 		}));
 
-		const agentData: IChatAgentData = {
-			id: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
-			name: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
-			fullName: localize('cloudProjects.chat.displayName', "Project Coordinator"),
-			description: localize('cloudProjects.chat.description', "Chat with a project's coordinator."),
-			extensionId: new ExtensionIdentifier('vscode.cloud-projects'),
-			extensionVersion: undefined,
-			extensionPublisherId: 'vscode',
-			extensionDisplayName: localize('cloudProjects.chat.displayName', "Project Coordinator"),
-			isDefault: false,
-			isDynamic: true,
-			isCore: true,
-			metadata: { themeIcon: Codicon.organization },
-			slashCommands: [],
-			locations: [ChatAgentLocation.Chat],
-			modes: [ChatModeKind.Agent, ChatModeKind.Ask],
-			disambiguation: [],
-		};
-		store.add(this._chatAgentService.registerDynamicAgent(agentData, {
+		const agent: IChatAgentImplementation = {
 			invoke: async (request, progress, _history, token: CancellationToken) => {
 				const session = this._sessions.get(request.sessionResource);
 				if (!session) {
@@ -238,8 +245,59 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 				}
 				return session.send(request, parts => progress(parts), token);
 			},
-		}));
+		};
+		store.add(this._chatAgentService.registerDynamicAgent(this._createAgentData(false), agent));
+		store.add(this._chatAgentService.registerDynamicAgent(this._createAgentData(true), agent));
 		store.add({ dispose: () => { for (const session of this._sessions.values()) { session.dispose(); } this._sessions.clear(); } });
+	}
+
+	private _createAgentData(isWorker: boolean): IChatAgentData {
+		const { id, displayName } = getCloudProjectsChatIdentity(isWorker);
+		return {
+			id,
+			name: id,
+			fullName: displayName,
+			description: isWorker ? localize('cloudProjects.chat.worker.description', "Chat with one of a project's workers.") : localize('cloudProjects.chat.description', "Chat with a project's coordinator."),
+			extensionId: new ExtensionIdentifier('vscode.cloud-projects'),
+			extensionVersion: undefined,
+			extensionPublisherId: 'vscode',
+			extensionDisplayName: displayName,
+			isDefault: false,
+			isDynamic: true,
+			isCore: true,
+			metadata: { themeIcon: isWorker ? Codicon.comment : Codicon.organization },
+			slashCommands: [],
+			locations: [ChatAgentLocation.Chat],
+			modes: [ChatModeKind.Agent, ChatModeKind.Ask],
+			disambiguation: [],
+		};
+	}
+
+	/** The number, not the session id, keeps groups apart: group ids end up in context keys and telemetry. */
+	private _getOptionGroupId(resource: URI, groupId: string): string {
+		let number = this._optionGroupNumbers.get(resource);
+		if (number === undefined) {
+			number = this._optionGroupNumbers.size + 1;
+			this._optionGroupNumbers.set(resource, number);
+		}
+		return `${groupId}.${number}`;
+	}
+
+	/**
+	 * The chat surface keeps one list of option groups for all conversations of a type, and shows in each only the groups that
+	 * conversation has a value for. So every open conversation contributes its own groups, which stay while it is open.
+	 */
+	private _setOptionGroups(resource: URI, groups: readonly IChatSessionProviderOptionGroup[] | undefined): void {
+		if (groups) {
+			this._optionGroups.set(resource, groups);
+		} else {
+			this._acceptedModels.delete(resource);
+			if (!this._optionGroups.delete(resource)) {
+				return;
+			}
+		}
+		const all = [...this._optionGroups.values()].flat();
+		this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, all.length ? all : undefined);
 	}
 
 	/**
@@ -247,6 +305,9 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 	 * Without a model list there is no picker and sending still works, because the service picks the model.
 	 */
 	private _publishModels(session: CloudProjectsCoordinatorChatSession): ReadonlyMap<string, string> | undefined {
+		if (this._sessions.get(session.sessionResource) !== session) {
+			return undefined;
+		}
 		const picker = buildCloudProjectModelPicker({
 			selection: session.modelSelection,
 			config: session.modelConfig,
@@ -255,22 +316,19 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 			isWorker: session.isWorker,
 		});
 		if (!picker) {
-			this._acceptedModels.delete(session.sessionResource);
-			// The groups are shared by every open conversation, so one without models must not remove another's picker.
-			if (!this._acceptedModels.size) {
-				this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined);
-			}
+			this._setOptionGroups(session.sessionResource, undefined);
 			return undefined;
 		}
 		const currentId = picker.values.get(MODEL_OPTION_GROUP_ID);
 		this._acceptedModels.set(session.sessionResource, currentId ?? '');
 		const groups: IChatSessionProviderOptionGroup[] = picker.groups.map(group => {
 			const items: IChatSessionProviderOptionItem[] = group.items.map(item => ({ ...item }));
-			return { id: group.id, name: group.name, description: group.description, items, selected: items.find(item => item.id === picker.values.get(group.id)) };
+			return { id: this._getOptionGroupId(session.sessionResource, group.id), name: group.name, description: group.description, items, selected: items.find(item => item.id === picker.values.get(group.id)) };
 		});
-		this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, groups);
-		this._syncSessionOptions(session.sessionResource, picker.values);
-		return picker.values;
+		this._setOptionGroups(session.sessionResource, groups);
+		const values = new Map([...picker.values].map(([groupId, value]): [string, string] => [this._getOptionGroupId(session.sessionResource, groupId), value]));
+		this._syncSessionOptions(session.sessionResource, values);
+		return values;
 	}
 
 	/** Keeps the values the pickers show equal to what the service reported, without treating that as a request to change the model. */
@@ -307,7 +365,9 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 		const reasoningEffort = groupId === EFFORT_OPTION_GROUP_ID ? value : undefined;
 		const failure = await session.setModel(modelId, { reasoningEffort });
 		if (!failure) {
-			this._acceptedModels.set(resource, modelId);
+			if (this._sessions.get(resource) === session) {
+				this._acceptedModels.set(resource, modelId);
+			}
 			return;
 		}
 		// Show what the service has now, not what was asked for; an unconfirmed change is read back before the picker settles.

@@ -11,6 +11,9 @@ import { classifyCloudProjectsTool } from './cloudProjectsToolCards.js';
 /** The chat session type, and URI scheme, of a project's coordinator conversation. */
 export const CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE = 'cloud-projects-coordinator';
 
+/** Names a worker in the chat surface. Not a session type: a worker's conversation uses the coordinator's type and scheme. */
+export const CLOUD_PROJECTS_WORKER_AGENT_ID = 'cloud-projects-worker';
+
 export function getCloudProjectsCoordinatorResource(sessionId: string): URI {
 	return URI.from({ scheme: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, path: `/${encodeURIComponent(sessionId)}` });
 }
