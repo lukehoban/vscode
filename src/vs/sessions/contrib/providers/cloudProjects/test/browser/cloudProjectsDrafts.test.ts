@@ -5,8 +5,10 @@
 
 import assert from 'assert';
 import { mainWindow } from '../../../../../../base/browser/window.js';
+import { DeferredPromise, timeout } from '../../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
+import { runWithFakedTimers } from '../../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { IContextMenuService, IContextViewService } from '../../../../../../platform/contextview/browser/contextView.js';
 import { IDialogService } from '../../../../../../platform/dialogs/common/dialogs.js';
@@ -18,7 +20,7 @@ import { IDefaultAccountService } from '../../../../../../platform/defaultAccoun
 import { ICloudProjectsService } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { CloudProjectAutomationsMock } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsMock.js';
-import { ICloudProjectTriggerCatalogEntry } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
+import { ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { CloudProjectsMockDataClient } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsMockDataClient.js';
 import { CloudProjectAutomationForm } from '../../browser/cloudProjectAutomationForm.js';
@@ -141,10 +143,10 @@ suite('Cloud Projects drafts', () => {
 
 	suite('Automations', () => {
 
-		function createForm(container: HTMLElement, draft: ReturnType<CloudProjectAutomationForm['getDraft']> | undefined, catalog: readonly ICloudProjectTriggerCatalogEntry[] = []): CloudProjectAutomationForm {
+		function createForm(container: HTMLElement, draft: ReturnType<CloudProjectAutomationForm['getDraft']> | undefined, catalog: readonly ICloudProjectTriggerCatalogEntry[] = [], validateTriggers?: () => Promise<ICloudProjectTriggerValidation>): CloudProjectAutomationForm {
 			const instantiationService = store.add(new TestInstantiationService());
 			instantiationService.stub(IContextViewService, new class extends mock<IContextViewService>() { });
-			return store.add(instantiationService.createInstance(CloudProjectAutomationForm, container, project, undefined, undefined, { save: async () => { }, cancel: () => { }, getTriggerCatalog: async () => catalog } as never, draft));
+			return store.add(instantiationService.createInstance(CloudProjectAutomationForm, container, project, undefined, undefined, { save: async () => { }, cancel: () => { }, getTriggerCatalog: async () => catalog, validateTriggers } as never, draft));
 		}
 
 		function findInput(container: HTMLElement, label: string): HTMLInputElement | undefined {
@@ -175,9 +177,9 @@ suite('Cloud Projects drafts', () => {
 				{ event: 'workflow_run', label: 'Workflow runs', actions: ['requested', 'completed'], conclusions: new Map([['workflow_run.completed', ['success', 'failure']]]) },
 			];
 
-			async function openPicker() {
+			async function openPicker(validateTriggers?: () => Promise<ICloudProjectTriggerValidation>) {
 				const container = createContainer();
-				const form = createForm(container, undefined, catalog);
+				const form = createForm(container, undefined, catalog, validateTriggers);
 				await waitFor(() => findInput(container, 'Event'));
 				const select = (label: string) => findCloudProjectElements(container, element => element.tagName === 'SELECT' && element.getAttribute('aria-label') === label)[0] as HTMLSelectElement;
 				return {
@@ -187,7 +189,9 @@ suite('Cloud Projects drafts', () => {
 						select(label).value = value;
 						select(label).dispatchEvent(new mainWindow.Event('change', { bubbles: true }));
 					},
+					click: (label: string) => findCloudProjectElements(container, element => element.classList.contains('monaco-button') && element.textContent === label)[0].click(),
 					add: () => findCloudProjectElements(container, element => element.textContent === 'Add Event Trigger')[0].click(),
+					errors: () => findCloudProjectElements(container, element => element.classList.contains('form-error')).map(element => element.textContent).filter(text => text),
 				};
 			}
 
@@ -235,6 +239,42 @@ suite('Cloud Projects drafts', () => {
 					{ kind: 'event', event: 'workflow_run.completed', filters: { conclusions: ['failure'] } },
 				]);
 			});
+
+			test('the item labels error goes once the labels are right, and does not stay after adding', async () => {
+				const { form, input, add, errors } = await openPicker();
+				const itemLabels = input('Item labels: separate labels with commas and groups with semicolons; start a label with ! to require its absence');
+				type(itemLabels, '!');
+				add();
+				const refused = { errors: errors(), added: form.getDraft().eventTriggers.length };
+				type(itemLabels, '!; bug');
+				const stillWrong = errors();
+				type(itemLabels, '!wontfix');
+				const corrected = errors();
+				add();
+				assert.deepStrictEqual({ refused, stillWrong, corrected, after: errors(), added: form.getDraft().eventTriggers }, {
+					refused: { errors: ['Write a label after the !.'], added: 0 },
+					stillWrong: ['Write a label after the !.'],
+					corrected: [],
+					after: [],
+					added: [{ kind: 'event', event: 'issues.opened', filters: { itemLabels: [['!wontfix']] } }],
+				});
+			});
+
+			test('an answer about triggers that were removed in the meantime is not shown', () => runWithFakedTimers({}, async () => {
+				const answer = new DeferredPromise<ICloudProjectTriggerValidation>();
+				let checks = 0;
+				const { add, click, errors } = await openPicker(() => {
+					checks++;
+					return answer.p;
+				});
+				add();
+				await timeout(1000);
+				click('Remove');
+				await timeout(1000);
+				answer.error(new Error('This trigger is not valid.'));
+				await timeout(0);
+				assert.deepStrictEqual({ checks, errors: errors() }, { checks: 1, errors: [] });
+			}));
 		});
 
 		function createView(drafts: ICloudProjectsDraftsService, container: HTMLElement): CloudProjectAutomationsView {
