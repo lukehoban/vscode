@@ -362,7 +362,7 @@ export class CloudProjectOverviewView extends Disposable {
 			if (checked) {
 				void this._openerService.open(checked, { openExternal: true });
 			}
-		}, 'cloud-project-link-button').setAttribute('aria-label', localize('cloudProjects.overview.openLink', "Open {0} on GitHub", label));
+		}, 'cloud-project-link-button').setAttribute('aria-label', localize('cloudProjects.overview.openLink', "Open on GitHub: {0}", label));
 	}
 
 	private _renderCounts(): void {
