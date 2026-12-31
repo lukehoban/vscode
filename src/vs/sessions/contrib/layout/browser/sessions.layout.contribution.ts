@@ -6,7 +6,7 @@
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../workbench/common/contributions.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
-import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IConfigurationService, isConfigured } from '../../../../platform/configuration/common/configuration.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { MobileLayoutController } from './mobileSessionLayoutController.js';
 import { IAgentWorkbenchLayoutService } from '../../../browser/workbench.js';
@@ -62,7 +62,9 @@ export class SessionsSidePaneLayoutContribution extends Disposable implements IW
 			const position = configurationService.getValue<DetailsPosition>(SESSIONS_DETAILS_POSITION_SETTING);
 			layoutService.setDetailsPosition(position === 'left' || position === 'top' || position === 'bottom' ? position : 'right');
 			layoutService.setAuxiliaryBarFloating(configurationService.getValue(SESSIONS_FLOATING_DETAILS_SETTING) === true);
-			layoutService.setAutoHideSessionsList(toSessionsListAutoHide(configurationService.getValue(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING)));
+			const autoHide = toSessionsListAutoHide(configurationService.getValue(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING));
+			const chosen = autoHide !== 'never' || isConfigured(configurationService.inspect(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING));
+			layoutService.setAutoHideSessionsList(chosen ? autoHide : undefined);
 		};
 		update();
 		this._register(configurationService.onDidChangeConfiguration(event => {
@@ -113,7 +115,7 @@ Registry.as<IConfigurationRegistry>(Extensions.Configuration).registerConfigurat
 			default: 'never',
 			scope: ConfigurationScope.WINDOW,
 			tags: ['experimental'],
-			description: localize('sidePaneAutoHideSessionsList.description', "Controls whether opening the side panel of the desktop Agents window, for example to view Changes, hides the Sessions list and gives the side panel most of the width, keeping the chat readable. Resizing the side panel while it is sized this way is remembered for the next time. The Sessions list shows again when the side panel closes. Likewise, showing the Sessions list makes room by narrowing or closing the side panel, and hiding it again widens or reopens the side panel."),
+			description: localize('sidePaneAutoHideSessionsList.description', "Controls whether opening the side panel of the desktop Agents window, for example to view Changes, hides the Sessions list and gives the side panel most of the width, keeping the chat readable. Resizing the side panel while it is sized this way is remembered for the next time. The Sessions list shows again when the side panel closes. Likewise, showing the Sessions list makes room by narrowing or closing the side panel, and hiding it again widens or reopens the side panel. While this is not set, the Sessions list hides only in a window too narrow to show it beside the chat and the side panel, and shows again when it fits."),
 		},
 		[SESSIONS_LAYOUT_EDGE_TABS_SETTING]: {
 			type: 'boolean',

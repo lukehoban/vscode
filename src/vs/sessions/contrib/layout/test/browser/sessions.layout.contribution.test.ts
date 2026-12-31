@@ -94,12 +94,15 @@ suite('Sessions chat layout configuration', () => {
 		// A boolean of the earlier setting that is not migrated yet.
 		await configuration.setUserConfiguration(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, true);
 		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: () => true }));
+		// Chosen by the user, as opposed to the default.
+		await configuration.setUserConfiguration(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, 'never');
+		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: () => true }));
 		contribution.dispose();
 		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: () => true }));
 		store.add(new SessionsSidePaneLayoutContribution(configuration, upcastPartial<IAgentWorkbenchLayoutService>({
 			...layout, agentWorkbenchLayout: AgentWorkbenchLayout.Mobile,
 		})));
-		assert.deepStrictEqual(calls, ['right', false, 'autoHide:never', 'left', false, 'autoHide:never', 'bottom', true, 'autoHide:adaptive', 'bottom', true, 'autoHide:always']);
+		assert.deepStrictEqual(calls, ['right', false, 'autoHide:undefined', 'left', false, 'autoHide:undefined', 'bottom', true, 'autoHide:adaptive', 'bottom', true, 'autoHide:always', 'bottom', true, 'autoHide:never']);
 	});
 
 	test('forwards the pointer that webviews report to the layout edge tabs only while they are enabled, on the desktop', async () => {
