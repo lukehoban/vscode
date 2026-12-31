@@ -26,6 +26,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { deserializeCloudProjectPage, ICloudProjectPage, serializeCloudProjectPage } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPages.js';
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { CloudProjectChatNotice } from './cloudProjectChatNotice.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** One page of a Cloud Project, shown as a tab beside the coordinator chat. There is one tab per page and project. */
 export abstract class CloudProjectPageEditorInput extends EditorInput implements ICloudProjectPage {
@@ -111,6 +112,7 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 		@IThemeService themeService: IThemeService,
 		@IStorageService storageService: IStorageService,
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
+		@ICloudProjectsPagesService private readonly _pagesService: ICloudProjectsPagesService,
 	) {
 		super(id, group, telemetryService, themeService, storageService);
 	}
@@ -121,6 +123,7 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 		this._container = dom.append(parent, dom.$(`.cloud-project-page-editor.${this._containerClass}`));
 		// Clicking a blank area keeps focus in the page, which its accessibility help depends on.
 		this._container.tabIndex = -1;
+		this._container.setAttribute('role', 'group');
 		this._chatNotice = this._register(this._instantiationService.createInstance(CloudProjectChatNotice, this._container, () => this.focus()));
 	}
 
@@ -129,6 +132,7 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 		if (token.isCancellationRequested || !this._container) {
 			return;
 		}
+		this._container.setAttribute('aria-label', input.getTitle());
 		this._chatNotice?.setPage({ input, project: input.project });
 		this._hideView();
 		const kept = this._views.get(input);
@@ -189,6 +193,11 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 
 	override focus(): void {
 		super.focus();
+		if (this._pagesService.isPointerInput) {
+			// A click must not draw the focus ring of the first control. Focus still enters the page, and Tab goes on to that control.
+			this._container?.focus();
+			return;
+		}
 		this._shown?.view.focus();
 	}
 

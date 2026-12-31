@@ -14,6 +14,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { CloudProjectAutomationsView } from './cloudProjectAutomationsView.js';
 import { CloudProjectPageEditor, CloudProjectPageEditorInput, registerCloudProjectPage } from './cloudProjectPageEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** The Automations of one Cloud Project. */
 export class CloudProjectAutomationsEditorInput extends CloudProjectPageEditorInput {
@@ -35,8 +36,9 @@ export class CloudProjectAutomationsEditor extends CloudProjectPageEditor {
 		@IThemeService themeService: IThemeService,
 		@IStorageService storageService: IStorageService,
 		@IInstantiationService instantiationService: IInstantiationService,
+		@ICloudProjectsPagesService pagesService: ICloudProjectsPagesService,
 	) {
-		super(CloudProjectAutomationsEditor.ID, 'cloud-project-automations-editor', group, telemetryService, themeService, storageService, instantiationService);
+		super(CloudProjectAutomationsEditor.ID, 'cloud-project-automations-editor', group, telemetryService, themeService, storageService, instantiationService, pagesService);
 	}
 
 	protected override createView(instantiationService: IInstantiationService, container: HTMLElement, project: ICloudProject): CloudProjectAutomationsView {

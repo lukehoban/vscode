@@ -2164,6 +2164,95 @@ suite('Sessions - Workbench', () => {
 		};
 	}
 
+	/** A window host whose grid takes the width that the chat and the side pane need at least from the Sessions list, which the user made 400px wide. */
+	function createSqueezingWindowHost(windowWidth: number, mode?: SessionsListAutoHide) {
+		const window = createWindowHost(windowWidth, mode);
+		const { host } = window;
+		const grid = host.workbenchGrid as ITestWorkbench['workbenchGrid'] & { readonly width: number; readonly minimumWidth: number; setViewVisible(view: object, visible: boolean): void };
+		const { resizeView, setViewVisible } = grid;
+		const resizeSessionsList = (width: number) => {
+			const others = grid.minimumWidth - (host.partVisibility.sidebar ? 270 : 0);
+			resizeView(host.sideBarPartView, { width: Math.max(270, Math.min(width, grid.width - others)), height: 800 });
+		};
+		const squeeze = () => {
+			if (host.partVisibility.sidebar) {
+				resizeSessionsList(grid.getViewSize(host.sideBarPartView).width);
+			}
+		};
+		const layoutGrid = Reflect.get(host, '_layoutGrid') as () => void;
+		Object.assign(host, { _layoutGrid: () => { layoutGrid(); squeeze(); } });
+		Object.assign(grid, {
+			resizeView: (view: object, size: IViewSize) => view === host.sideBarPartView ? resizeSessionsList(size.width) : resizeView(view, size),
+			setViewVisible: (view: object, visible: boolean) => { setViewVisible(view, visible); squeeze(); },
+		});
+		resizeSessionsList(400);
+		const width = () => host.partVisibility.sidebar ? host.workbenchGrid.getViewSize(host.sideBarPartView).width : 0;
+		return {
+			...window,
+			dragSessionsListTo: (width: number) => resizeSessionsList(width),
+			openEditor: () => { window.openEditor(); return width(); },
+			resizeWindow: (...widths: number[]) => { widths.forEach(window.resizeWindow); return width(); },
+			toggleSessionsList: () => { toggleSessionsList.call(host); return width(); },
+		};
+	}
+
+	test('a Sessions list that hid in a narrow window takes the width that the user gave it again, however the window got there', () => {
+		const opened = (mode?: SessionsListAutoHide) => {
+			const window = createSqueezingWindowHost(1400, mode);
+			window.openEditor();
+			return window;
+		};
+		const steps = Array.from({ length: 70 }, (_, i) => 1390 - i * 10);
+		const stepwise = opened();
+		const oneJump = opened();
+		const again = opened();
+		const never = opened('never');
+		const openedNarrow = createSqueezingWindowHost(1400);
+		openedNarrow.resizeWindow(950);
+		const shownByUser = opened();
+
+		assert.deepStrictEqual({
+			stepwise: [stepwise.resizeWindow(...steps), stepwise.resizeWindow(910), stepwise.resizeWindow(...[...steps].reverse())],
+			oneJump: [oneJump.resizeWindow(700), oneJump.resizeWindow(1400)],
+			again: [again.resizeWindow(...steps), again.resizeWindow(920), again.resizeWindow(...steps), again.resizeWindow(1400)],
+			openedNarrow: [openedNarrow.openEditor(), openedNarrow.resizeWindow(700), openedNarrow.resizeWindow(1400)],
+			shownByUser: [shownByUser.resizeWindow(700), shownByUser.toggleSessionsList(), shownByUser.resizeWindow(1400)],
+			never: [never.resizeWindow(...steps), never.resizeWindow(1400)],
+		}, {
+			stepwise: [0, 274, 400],
+			oneJump: [0, 400],
+			again: [0, 284, 0, 400],
+			openedNarrow: [314, 0, 400],
+			shownByUser: [0, 270, 400],
+			// The grid of this host does not give the width back by itself.
+			never: [270, 270],
+		});
+	});
+
+	test('a width that the user drags the Sessions list to in a narrow window replaces the one from before, and one that the window only squeezed is left to the grid', () => {
+		const squeezed = () => {
+			const window = createSqueezingWindowHost(1400);
+			window.openEditor();
+			return { ...window, width: window.resizeWindow(950) };
+		};
+		const dragged = squeezed();
+		dragged.dragSessionsListTo(290);
+		const returned = squeezed();
+		returned.resizeWindow(700, 950);
+		returned.dragSessionsListTo(290);
+		const neverHidden = squeezed();
+
+		assert.deepStrictEqual({
+			dragged: [dragged.width, dragged.resizeWindow(700), dragged.resizeWindow(1400)],
+			returned: returned.resizeWindow(1400),
+			neverHidden: neverHidden.resizeWindow(1400),
+		}, {
+			dragged: [314, 0, 290],
+			returned: 290,
+			neverHidden: 314,
+		});
+	});
+
 	test('opening the side pane hides the Sessions list where it would push the side pane off screen and scrolls to it if that is not enough, unless the user chose never', () => {
 		const opened = (windowWidth: number, mode?: SessionsListAutoHide) => {
 			const { host, openEditor, scrolledToSidePane } = createWindowHost(windowWidth, mode);

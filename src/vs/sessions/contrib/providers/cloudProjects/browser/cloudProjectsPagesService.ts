@@ -3,7 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { addDisposableListener, EventType, onDidRegisterWindow } from '../../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../../base/browser/window.js';
 import { timeout } from '../../../../../base/common/async.js';
+import { Event } from '../../../../../base/common/event.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { waitForState } from '../../../../../base/common/observable.js';
 import { isEqual } from '../../../../../base/common/resources.js';
@@ -28,10 +31,13 @@ import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInp
 import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 
-export class CloudProjectsPagesService implements ICloudProjectsPagesService {
+export class CloudProjectsPagesService extends Disposable implements ICloudProjectsPagesService {
 	declare readonly _serviceBrand: undefined;
 
 	private _lastOpen = 0;
+	private _isPointerInput = false;
+
+	get isPointerInput(): boolean { return this._isPointerInput; }
 
 	constructor(
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
@@ -42,7 +48,13 @@ export class CloudProjectsPagesService implements ICloudProjectsPagesService {
 		@IEditorGroupsService private readonly _editorGroupsService: IEditorGroupsService,
 		@IEditorService private readonly _editorService: IEditorService,
 		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
-	) { }
+	) {
+		super();
+		this._register(Event.runAndSubscribe(onDidRegisterWindow, ({ window, disposables }) => {
+			disposables.add(addDisposableListener(window, EventType.POINTER_DOWN, () => this._isPointerInput = true, true));
+			disposables.add(addDisposableListener(window, EventType.KEY_DOWN, () => this._isPointerInput = false, true));
+		}, { window: mainWindow, disposables: this._store }));
+	}
 
 	async openPage(project: ICloudProject, input: EditorInput): Promise<void> {
 		if (!await this._showCoordinatorBeside(project)) {
@@ -98,7 +110,8 @@ export class CloudProjectsPagesService implements ICloudProjectsPagesService {
 	}
 }
 
-registerSingleton(ICloudProjectsPagesService, CloudProjectsPagesService, InstantiationType.Delayed);
+// Eager, as it has to see the click that opens the first page.
+registerSingleton(ICloudProjectsPagesService, CloudProjectsPagesService, InstantiationType.Eager);
 
 /** Opens requested conversations, and keeps the page tabs in step with the listed projects. */
 export class CloudProjectsPagesContribution extends Disposable implements IWorkbenchContribution {

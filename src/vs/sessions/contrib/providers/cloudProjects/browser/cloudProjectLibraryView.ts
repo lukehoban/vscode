@@ -25,7 +25,7 @@ import { filterCloudProjectArtifacts, getCloudProjectArtifactKind } from '../../
 import { CloudProjectArtifactPresentation, describeCloudProjectArtifactNotSaved, ICloudProjectArtifact, ICloudProjectArtifactContent } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
-import { appendIcon, findCloudProjectElements, canRetryListStatus, formatBytes, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
+import { appendIcon, findCloudProjectElements, canRetryListStatus, formatBytes, getListStatusMessage, loadingIcon, relativeTime, singleLine, appendRefreshButton } from './cloudProjectViewUtils.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 
 /** The library re-reads on this interval while it is visible. */
@@ -72,7 +72,7 @@ export class CloudProjectLibraryView extends Disposable {
 	}
 
 	focus(): void {
-		(findCloudProjectElements(this._root, element => element.tagName === 'INPUT' || element.tagName === 'BUTTON')[0] ?? this._root).focus();
+		(findCloudProjectElements(this._root, element => element.tagName === 'INPUT' || element.tagName === 'BUTTON' || element.getAttribute('tabindex') === '0')[0] ?? this._root).focus();
 	}
 
 	private _releaseImage(): void {
@@ -99,11 +99,7 @@ export class CloudProjectLibraryView extends Disposable {
 		const header = dom.append(this._root, dom.$('.cloud-project-header'));
 		dom.append(header, dom.$('h1.cloud-project-title', undefined, localize('cloudProjects.library.title', "Library")));
 		dom.append(header, dom.$('.cloud-project-subtitle', undefined, singleLine(this._project.name)));
-		const refresh = dom.append(dom.append(header, dom.$('.cloud-project-header-actions')), dom.$<HTMLButtonElement>('button', { type: 'button' }));
-		refresh.className = 'cloud-project-button';
-		refresh.dataset.key = 'refresh';
-		refresh.textContent = localize('cloudProjects.view.refresh', "Refresh");
-		this._renderStore.add(dom.addDisposableListener(refresh, dom.EventType.CLICK, () => void this._model.refresh()));
+		appendRefreshButton(dom.append(header, dom.$('.cloud-project-header-actions')), this._renderStore, () => void this._model.refresh());
 
 		const model = this._model;
 		const message = getListStatusMessage(model.status, 'library');

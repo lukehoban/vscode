@@ -3,13 +3,16 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import './media/cloudProjectPage.css';
 import * as dom from '../../../../../base/browser/dom.js';
+import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { CodeWindow } from '../../../../../base/browser/window.js';
 import { fromNow } from '../../../../../base/common/date.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { localize } from '../../../../../nls.js';
-import { IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { defaultButtonStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
+import { DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { CLOUD_PROJECTS_DOUBLE_CLICK_GUARD_MS, shouldSwallowCloudProjectsBackdropPress } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 
@@ -84,6 +87,18 @@ export function appendIcon(parent: HTMLElement, icon: ThemeIcon): HTMLElement {
 	element.className = ThemeIcon.asClassName(icon);
 	element.setAttribute('aria-hidden', 'true');
 	return element;
+}
+
+/** Appends the Refresh button that ends the header of every page. It is an icon, which leaves the room to the project name. */
+export function appendRefreshButton(parent: HTMLElement, store: DisposableStore, run: () => void): Button {
+	const label = localize('cloudProjects.view.refresh', "Refresh");
+	const button = store.add(new Button(parent, { ...defaultButtonStyles, secondary: true, title: label, ariaLabel: label }));
+	button.icon = Codicon.refresh;
+	button.element.classList.add('cloud-project-refresh');
+	button.element.dataset.key = 'refresh';
+	button.element.dataset.focusKey = 'refresh';
+	store.add(button.onDidClick(run));
+	return button;
 }
 
 export const loadingIcon = ThemeIcon.modify(Codicon.loading, 'spin');

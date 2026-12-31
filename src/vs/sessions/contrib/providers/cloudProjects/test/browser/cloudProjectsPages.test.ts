@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { mainWindow } from '../../../../../../base/browser/window.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../../base/common/lifecycle.js';
@@ -36,7 +37,7 @@ import { ICloudProjectsPagesService } from '../../browser/cloudProjectsPages.js'
 import { ICloudProjectsDraftsService } from '../../browser/cloudProjectsDraftsService.js';
 import { CloudProjectSettingsEditorInput } from '../../browser/cloudProjectSettingsEditorInput.js';
 import { CloudProjectsPagesContribution, CloudProjectsPagesService } from '../../browser/cloudProjectsPagesService.js';
-import { CloudProjectWorkersEditorInput } from '../../browser/cloudProjectWorkersEditor.js';
+import { CloudProjectWorkersEditor, CloudProjectWorkersEditorInput } from '../../browser/cloudProjectWorkersEditor.js';
 
 suite('Cloud Projects pages', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -104,7 +105,7 @@ suite('Cloud Projects pages', () => {
 		const asSession = (resource: URI) => new class extends mock<ISession>() { override readonly resource = resource; };
 		const shown = observableValue<ISession | undefined>('shown', options.shown ? asSession(getCloudProjectsCoordinatorResource(options.shown)) : undefined);
 		const restoreState = observableValue<ISessionEditorWorkingSetRestoreState>('restore', { owner: undefined, restoring: false, applying: false });
-		const service = new CloudProjectsPagesService(
+		const service = store.add(new CloudProjectsPagesService(
 			new class extends mock<ICloudProjectsService>() {
 				override mayOpeningSend() { return options.mayOpeningSend; }
 			},
@@ -129,7 +130,7 @@ suite('Cloud Projects pages', () => {
 				override async openEditor(...args: unknown[]): Promise<undefined> { calls.push(`open ${store.add(args[0] as EditorInput).getTitle()}`); }
 			},
 			new class extends mock<IChatWidgetService>() { },
-		);
+		));
 		return { service, calls };
 	}
 
@@ -232,6 +233,7 @@ suite('Cloud Projects pages', () => {
 					? { setPage() { }, dispose() { } }
 					: { look: () => looked.push(shown.projectId), focus() { }, dispose() { } }) as IInstantiationService['createInstance'];
 			},
+			new class extends mock<ICloudProjectsPagesService>() { },
 			new class extends mock<IWorkbenchLayoutService>() { override isRestored() { return windowRestored; } },
 			new class extends mock<ISessionEditorWorkingSetService>() { override readonly restoreState = restoreState; },
 		));
@@ -247,6 +249,43 @@ suite('Cloud Projects pages', () => {
 		editor.setOptions(undefined);
 		await show('opened');
 		assert.deepStrictEqual({ restored, looked }, { restored: [], looked: ['chat switch', 'opened'] });
+	});
+
+	test('a page opened with the pointer takes focus itself, one opened with the keyboard focuses its first control', async () => {
+		const { service } = createService({ mayOpeningSend: false });
+		const editor = store.add(new CloudProjectWorkersEditor(
+			new class extends mock<IEditorGroup>() { },
+			NullTelemetryService,
+			new TestThemeService(),
+			store.add(new InMemoryStorageService()),
+			new class extends mock<IInstantiationService>() {
+				override createInstance = ((ctor: unknown, container: HTMLElement) => {
+					if (ctor === CloudProjectChatNotice) {
+						return { setPage() { }, dispose() { } };
+					}
+					const control = document.createElement('button');
+					control.textContent = 'First control';
+					container.appendChild(control);
+					return { focus: () => control.focus(), dispose() { } };
+				}) as IInstantiationService['createInstance'];
+			},
+			service,
+		));
+		const parent = document.createElement('div');
+		document.body.appendChild(parent);
+		store.add(toDisposable(() => parent.remove()));
+		editor.create(parent);
+		await editor.setInput(store.add(new CloudProjectWorkersEditorInput(project('a'))), undefined, {}, CancellationToken.None);
+		const focused = (event: UIEvent) => {
+			mainWindow.dispatchEvent(event);
+			editor.focus();
+			return document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent;
+		};
+		assert.deepStrictEqual({
+			pointer: focused(new PointerEvent('pointerdown')),
+			keyboard: focused(new KeyboardEvent('keydown')),
+			pointerAgain: focused(new PointerEvent('pointerdown')),
+		}, { pointer: 'Workers - Project a', keyboard: 'First control', pointerAgain: 'Workers - Project a' });
 	});
 
 	test('only the page asked for last is opened', async () => {
