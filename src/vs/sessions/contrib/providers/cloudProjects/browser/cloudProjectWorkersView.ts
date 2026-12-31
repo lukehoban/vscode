@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
-import { findCloudProjectElements } from './cloudProjectViewUtils.js';
+import { findCloudProjectElements, appendRefreshButton } from './cloudProjectViewUtils.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
@@ -152,7 +152,7 @@ export class CloudProjectWorkersView extends Disposable {
 		if (model.view === 'active' && finished > 0) {
 			appendButton(actions, this._rowStore, localize('cloudProjects.workers.archiveFinished', "Archive All Finished"), () => void this._archiveFinished(), { disabled: this._archiving, ariaLabel: localize('cloudProjects.workers.archiveFinishedLabel', "Archive All Finished ({0})", finished), key: 'archiveFinished' });
 		}
-		appendButton(actions, this._rowStore, localize('cloudProjects.workers.refresh', "Refresh"), () => { this._archiveMessage = undefined; void model.refresh(); }, { key: 'refresh' });
+		appendRefreshButton(actions, this._rowStore, () => { this._archiveMessage = undefined; void model.refresh(); });
 	}
 
 	/** Confirms with the count, then archives only workers that are still finished; running and waiting ones are never touched. */

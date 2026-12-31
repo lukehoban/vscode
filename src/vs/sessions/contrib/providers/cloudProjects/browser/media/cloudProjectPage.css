@@ -7,7 +7,26 @@
 	height: 100%;
 	overflow: auto;
 	container: cloud-project-page / inline-size;
+}
+
+/* Focused only by a click that opens the page, which needs no ring. */
+.monaco-workbench .cloud-project-page-editor[tabindex="-1"]:focus {
 	outline: none;
+}
+
+/* A square with the height and corners of the text buttons beside it. */
+.monaco-workbench .cloud-project-refresh.monaco-button.codicon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	box-sizing: border-box;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: var(--vscode-cornerRadius-small);
+	font-size: 16px;
+	line-height: 16px;
 }
 
 /* Pages share the window with the coordinator chat, so they have to fit a side pane of about 400px. */

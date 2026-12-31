@@ -14,6 +14,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { CloudProjectLibraryView } from './cloudProjectLibraryView.js';
 import { CloudProjectPageEditor, CloudProjectPageEditorInput, registerCloudProjectPage } from './cloudProjectPageEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** The Library of one Cloud Project. */
 export class CloudProjectLibraryEditorInput extends CloudProjectPageEditorInput {
@@ -35,8 +36,9 @@ export class CloudProjectLibraryEditor extends CloudProjectPageEditor {
 		@IThemeService themeService: IThemeService,
 		@IStorageService storageService: IStorageService,
 		@IInstantiationService instantiationService: IInstantiationService,
+		@ICloudProjectsPagesService pagesService: ICloudProjectsPagesService,
 	) {
-		super(CloudProjectLibraryEditor.ID, 'cloud-project-view-editor', group, telemetryService, themeService, storageService, instantiationService);
+		super(CloudProjectLibraryEditor.ID, 'cloud-project-view-editor', group, telemetryService, themeService, storageService, instantiationService, pagesService);
 	}
 
 	protected override createView(instantiationService: IInstantiationService, container: HTMLElement, project: ICloudProject): CloudProjectLibraryView {

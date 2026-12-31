@@ -30,7 +30,7 @@ import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProje
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
 import { buildCloudProjectAccessibleText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
-import { appendIcon, capitalizeFirst, findCloudProjectElements, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
+import { appendIcon, capitalizeFirst, findCloudProjectElements, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine, appendRefreshButton } from './cloudProjectViewUtils.js';
 
 /** The overview re-reads on this interval while it is visible. Reads never resume a sandbox. */
 const pollIntervalMs = 30_000;
@@ -156,7 +156,7 @@ export class CloudProjectOverviewView extends Disposable {
 		dom.append(header, dom.$('h1.cloud-project-title', undefined, localize('cloudProjects.overview.title', "Overview")));
 		dom.append(header, dom.$('.cloud-project-subtitle', undefined, singleLine(this._project.name)));
 		const actions = dom.append(header, dom.$('.cloud-project-header-actions'));
-		this._button(actions, 'refresh', localize('cloudProjects.view.refresh', "Refresh"), () => void this._refresh());
+		appendRefreshButton(actions, this._renderStore, () => void this._refresh());
 	}
 
 	private _renderMessage(text: string, loading: boolean, retry: boolean): void {

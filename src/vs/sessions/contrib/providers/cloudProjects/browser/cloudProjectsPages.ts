@@ -14,6 +14,9 @@ export const ICloudProjectsPagesService = createDecorator<ICloudProjectsPagesSer
 export interface ICloudProjectsPagesService {
 	readonly _serviceBrand: undefined;
 
+	/** Whether the user last pressed a pointer rather than a key, so a page that opens now was asked for with the pointer. */
+	readonly isPointerInput: boolean;
+
 	/**
 	 * Shows a page as a tab beside the coordinator chat of `project`. The chat is left alone when showing it could send
 	 * something, and when the project has no coordinator chat of its own.

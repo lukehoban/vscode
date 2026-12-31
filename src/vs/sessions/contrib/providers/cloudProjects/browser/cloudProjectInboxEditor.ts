@@ -14,6 +14,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { CloudProjectInboxView } from './cloudProjectInboxView.js';
 import { CloudProjectPageEditor, CloudProjectPageEditorInput, registerCloudProjectPage } from './cloudProjectPageEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** The Inbox of one Cloud Project. */
 export class CloudProjectInboxEditorInput extends CloudProjectPageEditorInput {
@@ -35,8 +36,9 @@ export class CloudProjectInboxEditor extends CloudProjectPageEditor {
 		@IThemeService themeService: IThemeService,
 		@IStorageService storageService: IStorageService,
 		@IInstantiationService instantiationService: IInstantiationService,
+		@ICloudProjectsPagesService pagesService: ICloudProjectsPagesService,
 	) {
-		super(CloudProjectInboxEditor.ID, 'cloud-project-inbox-editor', group, telemetryService, themeService, storageService, instantiationService);
+		super(CloudProjectInboxEditor.ID, 'cloud-project-inbox-editor', group, telemetryService, themeService, storageService, instantiationService, pagesService);
 	}
 
 	protected override createView(instantiationService: IInstantiationService, container: HTMLElement, project: ICloudProject): CloudProjectInboxView {
