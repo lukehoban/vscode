@@ -5,6 +5,8 @@
 
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import * as dom from '../../../../../base/browser/dom.js';
+import { IAccessibilityService } from '../../../../../platform/accessibility/common/accessibility.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
@@ -15,7 +17,7 @@ import { buildCloudProjectsNeedsAttention } from '../../../../../workbench/contr
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
 import { singleLine } from './cloudProjectInboxWorkersUtils.js';
-import { CloudProjectsNeedsAttentionOpenContext } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
+import { CloudProjectsNeedsAttentionOpenContext, setCloudProjectsNeedsAttentionReturnFocus } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
 
 interface INeedsAttentionPick extends IQuickPickItem {
 	readonly project: ICloudProject;
@@ -40,14 +42,19 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 		const service = accessor.get(ICloudProjectsService);
 		const quickInput = accessor.get(IQuickInputService);
 		const editorService = accessor.get(IEditorService);
-		// Set only while a list is showing, so its help answers there and nowhere else. The list stays open when the help takes focus (the default would close it), so closing the help returns to it.
+		// Set only while a list is showing, so its help answers there and nowhere else.
+		const accessibilityService = accessor.get(IAccessibilityService);
 		const open = CloudProjectsNeedsAttentionOpenContext.bindTo(accessor.get(IContextKeyService));
 		const pick = async <T extends IQuickPickItem>(items: T[], placeHolder: string): Promise<T | undefined> => {
 			open.set(true);
+			const previous = dom.getActiveElement();
+			setCloudProjectsNeedsAttentionReturnFocus(dom.isHTMLElement(previous) ? previous : undefined);
 			try {
-				return await quickInput.pick(items, { placeHolder, ignoreFocusLost: true });
+				// With a screen reader the list stays open when its help takes focus (the default would close it), so closing the help returns to it.
+				return await quickInput.pick(items, { placeHolder, ignoreFocusLost: accessibilityService.isScreenReaderOptimized() });
 			} finally {
 				open.reset();
+				setCloudProjectsNeedsAttentionReturnFocus(undefined);
 			}
 		};
 		if (service.model.state.kind !== 'ready') {
