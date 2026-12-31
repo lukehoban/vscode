@@ -420,6 +420,7 @@ export class CloudProjectsViewPane extends ViewPane {
 					label: pinned ? localize('cloudProjects.action.unpin', "Unpin") : localize('cloudProjects.action.pin', "Pin"),
 					run: () => this.actionsService.togglePinned(project),
 				}),
+				toAction({ id: 'cloudProjects.copyAppLink', label: localize('cloudProjects.action.copyAppLink', "Copy VS Code Link"), run: () => this.actionsService.copyAppLink(project) }),
 				new Separator(),
 			]),
 			...(element.shared && project.link ? [
