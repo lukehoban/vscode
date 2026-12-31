@@ -5,6 +5,7 @@
 
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../../base/common/codicons.js';
+import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../../../base/common/map.js';
 import { disposableTimeout } from '../../../../../../base/common/async.js';
@@ -60,6 +61,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 	private readonly _registration = this._register(new MutableDisposable<DisposableStore>());
 	private readonly _draftRestores = this._register(new MutableDisposable());
 	private readonly _sessions = new ResourceMap<CloudProjectsCoordinatorChatSession>();
+	private readonly _onDidChangeSessions = this._register(new Emitter<void>());
 	/** The model each open conversation last accepted, to restore the picker when a change is refused. */
 	private readonly _acceptedModels = new ResourceMap<string>();
 	/** The pickers of each open conversation that has models. */
@@ -109,7 +111,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch, undefined, this._logService));
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
 		// Loading a conversation picks up its undelivered messages; one that is loaded already did.
-		store.add(this._cloudProjectsService.registerSendCheck(sessionId => !this._sessions.has(getCloudProjectsCoordinatorResource(sessionId)) && outbox.hasUndelivered(sessionId)));
+		store.add(this._cloudProjectsService.registerSendCheck(sessionId => !this._sessions.has(getCloudProjectsCoordinatorResource(sessionId)) && outbox.hasUndelivered(sessionId), Event.any<unknown>(outbox.onDidChange, this._onDidChangeSessions.event)));
 
 		store.add(this._chatSessionsService.registerChatSessionContribution({
 			type: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
@@ -220,12 +222,14 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 					tabVisibility: createCloudProjectsTabVisibility(this._chatWidgetService, sessionResource),
 				});
 				this._sessions.set(sessionResource, session);
+				this._onDidChangeSessions.fire();
 				const listeners = new DisposableStore();
 				listeners.add(session.onWillDispose(() => {
 					listeners.dispose();
 					if (this._sessions.get(sessionResource) === session) {
 						this._sessions.delete(sessionResource);
 						this._setOptionGroups(sessionResource, undefined);
+						this._onDidChangeSessions.fire();
 					}
 				}));
 				listeners.add(session.onDidChangeIsWorker(() => identity.update()));

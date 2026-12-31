@@ -19,6 +19,7 @@ import { IContextViewService } from '../../../../../platform/contextview/browser
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IEditorOptions } from '../../../../../platform/editor/common/editor.js';
+import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
@@ -37,6 +38,7 @@ import { ICloudProjectMemory, ICloudProjectsEnvironments, ICloudProjectsAccountS
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
+import { CloudProjectChatNotice } from './cloudProjectChatNotice.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
 import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
 
@@ -71,6 +73,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 
 	static readonly ID = 'sessions.editor.cloudProjectSettings';
 
+	private _host: HTMLElement | undefined;
+	private _chatNotice: CloudProjectChatNotice | undefined;
 	private _root: HTMLElement | undefined;
 	private readonly _inputStore = this._register(new DisposableStore());
 	private readonly _content = this._register(new DisposableStore());
@@ -101,12 +105,15 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		@IEditorService private readonly editorService: IEditorService,
 		@ICloudProjectsService private readonly cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsActionsService private readonly actionsService: ICloudProjectsActionsService,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
 	) {
 		super(CloudProjectSettingsEditor.ID, group, telemetryService, themeService, storageService);
 	}
 
 	protected override createEditor(parent: HTMLElement): void {
-		this._root = dom.append(parent, dom.$('.cloud-project-settings'));
+		this._host = dom.append(parent, dom.$('.cloud-project-settings-host'));
+		this._chatNotice = this._register(this.instantiationService.createInstance(CloudProjectChatNotice, this._host, () => this.focus()));
+		this._root = dom.append(this._host, dom.$('.cloud-project-settings'));
 		this._root.tabIndex = -1;
 		this._root.setAttribute('role', 'region');
 	}
@@ -124,6 +131,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		if (token.isCancellationRequested) {
 			return;
 		}
+		this._chatNotice?.setPage(input.target.kind === 'project' ? { input, project: input.target.project } : undefined);
 		this._inputStore.clear();
 		this._status = undefined;
 		this._memoryDraft = undefined;
@@ -160,6 +168,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	}
 
 	override clearInput(): void {
+		this._chatNotice?.setPage(undefined);
 		this._inputStore.clear();
 		this._content.clear();
 		this._projectModel = this._accountModel = this._agentsModel = this._connectorsModel = undefined;
@@ -167,8 +176,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	}
 
 	override layout(dimension: dom.Dimension): void {
-		if (this._root) {
-			this._root.style.height = `${dimension.height}px`;
+		if (this._host) {
+			this._host.style.height = `${dimension.height}px`;
 		}
 	}
 

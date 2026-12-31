@@ -38,8 +38,9 @@ Each section registers itself with `ICloudProjectsService.registerSection`; the 
 
 A section opens as a tab in the side pane, and the project's coordinator chat shows next to it. There is one tab per section and project. A worker conversation opens as another tab, so the coordinator stays visible. Both use the same chat session type: `cloudProjectsChatIdentity.ts` names each chat after the agent it talks to, and each open chat publishes its own model and effort pickers.
 
-- Showing a chat follows up its undelivered messages, which can send them again. So opening a section leaves the current chat alone while `ICloudProjectsService.mayOpeningSend` says that could happen. Opening the coordinator itself is always possible.
+- Showing a chat follows up its undelivered messages, which can send them again. So opening a section leaves the current chat alone while `ICloudProjectsService.mayOpeningSend` says that could happen, and the page then says so and offers **Open Chat** (`cloudProjectChatNotice.ts`). Nothing is shown while `wouldOpeningSend` is still unknown.
 - The tabs belong to the chat they were opened beside: they come back when that chat is shown again and after a reload. Settings is not restored.
+- Opening or selecting Overview records that the user looked at the project. A tab that is restored does not.
 - The Inbox and Automations views are kept while another tab is in front, so typed text is not lost. They implement `reveal`. Switching to another chat still discards it.
 
 ## How requests reach the service

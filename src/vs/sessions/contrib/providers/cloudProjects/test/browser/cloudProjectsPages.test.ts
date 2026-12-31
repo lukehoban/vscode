@@ -4,10 +4,17 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { CancellationToken } from '../../../../../../base/common/cancellation.js';
+import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
+import { InMemoryStorageService } from '../../../../../../platform/storage/common/storage.js';
+import { NullTelemetryService } from '../../../../../../platform/telemetry/common/telemetryUtils.js';
+import { TestThemeService } from '../../../../../../platform/theme/test/common/testThemeService.js';
 import { EditorInput } from '../../../../../../workbench/common/editor/editorInput.js';
 import { IChatWidgetService } from '../../../../../../workbench/contrib/chat/browser/chat.js';
 import { ISessionsService } from '../../../../../../workbench/contrib/sessions/browser/sessionsService.js';
@@ -15,12 +22,16 @@ import { ISessionsManagementService } from '../../../../../../workbench/contrib/
 import { ICloudProjectsService } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectsCoordinatorResource } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
+import { ICloudProjectsManagement } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { CloudProjectsModel } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { IEditorGroup, IEditorGroupsService, IEditorPart } from '../../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../../workbench/services/editor/common/editorService.js';
 import { IWorkbenchLayoutService } from '../../../../../../workbench/services/layout/browser/layoutService.js';
 import { ISession } from '../../../../../../workbench/services/sessions/common/session.js';
 import { ISessionEditorWorkingSetRestoreState, ISessionEditorWorkingSetService } from '../../../../layout/common/sessionEditorWorkingSet.js';
-import { CloudProjectOverviewEditorInput } from '../../browser/cloudProjectOverviewEditor.js';
+import { CloudProjectChatNotice } from '../../browser/cloudProjectChatNotice.js';
+import { CloudProjectOverviewEditor, CloudProjectOverviewEditorInput } from '../../browser/cloudProjectOverviewEditor.js';
+import { ICloudProjectsPagesService } from '../../browser/cloudProjectsPages.js';
 import { CloudProjectsPagesService } from '../../browser/cloudProjectsPagesService.js';
 import { CloudProjectWorkersEditorInput } from '../../browser/cloudProjectWorkersEditor.js';
 
@@ -57,8 +68,8 @@ suite('Cloud Projects pages', () => {
 			},
 			new class extends mock<ISessionsService>() {
 				override readonly gridHost = new class extends mock<ISessionsService['gridHost']>() { override readonly session = shown; };
-				override showSession(): void {
-					calls.push('show chat');
+				override showSession(_resource: URI, options?: { preserveFocus?: boolean }): void {
+					calls.push(options?.preserveFocus ? 'show chat' : 'show and focus chat');
 					restoreState.set({ owner: undefined, restoring: true, applying: false }, undefined);
 					setTimeout(() => {
 						calls.push('tabs restored');
@@ -73,7 +84,7 @@ suite('Cloud Projects pages', () => {
 				override readonly mainPart = new class extends mock<IEditorPart>() { override readonly activeGroup = new class extends mock<IEditorGroup>() { }; } as IEditorGroupsService['mainPart'];
 			},
 			new class extends mock<IEditorService>() {
-				override async openEditor(...args: unknown[]): Promise<undefined> { calls.push(`open ${(args[0] as EditorInput).getTitle()}`); }
+				override async openEditor(...args: unknown[]): Promise<undefined> { calls.push(`open ${store.add(args[0] as EditorInput).getTitle()}`); }
 			},
 			new class extends mock<IChatWidgetService>() { },
 		);
@@ -99,6 +110,101 @@ suite('Cloud Projects pages', () => {
 			mayOpeningSend: ['open Overview - Project a'],
 			noCoordinator: ['open Overview - Project a'],
 		});
+	});
+
+	test('the chat is shown despite undelivered messages when the user asks for it, with the page still beside it', async () => {
+		const { service, calls } = createService({ mayOpeningSend: true });
+		const target = project('a', 's');
+		await service.openChatBeside(target, store.add(new CloudProjectOverviewEditorInput(target)));
+		assert.deepStrictEqual(calls, ['show and focus chat', 'tabs restored', 'open Overview - Project a']);
+	});
+
+	test('a page explains that its chat is held back only while that is so, and opens it from the button', () => {
+		const target = project('a', 's');
+		let wouldSend: boolean | undefined;
+		const sendCheck = store.add(new Emitter<void>());
+		const shown = observableValue<ISession | undefined>('shown', undefined);
+		const restored = observableValue('restored', false);
+		const restoreState = observableValue<ISessionEditorWorkingSetRestoreState>('restore', { owner: undefined, restoring: false, applying: false });
+		const opened: string[] = [];
+		let pageFocused = 0;
+		const parent = document.createElement('div');
+		document.body.appendChild(parent);
+		store.add(toDisposable(() => parent.remove()));
+		const notice = store.add(new CloudProjectChatNotice(
+			parent,
+			() => pageFocused++,
+			new class extends mock<ICloudProjectsService>() {
+				override readonly model = store.add(new CloudProjectsModel(() => new class extends mock<ICloudProjectsManagement>() { }));
+				override readonly onDidChangeSendCheck = sendCheck.event;
+				override wouldOpeningSend() { return wouldSend; }
+			},
+			new class extends mock<ICloudProjectsPagesService>() {
+				override async openChatBeside(opening: ICloudProject) {
+					opened.push(opening.projectId);
+					shown.set(new class extends mock<ISession>() { override readonly resource = getCloudProjectsCoordinatorResource('s'); }, undefined);
+				}
+			},
+			new class extends mock<ISessionsService>() {
+				override readonly initialRestoreComplete = restored;
+				override readonly gridHost = new class extends mock<ISessionsService['gridHost']>() { override readonly session = shown; };
+			},
+			new class extends mock<ISessionsManagementService>() {
+				override readonly onDidChangeSessions = Event.None;
+				override getSession(resource: URI) { return new class extends mock<ISession>() { override readonly resource = resource; }; }
+			},
+			new class extends mock<ISessionEditorWorkingSetService>() { override readonly restoreState = restoreState; },
+		));
+		const button = () => parent.getElementsByClassName('monaco-button')[0] as HTMLElement | undefined;
+		const set = (value: boolean | undefined) => { wouldSend = value; sendCheck.fire(); return !!button(); };
+
+		notice.setPage({ input: store.add(new CloudProjectOverviewEditorInput(target)), project: target });
+		set(true);
+		const whileRestoring = !!button();
+		restored.set(true, undefined);
+		const undelivered = !!button();
+		const unknown = set(undefined);
+		set(true);
+		button()!.focus();
+		const delivered = set(false);
+		const pageFocusedAfterDelivery = pageFocused;
+		set(true);
+		button()!.focus();
+		button()!.click();
+		assert.deepStrictEqual(
+			{ whileRestoring, undelivered, unknown, delivered, pageFocusedAfterDelivery, opened, noticeBesideChat: !!button(), pageFocused },
+			{ whileRestoring: false, undelivered: true, unknown: false, delivered: false, pageFocusedAfterDelivery: 1, opened: ['a'], noticeBesideChat: false, pageFocused: 1 });
+	});
+
+	test('only an Overview the user opened or selected counts as looked at, not a restored one', async () => {
+		const looked: string[] = [];
+		const restoreState = observableValue<ISessionEditorWorkingSetRestoreState>('restore', { owner: undefined, restoring: false, applying: false });
+		let windowRestored = false;
+		const editor = store.add(new CloudProjectOverviewEditor(
+			new class extends mock<IEditorGroup>() { },
+			NullTelemetryService,
+			new TestThemeService(),
+			store.add(new InMemoryStorageService()),
+			new class extends mock<IInstantiationService>() {
+				override createInstance = ((ctor: unknown, _container: HTMLElement, shown: ICloudProject) => ctor === CloudProjectChatNotice
+					? { setPage() { }, dispose() { } }
+					: { look: () => looked.push(shown.projectId), focus() { }, dispose() { } }) as IInstantiationService['createInstance'];
+			},
+			new class extends mock<IWorkbenchLayoutService>() { override isRestored() { return windowRestored; } },
+			new class extends mock<ISessionEditorWorkingSetService>() { override readonly restoreState = restoreState; },
+		));
+		editor.create(document.createElement('div'));
+		const show = async (id: string) => editor.setInput(store.add(new CloudProjectOverviewEditorInput(project(id))), undefined, {}, CancellationToken.None);
+
+		await show('reload');
+		windowRestored = true;
+		restoreState.set({ owner: undefined, restoring: true, applying: true }, undefined);
+		await show('chat switch');
+		restoreState.set({ owner: undefined, restoring: false, applying: false }, undefined);
+		const restored = [...looked];
+		editor.setOptions(undefined);
+		await show('opened');
+		assert.deepStrictEqual({ restored, looked }, { restored: [], looked: ['chat switch', 'opened'] });
 	});
 
 	test('only the page asked for last is opened', async () => {

@@ -15,7 +15,7 @@ import { TestConfigurationService } from '../../../../../../../platform/configur
 import { TestInstantiationService } from '../../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ILogService, NullLogService } from '../../../../../../../platform/log/common/log.js';
 import { INotificationService, NoOpNotification } from '../../../../../../../platform/notification/common/notification.js';
-import { InMemoryStorageService, IStorageService } from '../../../../../../../platform/storage/common/storage.js';
+import { InMemoryStorageService, IStorageService, StorageScope, StorageTarget } from '../../../../../../../platform/storage/common/storage.js';
 import { IChatWidget, IChatWidgetService } from '../../../../../chat/browser/chat.js';
 import { IChatSession, IChatSessionsService } from '../../../../../chat/common/chatSessionsService.js';
 import { IChatAgentService } from '../../../../../chat/common/participants/chatAgents.js';
@@ -32,22 +32,28 @@ suite('Cloud Projects chat contribution', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function createContribution(widgets: readonly IChatWidget[] = []) {
+	function createContribution({ widgets = [], undelivered = [] }: { widgets?: readonly IChatWidget[]; undelivered?: readonly string[] } = {}) {
 		const chatSessionsService = new MockChatSessionsService();
 		const warnings: string[] = [];
 		const instantiationService = store.add(new TestInstantiationService());
 		instantiationService.set(IConfigurationService, new TestConfigurationService({ [CLOUD_PROJECTS_ENABLED_SETTING]: true, [CLOUD_PROJECTS_USE_MOCK_SETTING]: true }));
 		instantiationService.set(IChatSessionsService, chatSessionsService);
 		instantiationService.set(IChatAgentService, upcastPartial<IChatAgentService>({ registerDynamicAgent: () => Disposable.None }));
-		instantiationService.set(IStorageService, store.add(new InMemoryStorageService()));
+		const storageService = store.add(new InMemoryStorageService());
+		storageService.store('cloudProjects.outbox', JSON.stringify(undelivered.map(sessionId => ({ sessionId, commandId: `command-${sessionId}`, kind: 'prompt', payload: {}, createdAt: Date.now(), status: 'unknownOutcome' }))), StorageScope.PROFILE, StorageTarget.MACHINE);
+		instantiationService.set(IStorageService, storageService);
 		instantiationService.set(ILogService, new NullLogService());
 		instantiationService.set(INotificationService, upcastPartial<INotificationService>({ notify: notification => { warnings.push(String(notification.message)); return new NoOpNotification(); } }));
 		instantiationService.set(IChatWidgetService, upcastPartial<IChatWidgetService>({ getAllWidgets: () => widgets, onDidAddWidget: Event.None, onDidRemoveWidget: Event.None, onDidChangeWidgetVisibility: Event.None }));
 		const model = store.add(new CloudProjectsModel(() => upcastPartial<ICloudProjectsManagement>({})));
+		const sendCheck = { mayOpeningSend: (_sessionId: string) => false, changes: 0 };
 		instantiationService.set(ICloudProjectsService, upcastPartial<ICloudProjectsService>({
 			model,
 			data: upcastPartial<ICloudProjectsDataProvider>({ getInboxSummary: async () => ({ projects: [] }) }),
-			registerSendCheck: () => Disposable.None,
+			registerSendCheck: (check, onDidChange) => {
+				sendCheck.mayOpeningSend = check;
+				return onDidChange(() => sendCheck.changes++);
+			},
 		}));
 		store.add(instantiationService.createInstance(CloudProjectsChatContribution));
 		const open = async (sessionId: string) => store.add(await chatSessionsService.getOrCreateChatSession(getCloudProjectsCoordinatorResource(sessionId), CancellationToken.None));
@@ -56,8 +62,18 @@ suite('Cloud Projects chat contribution', () => {
 			const current = chatSessionsService.getSessionOption(session.sessionResource, group.id) ?? session.options?.get(group.id);
 			return current === undefined ? [] : [{ id: group.id, items: group.items.map(item => item.id), current }];
 		});
-		return { chatSessionsService, open, pickers, warnings };
+		return { chatSessionsService, open, pickers, warnings, sendCheck };
 	}
+
+	test('a chat with undelivered messages may send until it is open, and changes are reported', async () => {
+		const { open, sendCheck } = createContribution({ undelivered: ['session-coordinator'] });
+		const before = { undelivered: sendCheck.mayOpeningSend('session-coordinator'), other: sendCheck.mayOpeningSend('session-review'), changes: sendCheck.changes };
+		const chat = await open('session-coordinator');
+		const opened = { undelivered: sendCheck.mayOpeningSend('session-coordinator'), reported: sendCheck.changes > 0 };
+		const changes = sendCheck.changes;
+		chat.dispose();
+		assert.deepStrictEqual({ before, opened, closeReported: sendCheck.changes > changes }, { before: { undelivered: true, other: false, changes: 0 }, opened: { undelivered: false, reported: true }, closeReported: true });
+	});
 
 	// `session-coordinator` and `session-review` are the sample sessions with models.
 	test('opening a worker without models keeps the model list while another open chat has models', async () => {
@@ -105,7 +121,7 @@ suite('Cloud Projects chat contribution', () => {
 			lockToCodingAgent: (_name: string, displayName: string, agentId: string) => { widget.lockedAgentId = agentId; locks.push(displayName); },
 			setInputPlaceholder: (placeholder: string) => { locks.push(placeholder); },
 		};
-		const { chatSessionsService, open } = createContribution([widget as unknown as IChatWidget]);
+		const { chatSessionsService, open } = createContribution({ widgets: [widget as unknown as IChatWidget] });
 		const coordinator = await open('session-coordinator');
 		const worker = await open('session-review');
 		const show = (sessionResource: URI, hostLock?: string) => {

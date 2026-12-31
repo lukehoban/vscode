@@ -19,7 +19,7 @@ import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectSettingsEditor } from './cloudProjectSettingsEditor.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
-import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { CLOUD_PROJECTS_VIEW_ID } from './cloudProjectsView.js';
 
 Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane(

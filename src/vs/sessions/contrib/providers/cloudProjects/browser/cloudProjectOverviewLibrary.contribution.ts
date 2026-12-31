@@ -12,7 +12,7 @@ import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { CloudProjectLibraryEditorInput } from './cloudProjectLibraryEditor.js';
 import { CloudProjectOverviewEditorInput } from './cloudProjectOverviewEditor.js';
-import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** Adds the Overview and Library entries to every project while Cloud Projects is turned on. */
 class CloudProjectOverviewLibraryContribution extends Disposable implements IWorkbenchContribution {

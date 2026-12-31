@@ -25,6 +25,7 @@ import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { deserializeCloudProjectPage, serializeCloudProjectPage } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPages.js';
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
+import { CloudProjectChatNotice } from './cloudProjectChatNotice.js';
 
 /** One page of a Cloud Project, shown as a tab beside the coordinator chat. There is one tab per page and project. */
 export abstract class CloudProjectPageEditorInput extends EditorInput {
@@ -54,6 +55,10 @@ export abstract class CloudProjectPageEditorInput extends EditorInput {
 	}
 	override matches(other: EditorInput | IUntypedEditorInput): boolean {
 		return super.matches(other) || (other instanceof CloudProjectPageEditorInput && other.typeId === this.typeId && other.project.projectId === this._project.projectId);
+	}
+
+	override copy(): CloudProjectPageEditorInput {
+		return new (this.constructor as new (project: ICloudProject) => CloudProjectPageEditorInput)(this._project);
 	}
 
 	/** Takes over what a newer list says about the project, and whether the tab must name it. */
@@ -89,6 +94,7 @@ interface IShownView extends IDisposable {
 /** Shows the view of a {@link CloudProjectPageEditorInput}. */
 export abstract class CloudProjectPageEditor extends EditorPane {
 	private _container: HTMLElement | undefined;
+	private _chatNotice: CloudProjectChatNotice | undefined;
 	private readonly _views = this._register(new DisposableMap<EditorInput, IShownView>());
 	private _shown: IShownView | undefined;
 
@@ -110,6 +116,7 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 		this._container = dom.append(parent, dom.$(`.cloud-project-page-editor.${this._containerClass}`));
 		// Clicking a blank area keeps focus in the page, which its accessibility help depends on.
 		this._container.tabIndex = -1;
+		this._chatNotice = this._register(this._instantiationService.createInstance(CloudProjectChatNotice, this._container, () => this.focus()));
 	}
 
 	override async setInput(input: CloudProjectPageEditorInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
@@ -117,6 +124,7 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 		if (token.isCancellationRequested || !this._container) {
 			return;
 		}
+		this._chatNotice?.setPage({ input, project: input.project });
 		this._hideView();
 		const kept = this._views.get(input);
 		if (kept) {
@@ -145,6 +153,7 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 	}
 
 	override clearInput(): void {
+		this._chatNotice?.setPage(undefined);
 		this._hideView();
 		super.clearInput();
 	}

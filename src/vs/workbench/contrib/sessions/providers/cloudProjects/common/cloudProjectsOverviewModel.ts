@@ -66,6 +66,8 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 	}
 
 	private _automationsReadAt = 0;
+	private _loaded = false;
+	private _looked = false;
 	private _markedLooked = false;
 
 	/** Reads only the automations again, for the retry beside their error. */
@@ -196,8 +198,19 @@ export class CloudProjectsOverviewModel extends CloudProjectsPagedModel<ICloudPr
 		await super.refresh();
 		await summaries;
 		this._fireChange();
-		if (this.status === CloudProjectsListStatus.Ready && !this._markedLooked) {
-			// Opening the overview is what looks at it, once per open. The write never resumes a sandbox, and failing is harmless.
+		this._loaded ||= this.status === CloudProjectsListStatus.Ready;
+		this._markLooked();
+	}
+
+	/** Records that the user opened the overview, as opposed to it being restored. Sent once, after the overview was read. */
+	look(): void {
+		this._looked = true;
+		this._markLooked();
+	}
+
+	private _markLooked(): void {
+		if (this._looked && this._loaded && !this._markedLooked) {
+			// The write never resumes a sandbox, and failing is harmless.
 			this._markedLooked = true;
 			this._provider.markLooked(this.project.projectId).catch(() => undefined);
 		}

@@ -8,7 +8,6 @@ import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { waitForState } from '../../../../../base/common/observable.js';
 import { isEqual } from '../../../../../base/common/resources.js';
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
-import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IWorkbenchContribution } from '../../../../../workbench/common/contributions.js';
 import { EditorsOrder } from '../../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
@@ -25,22 +24,7 @@ import { IWorkbenchLayoutService, Parts } from '../../../../../workbench/service
 import { ISessionsManagementService } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
-
-export const ICloudProjectsPagesService = createDecorator<ICloudProjectsPagesService>('cloudProjectsPagesService');
-
-/** Shows the pages and conversations of a project in the side pane, beside the chat of its coordinator. */
-export interface ICloudProjectsPagesService {
-	readonly _serviceBrand: undefined;
-
-	/**
-	 * Shows a page as a tab beside the coordinator chat of `project`. The chat is left alone when showing it could send
-	 * something, and when the project has no coordinator chat of its own.
-	 */
-	openPage(project: ICloudProject, input: EditorInput): Promise<void>;
-
-	/** Shows a conversation: a project's own coordinator in the main area, any other one as a tab beside it. */
-	openConversation(request: ICloudProjectSessionOpenRequest): Promise<void>;
-}
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 export class CloudProjectsPagesService implements ICloudProjectsPagesService {
 	declare readonly _serviceBrand: undefined;
@@ -66,6 +50,16 @@ export class CloudProjectsPagesService implements ICloudProjectsPagesService {
 		await this._editorService.openEditor(input, { pinned: true }, this._editorGroupsService.mainPart.activeGroup);
 	}
 
+	async openChatBeside(project: ICloudProject, page: EditorInput): Promise<void> {
+		// Showing the chat replaces the open tabs, which disposes the page, so it is opened anew.
+		const input = page.copy();
+		if (!await this._showCoordinatorBeside(project, true)) {
+			input.dispose();
+			return;
+		}
+		await this._editorService.openEditor(input, { pinned: true, preserveFocus: true }, this._editorGroupsService.mainPart.activeGroup);
+	}
+
 	async openConversation(request: ICloudProjectSessionOpenRequest): Promise<void> {
 		const { project, sessionId, shared } = request;
 		const resource = shared ? getCloudProjectsSharedResource(sessionId) : getCloudProjectsCoordinatorResource(sessionId);
@@ -79,17 +73,17 @@ export class CloudProjectsPagesService implements ICloudProjectsPagesService {
 		}
 	}
 
-	/** Prepares the side pane. Returns `false` when something else was opened in the meantime. */
-	private async _showCoordinatorBeside(project: ICloudProject): Promise<boolean> {
+	/** Prepares the side pane. Returns `false` when something else was opened in the meantime. Only a `requested` chat may send something or take focus. */
+	private async _showCoordinatorBeside(project: ICloudProject, requested = false): Promise<boolean> {
 		const open = ++this._lastOpen;
 		const sessionId = project.coordinator?.sessionId;
 		const resource = sessionId ? getCloudProjectsCoordinatorResource(sessionId) : undefined;
 		if (sessionId && resource
 			&& !isEqual(this._sessionsService.gridHost.session.get()?.resource, resource)
 			&& this._sessionsManagementService.getSession(resource)
-			&& !this._cloudProjectsService.mayOpeningSend(sessionId)
+			&& (requested || !this._cloudProjectsService.mayOpeningSend(sessionId))
 		) {
-			this._sessionsService.showSession(resource, { preserveFocus: true });
+			this._sessionsService.showSession(resource, { preserveFocus: !requested });
 		}
 		// Switching chats restores the tabs that chat had, which replaces every open tab, so the new one has to wait for that.
 		await timeout(0);

@@ -12,7 +12,7 @@ import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
 import { CloudProjectWorkersEditorInput } from './cloudProjectWorkersEditor.js';
-import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** Adds the Inbox and Workers entries to every project while Cloud Projects is turned on. */
 class CloudProjectInboxWorkersContribution extends Disposable implements IWorkbenchContribution {
