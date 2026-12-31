@@ -344,7 +344,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			placeholder: localize('cloudProjects.automations.form.conclusionsPlaceholder', "Conclusions, for example failure, success"),
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
-		const conclusionChoices = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { multiple: 'true', 'aria-label': localize('cloudProjects.automations.form.conclusionChoices', "Conclusions") }));
+		const conclusionChoices = dom.append(picker, dom.$<HTMLSelectElement>('select', { multiple: 'true', 'aria-label': localize('cloudProjects.automations.form.conclusionChoices', "Conclusions") }));
 		const conclusionsHint = dom.append(picker, dom.$('.form-hint'));
 		const labels = this._register(new InputBox(picker, this._contextViewService, {
 			ariaLabel: localize('cloudProjects.automations.form.labels', "Labels, separated by commas"),
@@ -357,6 +357,12 @@ export class CloudProjectAutomationForm extends Disposable {
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
 		const itemLabelsError = dom.append(picker, dom.$('.form-error', { role: 'alert' }));
+		this._register(itemLabels.onDidChange(value => {
+			// The labels are first checked when they are added. After that, the error follows what is typed.
+			if (itemLabelsError.textContent) {
+				itemLabelsError.textContent = parseCloudProjectItemLabelsText(value).error ?? '';
+			}
+		}));
 		const { select: draftSelect, field: draftField } = appendSelect(picker, localize('cloudProjects.automations.form.draft', "Draft pull requests"));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: '' }, localize('cloudProjects.automations.form.draftAny', "Drafts and ready for review")));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: 'true' }, localize('cloudProjects.automations.form.draftOnly', "Drafts only")));
@@ -462,7 +468,8 @@ export class CloudProjectAutomationForm extends Disposable {
 	private _renderModels(models: readonly ICloudProjectAutomationModelOption[], isEdit: boolean): void {
 		this._modelSection.style.display = '';
 		const label = dom.append(this._modelSection, dom.$('label.form-label', undefined, localize('cloudProjects.automations.form.model', "Model")));
-		const { select } = appendSelect(this._modelSection);
+		const pickers = dom.append(this._modelSection, dom.$('.model-pickers'));
+		const { select } = appendSelect(pickers);
 		select.id = 'cloud-project-automation-model';
 		label.setAttribute('for', select.id);
 		dom.append(select, dom.$<HTMLOptionElement>('option', { value: keepModel }, isEdit ? localize('cloudProjects.automations.form.modelKeep', "Keep current") : localize('cloudProjects.automations.form.modelDefault', "Default")));
@@ -476,7 +483,7 @@ export class CloudProjectAutomationForm extends Disposable {
 		select.value = draftModel !== undefined && (draftModel === '' && isEdit || models.some(model => model.id === draftModel))
 			? draftModel
 			: this._currentModelId && models.some(model => model.id === this._currentModelId) ? this._currentModelId : keepModel;
-		const { select: effort, field: effortField } = appendSelect(this._modelSection, localize('cloudProjects.automations.form.effort', "Reasoning effort"));
+		const { select: effort, field: effortField } = appendSelect(pickers, localize('cloudProjects.automations.form.effort', "Reasoning effort"));
 		const currentEffort = this._currentEffort;
 		const refreshEfforts = () => {
 			const efforts = models.find(model => model.id === select.value)?.reasoningEfforts ?? [];
@@ -507,12 +514,13 @@ export class CloudProjectAutomationForm extends Disposable {
 	private async _checkTriggers(): Promise<string | undefined> {
 		const validate = this._callbacks.validateTriggers;
 		const input = this._collect();
+		// Also when there is nothing to check, so that an answer still on its way is not shown.
+		const version = ++this._previewVersion;
 		if (!validate || !input.triggers.length) {
 			this._triggerPreview.classList.remove('form-error');
 			this._triggerPreview.textContent = '';
 			return undefined;
 		}
-		const version = ++this._previewVersion;
 		try {
 			const result = await validate(input.repositoryId, input.triggers);
 			if (version === this._previewVersion) {

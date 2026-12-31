@@ -156,6 +156,7 @@
 }
 
 .cloud-project-automation-form .form-label {
+	display: block;
 	font-weight: 600;
 	margin-bottom: 2px;
 }
@@ -197,7 +198,8 @@
 }
 
 .cloud-project-automation-form .event-triggers li,
-.cloud-project-automation-form .event-picker {
+.cloud-project-automation-form .event-picker,
+.cloud-project-automation-form .model-pickers {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
@@ -209,6 +211,8 @@
 	color: var(--vscode-dropdown-foreground);
 	background-color: var(--vscode-dropdown-background);
 	border: 1px solid var(--vscode-dropdown-border, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	font-size: inherit;
 }
 
 .cloud-project-automation-form .cloud-project-select {
@@ -220,7 +224,8 @@
 
 .cloud-project-automation-form .cloud-project-select select {
 	min-width: 0;
-	padding-right: 22px;
+	/* As high as the text boxes, with room for the arrow. */
+	padding: 4px 22px 4px 6px;
 	text-overflow: ellipsis;
 }
 
@@ -234,6 +239,20 @@
 
 .cloud-project-automation-form .cloud-project-select select:disabled + .codicon {
 	opacity: 0.7;
+}
+
+.cloud-project-automation-credentials .form-section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.cloud-project-automation-credentials .cloud-project-select {
+	align-self: flex-start;
+}
+
+.cloud-project-automation-credentials .credential-subject {
+	overflow-wrap: anywhere;
 }
 
 /* Badges rely on a background that high contrast themes and forced colors drop, so they keep an edge. */
