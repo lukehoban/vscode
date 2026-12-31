@@ -3,7 +3,6 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getCloudProjectSessionTabTitle } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
@@ -13,21 +12,17 @@ import { SyncDescriptor } from '../../../../../platform/instantiation/common/des
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { IViewContainersRegistry, IViewsRegistry, Extensions as ViewContainerExtensions, WindowEnablement } from '../../../../../workbench/common/views.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
-import { Disposable } from '../../../../../base/common/lifecycle.js';
-import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
-import { IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
-import { getCloudProjectsSharedResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsShared.js';
-import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
+import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsProvider.contribution.js';
 import './cloudProjectInboxWorkers.contribution.js';
 import './cloudProjectNeedsAttention.contribution.js';
 import './cloudProjectSettings.contribution.js';
-import { ACTIVE_GROUP } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 import './cloudProjectAutomations.contribution.js';
 import './cloudProjectOverviewLibrary.contribution.js';
 import { CloudProjectsLinkHandler } from './cloudProjectsLinkHandler.js';
+import { CloudProjectsPagesContribution } from './cloudProjectsPagesService.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
 import { CloudProjectsAccessibilityHelp } from './cloudProjectsAccessibilityHelp.js';
 import { CloudProjectsAccessibleView } from './cloudProjectsAccessibleView.js';
@@ -91,26 +86,8 @@ registerAction2(class RefreshCloudProjectsAction extends Action2 {
 	}
 });
 
-/** Shows a project's coordinator or worker conversation when the tree asks for it. Reading a conversation never starts a sandbox. */
-class CloudProjectsCoordinatorOpener extends Disposable implements IWorkbenchContribution {
-
-	static readonly ID = 'sessions.contrib.cloudProjectsCoordinatorOpener';
-
-	constructor(
-		@ICloudProjectsService cloudProjectsService: ICloudProjectsService,
-		@IChatWidgetService chatWidgetService: IChatWidgetService,
-	) {
-		super();
-		this._register(cloudProjectsService.onDidRequestOpenSession(request => {
-			// Coordinator and worker conversations share the chat resource; opening one only reads it.
-			// The Agents Window has no Chat view, so the conversation opens in a chat editor.
-			void chatWidgetService.openSession(request.shared ? getCloudProjectsSharedResource(request.sessionId) : getCloudProjectsCoordinatorResource(request.sessionId), ACTIVE_GROUP, { pinned: true, title: { fallback: getCloudProjectSessionTabTitle(request.title, request.project.name) } });
-		}));
-	}
-}
-
 AccessibleViewRegistry.register(new CloudProjectsAccessibilityHelp());
 AccessibleViewRegistry.register(new CloudProjectsAccessibleView());
 AccessibleViewRegistry.register(new CloudProjectsNeedsAttentionAccessibilityHelp());
-registerWorkbenchContribution2(CloudProjectsCoordinatorOpener.ID, CloudProjectsCoordinatorOpener, WorkbenchPhase.AfterRestored);
+registerWorkbenchContribution2(CloudProjectsPagesContribution.ID, CloudProjectsPagesContribution, WorkbenchPhase.AfterRestored);
 registerWorkbenchContribution2(CloudProjectsLinkHandler.ID, CloudProjectsLinkHandler, WorkbenchPhase.AfterRestored);

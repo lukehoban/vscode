@@ -107,6 +107,16 @@ export class CloudProjectSettingsEditor extends EditorPane {
 
 	protected override createEditor(parent: HTMLElement): void {
 		this._root = dom.append(parent, dom.$('.cloud-project-settings'));
+		this._root.tabIndex = -1;
+		this._root.setAttribute('role', 'region');
+	}
+
+	override focus(): void {
+		super.focus();
+		// The root outlives every re-render, unlike the controls, so focus isn't lost when the settings finish loading.
+		if (this._root && !dom.isAncestorOfActiveElement(this._root)) {
+			this._root.focus();
+		}
 	}
 
 	override async setInput(input: CloudProjectSettingsEditorInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
@@ -192,6 +202,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		title.textContent = project
 			? localize('cloudProjects.settings.projectTitle', "{0} Settings", project.name)
 			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings");
+		this._root.setAttribute('aria-label', title.textContent);
 		const refresh = this._button(header, localize('cloudProjects.settings.refresh', "Refresh"), async () => {
 			await Promise.all([this._reload(false), this.cloudProjectsService.model.refresh()]);
 			this._status = localize('cloudProjects.settings.refreshed', "Settings refreshed.");

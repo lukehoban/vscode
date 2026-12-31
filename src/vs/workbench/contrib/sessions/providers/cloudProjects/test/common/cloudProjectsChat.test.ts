@@ -268,6 +268,12 @@ suite('Cloud Projects chat', () => {
 			assert.deepStrictEqual(outbox.getEntries('s').map(e => e.status), ['unknownOutcome']);
 		});
 
+		test('a session has undelivered messages until they are delivered or given up', () => {
+			const statuses = ['queued', 'sending', 'unknownOutcome', 'retrying', 'accepted', 'delivered', 'failed', 'abandoned'] as const;
+			const outbox = create(new Backend(), [], statuses.map(status => ({ sessionId: status, commandId: status, kind: CloudProjectsCommandKind.Send, payload: { text: 'x' }, createdAt: 1, status })));
+			assert.deepStrictEqual([...statuses, 'other'].filter(sessionId => outbox.hasUndelivered(sessionId)), ['queued', 'sending', 'unknownOutcome', 'retrying', 'accepted']);
+		});
+
 		test('an unknown outcome is resent with the same id only when the receipt says it never arrived, and is abandoned after 10 minutes', () => runWithFakedTimers({ useFakeTimers: true }, async () => {
 			const backend = new Backend();
 			backend.failures = [new CloudProjectsApiError('x', 'unknown_outcome', 503, true)];

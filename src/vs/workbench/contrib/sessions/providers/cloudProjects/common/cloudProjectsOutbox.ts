@@ -97,6 +97,11 @@ export class CloudProjectsOutbox extends Disposable {
 		return this._entries.filter(entry => entry.sessionId === sessionId);
 	}
 
+	/** Whether something is left that {@link reconcile} would follow up, which can send it again. */
+	hasUndelivered(sessionId: string): boolean {
+		return this.getEntries(sessionId).some(entry => entry.status !== 'delivered' && entry.status !== 'failed' && entry.status !== 'abandoned');
+	}
+
 	/** Stores the command, then sends it unless an earlier message is ahead of it. Never throws for a refusal. */
 	async submit(sessionId: string, kind: CloudProjectsCommandKind, payload: Readonly<Record<string, unknown>>): Promise<ICloudProjectsOutboxEntry> {
 		const waiting = isOrdered(kind) && this._entries.some(entry => entry.sessionId === sessionId && isOrdered(entry.kind) && (entry.status === 'queued' || blocksQueue.has(entry.status)));

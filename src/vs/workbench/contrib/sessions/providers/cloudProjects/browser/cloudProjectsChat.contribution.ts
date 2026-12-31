@@ -32,7 +32,7 @@ import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constan
 import { IChatAgentData, IChatAgentRequest, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
-import { ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
+import { getCloudProjectsCoordinatorResource, ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
 import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { buildCloudProjectModelPicker, CLOUD_PROJECTS_EFFORT_OPTION_GROUP_ID as EFFORT_OPTION_GROUP_ID, CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID as MODEL_OPTION_GROUP_ID, getCloudProjectModelChangeBlock } from '../common/cloudProjectsModelPicker.js';
@@ -52,7 +52,7 @@ const outboxStorageKey = 'cloudProjects.outbox';
  * Presents project coordinator conversations in the chat surface. Inert unless
  * Cloud Projects is enabled; reading a conversation never starts a sandbox.
  */
-class CloudProjectsChatContribution extends Disposable implements IWorkbenchContribution {
+export class CloudProjectsChatContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'workbench.contrib.cloudProjectsChat';
 
@@ -103,6 +103,8 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			? new CloudProjectsMockChatBackend()
 			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch, undefined, this._logService));
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
+		// Loading a conversation picks up its undelivered messages; one that is loaded already did.
+		store.add(this._cloudProjectsService.registerSendCheck(sessionId => !this._sessions.has(getCloudProjectsCoordinatorResource(sessionId)) && outbox.hasUndelivered(sessionId)));
 
 		store.add(this._chatSessionsService.registerChatSessionContribution({
 			type: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
@@ -194,16 +196,18 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					tabVisibility: createCloudProjectsTabVisibility(this._chatWidgetService, sessionResource),
 				});
 				this._sessions.set(sessionResource, session);
-				session.onWillDispose(() => {
+				const listeners = new DisposableStore();
+				listeners.add(session.onWillDispose(() => {
+					listeners.dispose();
 					this._acceptedModels.delete(sessionResource);
 					if (this._sessions.get(sessionResource) === session) {
 						this._sessions.delete(sessionResource);
 					}
-				});
+				}));
 				await session.load();
 				// The chat surface only offers a picker for an option the session has set, so the first values are handed over with the session.
 				session.options = this._publishModels(session);
-				session.onDidChangeModels(() => this._publishModels(session));
+				listeners.add(session.onDidChangeModels(() => this._publishModels(session)));
 				return session;
 			},
 		}));
@@ -252,7 +256,10 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		});
 		if (!picker) {
 			this._acceptedModels.delete(session.sessionResource);
-			this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined);
+			// The groups are shared by every open conversation, so one without models must not remove another's picker.
+			if (!this._acceptedModels.size) {
+				this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined);
+			}
 			return undefined;
 		}
 		const currentId = picker.values.get(MODEL_OPTION_GROUP_ID);

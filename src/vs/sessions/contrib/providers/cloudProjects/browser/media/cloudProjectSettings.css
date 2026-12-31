@@ -8,6 +8,11 @@
 	box-sizing: border-box;
 }
 
+/* The page only takes focus when it opens; Tab moves to its controls, which show their own focus. */
+.monaco-workbench .cloud-project-settings[tabindex="-1"]:focus {
+	outline: none;
+}
+
 .cloud-project-settings ul {
 	list-style: none;
 	margin: 4px 0;
@@ -133,13 +138,11 @@
 .cloud-project-settings .row .name {
 	flex: 1;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 
 .cloud-project-settings .row .select {
-	min-width: 160px;
+	min-width: 140px;
 	max-width: 60%;
 }
 

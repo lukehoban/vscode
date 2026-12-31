@@ -267,7 +267,7 @@ export class CloudProjectOverviewView extends Disposable {
 		// A folded row already says its automation and the number of runs.
 		const description = row.runs !== undefined ? [capitalizeFirst(row.detail)] : [capitalizeFirst(row.detail), ...details];
 
-		const item = dom.append(list, dom.$('li.cloud-project-row'));
+		const item = dom.append(list, dom.$('li.cloud-project-row.with-icon'));
 		const content = session ? dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' })) : dom.append(item, dom.$('div'));
 		content.className = 'cloud-project-row-button';
 		content.dataset.key = row.key;

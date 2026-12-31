@@ -74,6 +74,14 @@ export interface ICloudProjectsService {
 	/** Asks the Cloud Projects chat to show a session. The tree only lists sessions; presenting them is the chat's concern. */
 	readonly onDidRequestOpenSession: Event<ICloudProjectSessionOpenRequest>;
 	requestOpenSession(request: ICloudProjectSessionOpenRequest): void;
+
+	/**
+	 * Whether showing a conversation could send something, because it holds messages that were not delivered yet.
+	 * Views must not show such a conversation on their own. While nobody can tell, the answer is yes.
+	 */
+	mayOpeningSend(sessionId: string): boolean;
+	/** The chat owns the undelivered messages, so it answers {@link mayOpeningSend}. */
+	registerSendCheck(check: (sessionId: string) => boolean): IDisposable;
 }
 
 class CloudProjectsService extends Disposable implements ICloudProjectsService {
@@ -92,6 +100,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 	readonly model: CloudProjectsModel;
 
 	private _sections: readonly ICloudProjectSection[] = [];
+	private _sendCheck: ((sessionId: string) => boolean) | undefined;
 	private _enabled: boolean;
 	private _useMock: boolean;
 	private _client: ICloudProjectsManagement | undefined;
@@ -187,6 +196,19 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 
 	requestOpenSession(request: ICloudProjectSessionOpenRequest): void {
 		this._onDidRequestOpenSession.fire(request);
+	}
+
+	mayOpeningSend(sessionId: string): boolean {
+		return this._sendCheck?.(sessionId) ?? true;
+	}
+
+	registerSendCheck(check: (sessionId: string) => boolean): IDisposable {
+		this._sendCheck = check;
+		return toDisposable(() => {
+			if (this._sendCheck === check) {
+				this._sendCheck = undefined;
+			}
+		});
 	}
 }
 

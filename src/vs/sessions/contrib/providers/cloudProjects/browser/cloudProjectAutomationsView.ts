@@ -217,6 +217,13 @@ export class CloudProjectAutomationsView extends Disposable {
 		}
 	}
 
+	/** Catches up when the tab is shown again; the form being filled in stays. */
+	reveal(): void {
+		if (!this._form.value) {
+			void this._model.refresh();
+		}
+	}
+
 	/** Whether the service allows this account to change the project. Reading stays available either way. */
 	private get _readOnly(): boolean {
 		return !this._cloudProjectsService.model.writable;

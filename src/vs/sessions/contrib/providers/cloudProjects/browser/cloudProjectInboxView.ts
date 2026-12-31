@@ -95,6 +95,11 @@ export class CloudProjectInboxView extends Disposable {
 		findCloudProjectElements(this._tabs, element => element.getAttribute('role') === 'tab' && element.getAttribute('aria-selected') === 'true')[0]?.focus();
 	}
 
+	/** Catches up when the tab is shown again; the replies being typed stay. */
+	reveal(): void {
+		void this._refreshIfChanged();
+	}
+
 	private _createSelect<T extends string>(parent: HTMLElement, label: string, values: readonly T[], describe: (value: T) => string, get: () => T, set: (value: T) => void): void {
 		const wrapper = dom.append(parent, dom.$('label.cp-select'));
 		dom.append(wrapper, dom.$('span', undefined, label));
