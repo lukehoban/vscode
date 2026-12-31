@@ -20,6 +20,8 @@ import { CLOUD_PROJECT_MAX_REPOSITORIES, getCloudProjectRepositoryOwner, canEdit
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
 import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, describeCloudProjectCreateError, describeCloudProjectRepositorySearchError, getCloudProjectNameFromMessage, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
 import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, ICloudProjectRepositorySearchPage, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { IProductService } from '../../../../../platform/product/common/productService.js';
+import { createCloudProjectsLink } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsLinks.js';
 import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
 import { ICloudProjectsPinState, parseCloudProjectIdList, recordOpenedCloudProject, togglePinnedCloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
@@ -50,6 +52,8 @@ export interface ICloudProjectsActionsService {
 	togglePinned(project: ICloudProject): void;
 	/** Copies the project's web link when the service gave one. */
 	copyLink(project: ICloudProject): Promise<void>;
+	/** Copies the link that opens an owned project in this app. It carries only the project's id. */
+	copyAppLink(project: ICloudProject): Promise<void>;
 	recordOpened(project: ICloudProject): void;
 }
 
@@ -77,6 +81,7 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		@INotificationService private readonly notificationService: INotificationService,
 		@IClipboardService private readonly clipboardService: IClipboardService,
 		@IStorageService private readonly storageService: IStorageService,
+		@IProductService private readonly productService: IProductService,
 	) {
 		super();
 		this._ui = createCloudProjectsWriteUi(this.dialogService, this.notificationService);
@@ -93,6 +98,10 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (project.link) {
 			await this.clipboardService.writeText(project.link);
 		}
+	}
+
+	async copyAppLink(project: ICloudProject): Promise<void> {
+		await this.clipboardService.writeText(createCloudProjectsLink(this.productService.urlProtocol, project.projectId));
 	}
 
 	togglePinned(project: ICloudProject): void {
