@@ -101,6 +101,17 @@ suite('Cloud Projects foundation', () => {
 		})?.messages.map(item => item.id), ['message-a']);
 	});
 
+	test('reads the parent session wherever the response puts it', () => {
+		const parentOf = (value: unknown) => parseCloudProjectSession(value)?.parentSessionId;
+		assert.deepStrictEqual([
+			parentOf({ session: { sessionId: 'a', parentSessionId: 'p1' }, messages: [] }),
+			parentOf({ session: { sessionId: 'a', navigation: { parentSessionId: 'p2' } }, messages: [] }),
+			parentOf({ session: { sessionId: 'a' }, parentSessionId: 'p3', messages: [] }),
+			parentOf({ session: { sessionId: 'a' }, navigation: { parentSessionId: 'p4' }, messages: [] }),
+			parentOf({ session: { sessionId: 'a' }, messages: [] }),
+		], ['p1', 'p2', 'p3', 'p4', undefined]);
+	});
+
 	test('restores shortened messages from every verified history slice', async () => {
 		const message = { id: 'long-message', role: 'assistant', text: 'All slices were read.' };
 		const bytes = VSBuffer.fromString(JSON.stringify(message));
