@@ -42,6 +42,8 @@ suite('Cloud Projects sessions provider', () => {
 			assert.strictEqual(provider.getSession(getCloudProjectsCoordinatorResource('coordinator-1')), session);
 			assert.strictEqual(provider.getSessions().some(candidate => candidate.resource.path.includes('orchestrator')), false);
 			assert.strictEqual(changes[0], 1);
+			// Any other application id is hidden by the Sessions list's default filters.
+			assert.strictEqual(session.application.get().id, 'vscode');
 
 			assert.strictEqual(session.isRead.get(), true);
 			await provider.setSessionReadState(session.sessionId, false);
