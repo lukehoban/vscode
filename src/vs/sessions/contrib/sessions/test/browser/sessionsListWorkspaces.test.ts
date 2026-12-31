@@ -64,6 +64,7 @@ suite('Sessions - SessionsList workspaces', () => {
 				createTestSession('in docs', { folders: [docs] }).session,
 				createTestSession('in an unknown folder', { folders: [notes] }).session,
 				createTestSession('without folder', { workspaceLabel: 'none' }).session,
+				{ ...createTestSession('in a named group').session, workspace: constObservable(undefined), groupLabel: 'Projects' },
 			];
 
 			const listWorkspaces = { getWorkspace: (uri: URI) => workspaces.getWorkspace(uri), getKey: (uri: URI) => uri.toString(), listed: workspaces.managedWorkspaces.get() };
@@ -80,6 +81,7 @@ suite('Sessions - SessionsList workspaces', () => {
 				{ id: 'workspace:file:///user/AgentsWorkspaces/Empty.code-workspace', label: 'Empty', sessions: [], workspace: { uri: '/user/AgentsWorkspaces/Empty.code-workspace', icon: undefined, color: 'terminal.ansiBlue' } },
 				{ id: 'workspace:file:///work/notes', label: 'notes', sessions: ['in an unknown folder'], workspace: { uri: '/work/notes', icon: undefined, color: undefined } },
 				{ id: 'workspace:file:///work/vscode-docs', label: 'vscode-docs', sessions: ['in docs'], workspace: { uri: '/work/vscode-docs', icon: 'book', color: undefined } },
+				{ id: 'workspace:Projects', label: 'Projects', sessions: ['in a named group'], workspace: undefined },
 				{ id: 'workspace:Unknown', label: 'Unknown', sessions: ['without folder'], workspace: undefined },
 			]);
 		});

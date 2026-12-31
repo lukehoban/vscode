@@ -16,6 +16,7 @@ import { ICloudProject } from '../common/cloudProjects.js';
 import { CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, getCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
 
+const PROVIDER_LABEL = localize('cloudProjects.provider.label', "Cloud Projects");
 
 interface IPublishedCoordinatorSession {
 	readonly session: ISession;
@@ -68,6 +69,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 		icon: Codicon.project,
 		createdAt: new Date(project.createdAt),
 		workspace,
+		groupLabel: PROVIDER_LABEL,
 		title,
 		updatedAt,
 		status,
@@ -121,7 +123,7 @@ function unsupported(): never {
 export class CloudProjectsSessionsProvider implements ISessionsProvider {
 
 	readonly id = CLOUD_PROJECTS_SESSIONS_PROVIDER_ID;
-	readonly label = localize('cloudProjects.provider.label', "Cloud Projects");
+	readonly label = PROVIDER_LABEL;
 	readonly environment: ISessionEnvironment = { id: 'cloud-projects', label: this.label };
 	readonly icon = Codicon.project;
 	// Orders after the other providers, so Cloud Projects never changes which one is the default.

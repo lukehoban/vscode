@@ -807,10 +807,16 @@ export function getSessionInboxSectionLabel(section: typeof sessionInboxSections
 /**
  * The workspace group label a session belongs to (matches {@link groupByWorkspace}): with `workspaces`, the name that the
  * `.code-workspace` file it was created in has now, also after a rename; else the name it recorded of that file, else its
- * workspace's label, which a provider can keep as its default folder's.
+ * workspace's label, which a provider can keep as its default folder's. Without a workspace, see {@link getNoWorkspaceLabel}.
  */
 export function sessionWorkspaceLabel(session: ISession, workspaces?: Pick<ISessionListWorkspaces, 'getWorkspace'>): string {
-	return sessionWorkspaceGroupLabel(session.workspace.get(), workspaces);
+	const workspace = session.workspace.get();
+	return workspace ? sessionWorkspaceGroupLabel(workspace, workspaces) : getNoWorkspaceLabel(session);
+}
+
+/** The label that a session without a workspace lists under: the group its provider names, else "Unknown". */
+function getNoWorkspaceLabel(session: ISession): string {
+	return session.groupLabel || localize('unknown', "Unknown");
 }
 
 /**
@@ -921,7 +927,8 @@ export function getLabelSectionWorkspace(sectionId: string, comparisonWorkspaceU
 
 /**
  * The workspace rows of the separate Workspaces header: a session lists under its workspace file, else
- * under its default folder, by name; sessions without a folder list under Unknown, last. The name, icon and color come
+ * under its default folder, by name; sessions without a folder list last, under the group their provider names, else
+ * Unknown. The name, icon and color come
  * from the workspaces service, never from the session; a folder that the service does not know shows its name.
  */
 export function groupByWorkspaces(sessions: readonly ISession[], workspaces: ISessionListWorkspaces): ISessionSection[] {
@@ -938,19 +945,24 @@ export function groupByWorkspaces(sessions: readonly ISession[], workspaces: ISe
 	for (const workspace of workspaces.listed) {
 		add(workspace.uri);
 	}
-	const unknown: ISession[] = [];
+	const withoutFolder = new Map<string, ISession[]>();
 	for (const session of sessions) {
 		const uri = getSessionWorkspaceUri(session);
 		if (uri) {
 			add(uri, isSessionWorkspaceFolder(session)).push(session);
 		} else {
-			unknown.push(session);
+			const label = getNoWorkspaceLabel(session);
+			const group = withoutFolder.get(label);
+			if (group) {
+				group.push(session);
+			} else {
+				withoutFolder.set(label, [session]);
+			}
 		}
 	}
 	const result: ISessionSection[] = [...rows.values()];
-	if (unknown.length > 0) {
-		const label = localize('unknown', "Unknown");
-		result.push({ id: `workspace:${label}`, label, sessions: unknown });
+	for (const [label, sessions] of withoutFolder) {
+		result.push({ id: `workspace:${label}`, label, sessions });
 	}
 	return result.sort(compareWorkspaceRows);
 }
@@ -1030,7 +1042,7 @@ export function getSessionGroupingSectionId(session: ISession, grouping: Session
 	if (grouping === SessionsGrouping.Workspace && workspaces) {
 		// The row of groupByWorkspaces that the session lists under
 		const uri = getSessionWorkspaceUri(session);
-		return uri ? getWorkspaceRowId(uri, workspaces) : `workspace:${localize('unknown', "Unknown")}`;
+		return uri ? getWorkspaceRowId(uri, workspaces) : `workspace:${getNoWorkspaceLabel(session)}`;
 	}
 	if (grouping === SessionsGrouping.Environment) {
 		return `${ENVIRONMENT_SECTION_PREFIX}${session.environment}`;
