@@ -56,6 +56,11 @@ export function chooseCloudProjectsHelpArea(focusInTree: boolean, focusedPageAre
 /** The accessibility help for a Cloud Projects surface: what it is, then how to use it with the keyboard. */
 export function getCloudProjectsAccessibilityHelp(area: CloudProjectsHelpArea): string {
 	const common = localize('cloudProjects.help.common', "Changes such as new items or finished actions are announced once when they happen, not each time the view refreshes in the background. Press Escape to close a menu.");
+	const accessibleView = area === 'inbox' || area === 'overview' || area === 'library' || area === 'automations' ? getCloudProjectsAccessibleViewHint() : undefined;
+	return [getCloudProjectsAreaHelp(area, common), accessibleView].filter((part): part is string => !!part).join('\n\n');
+}
+
+function getCloudProjectsAreaHelp(area: CloudProjectsHelpArea, common: string): string {
 	switch (area) {
 		case 'tree':
 			return [
@@ -96,4 +101,55 @@ export function getCloudProjectsAccessibilityHelp(area: CloudProjectsHelpArea): 
 				common,
 			].join('\n\n');
 	}
+}
+
+const maxAccessibleTextLength = 200_000;
+
+/** The text of an accessible view: a title, then each non-empty part as its own paragraph. Text beyond the limit is cut, and a line says so. */
+export function buildCloudProjectAccessibleText(title: string, ...parts: readonly (string | undefined)[]): string {
+	const text = [title, ...parts.map(part => part?.trim()).filter((part): part is string => !!part)].join('\n\n');
+	if (text.length <= maxAccessibleTextLength) {
+		return text;
+	}
+	return `${text.slice(0, maxAccessibleTextLength)}\n\n${localize('cloudProjects.accessibleText.cut', "The rest of this text is not shown here.")}`;
+}
+
+/** A question with its choices, one per line, so the options can be read before answering. */
+export function describeCloudProjectQuestionText(question: { readonly text: string; readonly multiple?: boolean; readonly choices: readonly { readonly label: string }[] }): string {
+	if (!question.choices.length) {
+		return question.text;
+	}
+	const choices = question.choices.map(choice => `- ${choice.label}`);
+	return [question.text, question.multiple ? localize('cloudProjects.accessibleText.choicesMultiple', "Choices (more than one allowed):") : localize('cloudProjects.accessibleText.choices', "Choices:"), ...choices].join('\n');
+}
+
+/** The accessibility help for the list of projects that need attention. */
+export function getCloudProjectsNeedsAttentionHelp(): string {
+	return [
+		localize('cloudProjects.help.needsAttention', "You are in the list of projects that need attention. Each entry names a project and how many items are waiting in its Inbox, and how many are snoozed. Use the Up and Down Arrow keys to move and Enter to open the Inbox of the focused project."),
+		localize('cloudProjects.help.needsAttentionPartial', "When the list says it is incomplete, some projects with waiting items could not be listed. Press Escape to close the list and return to where you were."),
+		localize('cloudProjects.help.needsAttentionAnnounce', "The list is read when it opens and is not refreshed while it is open."),
+	].join('\n\n');
+}
+
+/** Describes what the accessible view of long text offers, for the help of the pages that have such text. */
+export function getCloudProjectsAccessibleViewHint(): string {
+	return localize('cloudProjects.help.accessibleView', "Where an item has long text, press Alt+F2 on it to read the full text in the accessible view. Escape closes it and returns focus to the item.");
+}
+
+/** The fields of a proposal, one block each: the field, then its value before and after. Says when the comparison is incomplete, as the page does. */
+export function describeCloudProjectProposalChangesText(detail: { readonly comparisonComplete: boolean; readonly truncated?: boolean; readonly changes: readonly { readonly field: string; readonly before: string | undefined; readonly after: string | undefined }[] }): string {
+	const unavailable = localize('cloudProjects.accessibleText.unavailable', "(unavailable)");
+	const none = localize('cloudProjects.accessibleText.none', "(none)");
+	const value = (text: string | undefined) => text === undefined ? unavailable : text || none;
+	return [
+		detail.truncated ? localize('cloudProjects.accessibleText.truncated', "This proposal is larger than can be shown here, so some values are unavailable. Review it on GitHub.") : undefined,
+		detail.comparisonComplete ? undefined : localize('cloudProjects.accessibleText.incomplete', "The current automation could not be compared with this proposal, so only the proposed values may be shown."),
+		detail.changes.length ? undefined : localize('cloudProjects.accessibleText.noChanges', "No changes to show."),
+		...detail.changes.map(change => [
+			change.field,
+			localize('cloudProjects.accessibleText.before', "Before: {0}", value(change.before)),
+			localize('cloudProjects.accessibleText.after', "After: {0}", value(change.after)),
+		].join('\n')),
+	].filter((part): part is string => !!part).join('\n\n');
 }

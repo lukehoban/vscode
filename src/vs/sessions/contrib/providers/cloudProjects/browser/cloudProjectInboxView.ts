@@ -7,6 +7,8 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { findCloudProjectElements } from './cloudProjectViewUtils.js';
+import { buildCloudProjectAccessibleText, describeCloudProjectQuestionText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -257,6 +259,7 @@ export class CloudProjectInboxView extends Disposable {
 		const meta = [describeCloudProjectInboxSource(item.source), item.repository, relativeTime(item.createdAt)].filter((part): part is string => !!part);
 		dom.append(element, dom.$('.cp-item-meta', undefined, meta.join(' · ')));
 		const isPermissionItem = getCloudProjectInboxPermission(item).isPermission;
+		setCloudProjectAccessibleText(element, `item:${item.itemId}`, () => buildCloudProjectAccessibleText(title, meta.join(' · '), item.requestText ?? item.body, ...item.questions.map(describeCloudProjectQuestionText)));
 		if (item.body && !(isPermissionItem && item.requestText)) {
 			dom.append(element, dom.$('.cp-item-body', undefined, item.body.length > 1000 ? `${item.body.slice(0, 1000)}…` : item.body));
 		}

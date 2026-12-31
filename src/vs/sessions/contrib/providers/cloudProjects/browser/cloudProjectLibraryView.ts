@@ -17,13 +17,14 @@ import { IOpenerService } from '../../../../../platform/opener/common/opener.js'
 import { IFileService } from '../../../../../platform/files/common/files.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { describeCloudProjectFilesLoaded, describeCloudProjectPreviewLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { buildCloudProjectAccessibleText, describeCloudProjectFilesLoaded, describeCloudProjectPreviewLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
 import { sanitizeCloudProjectsText, sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsLibraryModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { filterCloudProjectArtifacts, getCloudProjectArtifactKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { CloudProjectArtifactPresentation, describeCloudProjectArtifactNotSaved, ICloudProjectArtifact, ICloudProjectArtifactContent } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
+import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { appendIcon, findCloudProjectElements, canRetryListStatus, formatBytes, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 
@@ -256,6 +257,8 @@ export class CloudProjectLibraryView extends Disposable {
 			pre.tabIndex = 0;
 			pre.setAttribute('aria-label', localize('cloudProjects.library.textLabel', "File contents"));
 			pre.textContent = content.text;
+			const fileText = content.text;
+			setCloudProjectAccessibleText(pre, `preview:${preview.key}`, () => buildCloudProjectAccessibleText(this._selectedName() ?? '', fileText));
 		} else {
 			dom.append(pane, dom.$('.cloud-project-note', undefined, localize('cloudProjects.library.noPreview', "This type of file can't be previewed. Save it to open it.")));
 		}
@@ -267,6 +270,7 @@ export class CloudProjectLibraryView extends Disposable {
 		const container = dom.append(pane, dom.$('.cloud-project-markdown'));
 		container.tabIndex = 0;
 		container.setAttribute('aria-label', localize('cloudProjects.library.markdownLabel', "Rendered file contents"));
+		setCloudProjectAccessibleText(container, 'preview:markdown', () => buildCloudProjectAccessibleText(this._selectedName() ?? '', text));
 		const rendered = this._markdownRendererService.render({ value: text, isTrusted: false, supportHtml: false }, {
 			// An image in the file would be a request to a server the file chose, so none is loaded.
 			transformUri: (href, kind) => kind === 'image' ? '' : href,

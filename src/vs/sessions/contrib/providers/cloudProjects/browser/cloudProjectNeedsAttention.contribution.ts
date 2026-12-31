@@ -5,7 +5,9 @@
 
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
-import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
+import * as dom from '../../../../../base/browser/dom.js';
+import { IAccessibilityService } from '../../../../../platform/accessibility/common/accessibility.js';
+import { ContextKeyExpr, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
@@ -15,6 +17,7 @@ import { buildCloudProjectsNeedsAttention } from '../../../../../workbench/contr
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
 import { singleLine } from './cloudProjectInboxWorkersUtils.js';
+import { CloudProjectsNeedsAttentionOpenContext, setCloudProjectsNeedsAttentionReturnFocus } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
 
 interface INeedsAttentionPick extends IQuickPickItem {
 	readonly project: ICloudProject;
@@ -32,15 +35,34 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 	}
 
 	async run(accessor: ServicesAccessor): Promise<void> {
+		await this._show(accessor);
+	}
+
+	private async _show(accessor: ServicesAccessor): Promise<void> {
 		const service = accessor.get(ICloudProjectsService);
 		const quickInput = accessor.get(IQuickInputService);
 		const editorService = accessor.get(IEditorService);
+		// Set only while a list is showing, so its help answers there and nowhere else.
+		const accessibilityService = accessor.get(IAccessibilityService);
+		const open = CloudProjectsNeedsAttentionOpenContext.bindTo(accessor.get(IContextKeyService));
+		const pick = async <T extends IQuickPickItem>(items: T[], placeHolder: string): Promise<T | undefined> => {
+			open.set(true);
+			const previous = dom.getActiveElement();
+			setCloudProjectsNeedsAttentionReturnFocus(dom.isHTMLElement(previous) ? previous : undefined);
+			try {
+				// With a screen reader the list stays open when its help takes focus (the default would close it), so closing the help returns to it.
+				return await quickInput.pick(items, { placeHolder, ignoreFocusLost: accessibilityService.isScreenReaderOptimized() });
+			} finally {
+				open.reset();
+				setCloudProjectsNeedsAttentionReturnFocus(undefined);
+			}
+		};
 		if (service.model.state.kind !== 'ready') {
 			await service.model.refresh({ showLoading: true });
 		}
 		const state = service.model.state;
 		if (state.kind !== 'ready') {
-			await quickInput.pick([], { placeHolder: localize('cloudProjects.needsAttention.projectsError', "Couldn't load your projects. Try again later.") });
+			await pick([], localize('cloudProjects.needsAttention.projectsError', "Couldn't load your projects. Try again later."));
 			return;
 		}
 		const projects = [...state.projects, ...state.shared];
@@ -49,7 +71,7 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 		try {
 			result = buildCloudProjectsNeedsAttention(await service.data.getInboxSummary(), projects);
 		} catch {
-			await quickInput.pick([], { placeHolder: localize('cloudProjects.needsAttention.error', "Couldn't load what is waiting. Try again later.") });
+			await pick([], localize('cloudProjects.needsAttention.error', "Couldn't load what is waiting. Try again later."));
 			return;
 		}
 		const picks: INeedsAttentionPick[] = result.rows.map(row => ({
@@ -62,7 +84,7 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 		const placeHolder = result.unknownProjects
 			? localize('cloudProjects.needsAttention.partial', "Some projects with waiting items are not shown, so this list is incomplete. Select a project to open its Inbox.")
 			: picks.length ? localize('cloudProjects.needsAttention.select', "Select a project to open its Inbox") : localize('cloudProjects.needsAttention.none', "Nothing is waiting for you in any project.");
-		const picked = await quickInput.pick(picks, { placeHolder });
+		const picked = await pick(picks, placeHolder);
 		if (picked) {
 			await editorService.openEditor(new CloudProjectInboxEditorInput(picked.project), { pinned: true });
 		}
