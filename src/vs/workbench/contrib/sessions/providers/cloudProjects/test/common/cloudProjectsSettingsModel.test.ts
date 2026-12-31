@@ -7,7 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { ICloudProjectsAccountWriteOptions, ICloudProjectsAutonomyChange, ICloudProjectsStopOptions, ICloudProjectsVersionedWriteOptions } from '../../common/cloudProjectsDataClient.js';
-import { getCloudProjectPairedFactoryAutonomy, getCloudProjectResponsibilities, isCustomCloudProjectAutonomy } from '../../common/cloudProjectsAutonomy.js';
+import { describeCustomCloudProjectAutonomy, getCloudProjectPairedFactoryAutonomy, getCloudProjectResponsibilities, isCustomCloudProjectAutonomy } from '../../common/cloudProjectsAutonomy.js';
 import { ICloudProjectSessionSummary } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CLOUD_PROJECT_MEMORY_DEFAULT_MAX_BYTES, CloudProjectsAccountSettingsModel, getCloudProjectsUtf8ByteLength, CloudProjectSettingsModel } from '../../common/cloudProjectsSettingsModel.js';
@@ -386,6 +386,10 @@ suite('Cloud Projects project settings contract', () => {
 			pairs: ['propose', 'propose', 'self_manage'],
 			custom: [false, true],
 		});
+	});
+
+	test('a custom pair is described with the level and automation names, never their codes', () => {
+		assert.deepStrictEqual(describeCustomCloudProjectAutonomy('L3', 'self_manage'), 'Custom: Supervised level, Self-manage for automation changes');
 	});
 
 	test('who does what follows the effective level and automation value', () => {
