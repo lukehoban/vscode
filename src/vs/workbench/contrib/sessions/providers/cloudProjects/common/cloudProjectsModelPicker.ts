@@ -36,10 +36,12 @@ export interface ICloudProjectModelPickerInput {
 	readonly config: ICloudProjectModelConfig | undefined;
 	readonly sessionStatus: string | undefined;
 	readonly writable: boolean;
+	/** Whether the conversation is a worker's, which changes the wording only. */
+	readonly isWorker?: boolean;
 }
 
 /** Why the model can't be changed now, or undefined when it can. */
-export function getCloudProjectModelChangeBlock(input: Pick<ICloudProjectModelPickerInput, 'selection' | 'sessionStatus' | 'writable'>): string | undefined {
+export function getCloudProjectModelChangeBlock(input: Pick<ICloudProjectModelPickerInput, 'selection' | 'sessionStatus' | 'writable' | 'isWorker'>): string | undefined {
 	if (!input.writable) {
 		return localize('cloudProjects.modelPicker.readOnly', "You can't change the model for this project.");
 	}
@@ -47,7 +49,9 @@ export function getCloudProjectModelChangeBlock(input: Pick<ICloudProjectModelPi
 		return input.selection.unavailableReason;
 	}
 	if (!canChangeCloudProjectsModel(input.sessionStatus)) {
-		return localize('cloudProjects.modelPicker.notNow', "The model can only be changed while the coordinator is ready, idle or running.");
+		return input.isWorker
+			? localize('cloudProjects.modelPicker.notNow.worker', "The model can only be changed while the worker is ready, idle or running.")
+			: localize('cloudProjects.modelPicker.notNow', "The model can only be changed while the coordinator is ready, idle or running.");
 	}
 	return undefined;
 }
@@ -77,7 +81,9 @@ export function buildCloudProjectModelPicker(input: ICloudProjectModelPickerInpu
 	const groups: ICloudProjectPickerGroup[] = [{
 		id: CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID,
 		name: localize('cloudProjects.chat.model', "Model"),
-		description: disabledReason ?? localize('cloudProjects.chat.model.description', "The model the coordinator uses for its next turns."),
+		description: disabledReason ?? (input.isWorker
+			? localize('cloudProjects.chat.model.description.worker', "The model the worker uses for its next turns.")
+			: localize('cloudProjects.chat.model.description', "The model the coordinator uses for its next turns.")),
 		items,
 	}];
 	const effort = currentId ? config?.options.find(option => option.modelIds.includes(currentId))?.reasoningEffort : undefined;

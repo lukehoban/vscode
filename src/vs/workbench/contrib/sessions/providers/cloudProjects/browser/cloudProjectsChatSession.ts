@@ -110,7 +110,7 @@ export interface ICloudProjectsChatSessionOptions {
 	/** Closes this conversation's view. */
 	readonly close?: () => void;
 	/** Lets the user choose how a failed coordinator recovers; `undefined` when they decline. */
-	readonly pickRecovery: (recovery: ICloudProjectRecovery) => Promise<CloudProjectsRecoveryAction | undefined>;
+	readonly pickRecovery: (recovery: ICloudProjectRecovery, isWorker: boolean) => Promise<CloudProjectsRecoveryAction | undefined>;
 	/** Counts what waits on the person in this project; shown as an entry when nothing more urgent is. */
 	readonly needsYou?: CloudProjectsNeedsYou;
 	readonly logService: ILogService;
@@ -492,6 +492,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			context: { projectName: info?.projectName, coordinatorSessionId: this._options.sessionId },
 			pendingInput: this._snapshot?.pendingInput,
 			pendingPermission: this._snapshot?.pendingPermission,
+			isWorker: this.isWorker,
 		});
 		const signature = JSON.stringify(history);
 		if (signature !== this._historySignature) {
@@ -557,7 +558,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		if (failed?.failure) {
 			this._setStatus({
 				kind: 'live',
-				message: localize('cloudProjects.chat.status.sendFailed', "Your message was not sent. {0}", describeFailure(failed.failure, this._isWorker)),
+				message: localize('cloudProjects.chat.status.sendFailed', "Your message was not sent. {0}", describeFailure(failed.failure, this.isWorker)),
 				action: { label: localize('cloudProjects.chat.retry', "Retry"), run: () => this._retry(failed) },
 			});
 			return;
@@ -630,13 +631,13 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	}
 
 	/** A worker's conversation has a parent session; a coordinator's has none. The ownership fallback applies only before a snapshot has been read. */
-	private get _isWorker(): boolean {
+	get isWorker(): boolean {
 		return this._snapshot ? !!this._snapshot.session.parentSessionId : !!this._options.isWorker?.();
 	}
 
 	private _describeState(): IChatSessionHistoryStatus | undefined {
 		const state = this._state;
-		const worker = this._isWorker;
+		const worker = this.isWorker;
 		switch (state.kind) {
 			case 'signedOut':
 				return { kind: 'live', message: localize('cloudProjects.chat.status.signedOut', "Sign in to GitHub in VS Code to see this conversation.") };
@@ -663,13 +664,17 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			case 'closed':
 				return { kind: 'live', message: getClosedMessage(state.reason) };
 			case 'connecting':
-				return { kind: 'live', isLoading: true, message: worker
-					? localize('cloudProjects.chat.worker.status.connecting', "This worker is starting. Messages are held until it is ready.")
-					: localize('cloudProjects.chat.status.connecting', "The coordinator is starting. Messages are held until it is ready.") };
+				return {
+					kind: 'live', isLoading: true, message: worker
+						? localize('cloudProjects.chat.worker.status.connecting', "This worker is starting. Messages are held until it is ready.")
+						: localize('cloudProjects.chat.status.connecting', "The coordinator is starting. Messages are held until it is ready.")
+				};
 			case 'notStarted':
-				return { kind: 'live', message: worker
-					? localize('cloudProjects.chat.worker.status.notStarted', "This worker hasn't started yet. Sending a message starts it.")
-					: localize('cloudProjects.chat.status.notStarted', "The coordinator hasn't started yet. Sending a message starts it.") };
+				return {
+					kind: 'live', message: worker
+						? localize('cloudProjects.chat.worker.status.notStarted', "This worker hasn't started yet. Sending a message starts it.")
+						: localize('cloudProjects.chat.status.notStarted', "The coordinator hasn't started yet. Sending a message starts it.")
+				};
 			case 'held':
 				return {
 					kind: 'live',
@@ -694,17 +699,23 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 					action: { label: localize('cloudProjects.chat.recover', "Recover…"), run: () => this._recover() },
 				};
 			case 'waitingForAnswer':
-				return { kind: 'live', message: worker
-					? localize('cloudProjects.chat.worker.status.waitingForAnswer', "This worker is waiting for your answer.")
-					: localize('cloudProjects.chat.status.waitingForAnswer', "The coordinator is waiting for your answer.") };
+				return {
+					kind: 'live', message: worker
+						? localize('cloudProjects.chat.worker.status.waitingForAnswer', "This worker is waiting for your answer.")
+						: localize('cloudProjects.chat.status.waitingForAnswer', "The coordinator is waiting for your answer.")
+				};
 			case 'waitingForPermission':
-				return { kind: 'live', message: worker
-					? localize('cloudProjects.chat.worker.status.waitingForPermission', "This worker is waiting for your permission.")
-					: localize('cloudProjects.chat.status.waitingForPermission', "The coordinator is waiting for your permission.") };
+				return {
+					kind: 'live', message: worker
+						? localize('cloudProjects.chat.worker.status.waitingForPermission', "This worker is waiting for your permission.")
+						: localize('cloudProjects.chat.status.waitingForPermission', "The coordinator is waiting for your permission.")
+				};
 			case 'working':
-				return { kind: 'live', isLoading: true, message: worker
-					? localize('cloudProjects.chat.worker.status.working', "This worker is working…")
-					: localize('cloudProjects.chat.status.working', "The coordinator is working…") };
+				return {
+					kind: 'live', isLoading: true, message: worker
+						? localize('cloudProjects.chat.worker.status.working', "This worker is working…")
+						: localize('cloudProjects.chat.status.working', "The coordinator is working…")
+				};
 			case 'ready':
 				return undefined;
 		}
@@ -717,7 +728,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 	private async _recover(): Promise<void> {
 		const recovery = await this._options.backend.getRecovery(this._options.sessionId);
-		const action = await this._options.pickRecovery(recovery);
+		const action = await this._options.pickRecovery(recovery, this.isWorker);
 		if (!action) {
 			return;
 		}
@@ -834,7 +845,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			if (!mayHaveBeenSent) {
 				this._options.outbox.discard(entry.commandId);
 			}
-			return { result: { errorDetails: { message: describeFailure(entry.failure, this._isWorker), isExpectedError: true } }, mayHaveBeenSent };
+			return { result: { errorDetails: { message: describeFailure(entry.failure, this.isWorker), isExpectedError: true } }, mayHaveBeenSent };
 		}
 		// The command was accepted: from here on, an error while following must not put the draft back.
 		return { result: await this._follow(baseline, progress, token), mayHaveBeenSent: true };
@@ -884,7 +895,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			if (error instanceof CloudProjectsImageError) {
 				return describeImageProblem(error.problem);
 			}
-			return localize('cloudProjects.chat.imageUploadFailed', "An image could not be uploaded. {0}", describeFailure(classifyCloudProjectsSendFailure(error), this._isWorker));
+			return localize('cloudProjects.chat.imageUploadFailed', "An image could not be uploaded. {0}", describeFailure(classifyCloudProjectsSendFailure(error), this.isWorker));
 		}
 	}
 
@@ -945,7 +956,11 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	/** Chooses the model for later turns. The service refuses while a turn runs. */
 	async setModel(modelId: string, settings: { readonly reasoningEffort?: string; readonly autoTier?: string } = {}): Promise<CloudProjectsSendFailure | undefined> {
 		if (!canChangeCloudProjectsModel(this._snapshot?.session.status)) {
-			return { kind: 'rejected', code: 'session_not_ready', message: localize('cloudProjects.chat.modelChangeNotNow', "The model can only be changed while the coordinator is ready, idle or running.") };
+			return {
+				kind: 'rejected', code: 'session_not_ready', message: this.isWorker
+					? localize('cloudProjects.chat.modelChangeNotNow.worker', "The model can only be changed while the worker is ready, idle or running.")
+					: localize('cloudProjects.chat.modelChangeNotNow', "The model can only be changed while the coordinator is ready, idle or running.")
+			};
 		}
 		const entry = await this._options.outbox.submit(this._options.sessionId, CloudProjectsCommandKind.SetModel, createCloudProjectsModelPayload(modelId, settings));
 		return entry.failure;

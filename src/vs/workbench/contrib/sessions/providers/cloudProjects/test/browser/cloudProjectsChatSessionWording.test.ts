@@ -10,6 +10,8 @@ import { NullLogService } from '../../../../../../../platform/log/common/log.js'
 import { CloudProjectsMockChatBackend } from '../../common/cloudProjectsChatMock.js';
 import { ICloudProjectChatSnapshot } from '../../common/cloudProjectsChat.js';
 import { CloudProjectsOutbox } from '../../common/cloudProjectsOutbox.js';
+import { createCloudProjectsQuestionPart } from '../../common/cloudProjectsChatHistory.js';
+import { buildCloudProjectModelPicker, getCloudProjectModelChangeBlock } from '../../common/cloudProjectsModelPicker.js';
 import { CloudProjectsCoordinatorChatSession, describeFailure } from '../../browser/cloudProjectsChatSession.js';
 
 class NotStartedBackend extends CloudProjectsMockChatBackend {
@@ -76,6 +78,23 @@ suite('Cloud Projects chat wording', () => {
 				`This worker isn't ready yet, so your message has not been sent. It is sent again automatically for a few minutes; after that you can retry or edit it.`,
 				`This worker has stopped, so it can't continue.`,
 			],
+		});
+	});
+
+	test('questions, model messages and pickers name the worker or the coordinator', () => {
+		const input = { id: 'request-a', question: 'Proceed?', choices: [], allowFreeform: true };
+		const selection = { current: { id: 'model-a', name: 'Model A' }, choices: [{ id: 'model-a', name: 'Model A' }] };
+		const title = (isWorker: boolean) => (createCloudProjectsQuestionPart(input, isWorker) as { title: string }).title;
+		const blocked = (isWorker: boolean) => getCloudProjectModelChangeBlock({ selection, sessionStatus: 'failed', writable: true, isWorker });
+		const hover = (isWorker: boolean) => buildCloudProjectModelPicker({ selection, config: undefined, sessionStatus: 'idle', writable: true, isWorker })?.groups[0].description;
+		assert.deepStrictEqual({
+			title: [title(false), title(true)],
+			blocked: [blocked(false), blocked(true)],
+			hover: [hover(false), hover(true)],
+		}, {
+			title: ['Question from the coordinator', 'Question from the worker'],
+			blocked: ['The model can only be changed while the coordinator is ready, idle or running.', 'The model can only be changed while the worker is ready, idle or running.'],
+			hover: ['The model the coordinator uses for its next turns.', 'The model the worker uses for its next turns.'],
 		});
 	});
 });

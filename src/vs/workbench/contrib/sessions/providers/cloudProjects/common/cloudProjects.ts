@@ -287,7 +287,9 @@ export function parseCloudProjectSession(value: unknown): ICloudProjectSession |
 		status: asString(sessionRecord.status),
 		activeTurnId: asString(sessionRecord.activeTurnId),
 		error: asString(sessionRecord.error),
-		parentSessionId: asString(asRecord(sessionRecord.navigation)?.parentSessionId) ?? asString(sessionRecord.parentSessionId),
+		parentSessionId: asString(asRecord(sessionRecord.navigation)?.parentSessionId) ?? asString(sessionRecord.parentSessionId)
+			// The response may nest the record under `session` and put the parent beside it.
+			?? asString(asRecord(record?.navigation)?.parentSessionId) ?? asString(record?.parentSessionId),
 		messages,
 	};
 }

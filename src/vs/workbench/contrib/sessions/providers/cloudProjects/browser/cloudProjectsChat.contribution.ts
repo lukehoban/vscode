@@ -175,7 +175,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 						return model.isCoordinatorGone(sessionId) ? 'deleted' : undefined;
 					},
 					close: () => void closeCloudProjectsChatEditors(this._editorService, sessionResource),
-					pickRecovery: recovery => this._pickRecovery(recovery),
+					pickRecovery: (recovery, isWorker) => this._pickRecovery(recovery, isWorker),
 					needsYou: new CloudProjectsNeedsYou(
 						async () => {
 							const project = this._findProject(sessionId);
@@ -248,6 +248,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			config: session.modelConfig,
 			sessionStatus: session.sessionStatus,
 			writable: this._cloudProjectsService.model.writable,
+			isWorker: session.isWorker,
 		});
 		if (!picker) {
 			this._acceptedModels.delete(session.sessionResource);
@@ -279,7 +280,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 	private async _applyModel(session: CloudProjectsCoordinatorChatSession, groupId: string, value: string): Promise<void> {
 		const resource = session.sessionResource;
 		const selection = session.modelSelection;
-		const blocked = getCloudProjectModelChangeBlock({ selection, sessionStatus: session.sessionStatus, writable: this._cloudProjectsService.model.writable });
+		const blocked = getCloudProjectModelChangeBlock({ selection, sessionStatus: session.sessionStatus, writable: this._cloudProjectsService.model.writable, isWorker: session.isWorker });
 		if (blocked) {
 			this._publishModels(session);
 			this._notificationService.notify({ severity: Severity.Warning, message: blocked });
@@ -293,7 +294,7 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		const choice = selection?.choices.find(candidate => candidate.id === modelId);
 		if (choice && !isCloudProjectModelPickable(choice)) {
 			this._publishModels(session);
-			this._notificationService.notify({ severity: Severity.Warning, message: choice.unavailableReason ?? describeFailure({ kind: 'modelUnavailable' }) });
+			this._notificationService.notify({ severity: Severity.Warning, message: choice.unavailableReason ?? describeFailure({ kind: 'modelUnavailable' }, session.isWorker) });
 			return;
 		}
 		const reasoningEffort = groupId === EFFORT_OPTION_GROUP_ID ? value : undefined;
@@ -308,12 +309,14 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		this._notificationService.notify({
 			severity: Severity.Warning,
 			message: failure.kind === 'turnActive'
-				? localize('cloudProjects.chat.modelBusy', "The model can't be changed while the coordinator is working. Try again when the turn finishes.")
+				? session.isWorker
+					? localize('cloudProjects.chat.modelBusy.worker', "The model can't be changed while the worker is working. Try again when the turn finishes.")
+					: localize('cloudProjects.chat.modelBusy', "The model can't be changed while the coordinator is working. Try again when the turn finishes.")
 				: failure.kind === 'unknownOutcome'
 					? localize('cloudProjects.chat.modelUnknown', "It is not known whether the model was changed. Check the model picker and try again.")
 					: failure.kind === 'rejected'
 						? localize('cloudProjects.chat.modelRefused', "The model couldn't be changed.")
-						: describeFailure(failure),
+						: describeFailure(failure, session.isWorker),
 		});
 	}
 
@@ -365,41 +368,47 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		}
 	}
 
-	private async _pickRecovery(recovery: ICloudProjectRecovery): Promise<CloudProjectsRecoveryAction | undefined> {
+	private async _pickRecovery(recovery: ICloudProjectRecovery, isWorker: boolean): Promise<CloudProjectsRecoveryAction | undefined> {
 		const items: (IQuickPickItem & { action: CloudProjectsRecoveryAction })[] = [];
 		if (recovery.canReconnect) {
 			items.push({ action: 'reconnect', label: localize('cloudProjects.recover.reconnect', "Reconnect"), detail: localize('cloudProjects.recover.reconnect.detail', "Keeps the current sandbox and everything in it.") });
 		}
 		if (recovery.canStartFresh) {
-			items.push({ action: 'fresh', label: localize('cloudProjects.recover.fresh', "Start Fresh"), detail: localize('cloudProjects.recover.fresh.detail', "Uses a new sandbox. The coordinator forgets the earlier conversation.") });
+			items.push({ action: 'fresh', label: localize('cloudProjects.recover.fresh', "Start Fresh"), detail: isWorker ? localize('cloudProjects.recover.fresh.detail.worker', "Uses a new sandbox. The worker forgets the earlier conversation.") : localize('cloudProjects.recover.fresh.detail', "Uses a new sandbox. The coordinator forgets the earlier conversation.") });
 		}
 		if (recovery.canReplace) {
-			items.push({ action: 'replacement', label: localize('cloudProjects.recover.replace', "Replace Coordinator"), detail: localize('cloudProjects.recover.replace.detail', "Uses a new sandbox with a limited handoff. Work that was not pushed is lost.") });
+			items.push({ action: 'replacement', label: isWorker ? localize('cloudProjects.recover.replace.worker', "Replace Worker") : localize('cloudProjects.recover.replace', "Replace Coordinator"), detail: localize('cloudProjects.recover.replace.detail', "Uses a new sandbox with a limited handoff. Work that was not pushed is lost.") });
 		}
-		const picked = await this._quickInputService.pick(items, { placeHolder: localize('cloudProjects.recover.placeholder', "Choose how to recover the coordinator") });
+		const picked = await this._quickInputService.pick(items, { placeHolder: isWorker ? localize('cloudProjects.recover.placeholder.worker', "Choose how to recover the worker") : localize('cloudProjects.recover.placeholder', "Choose how to recover the coordinator") });
 		if (!picked) {
 			return undefined;
 		}
-		return await this._confirmRecovery(picked.action) ? picked.action : undefined;
+		return await this._confirmRecovery(picked.action, isWorker) ? picked.action : undefined;
 	}
 
 	/** Reconnecting changes nothing the user could lose; the other two say what they cost before they run. */
-	private async _confirmRecovery(action: CloudProjectsRecoveryAction): Promise<boolean> {
+	private async _confirmRecovery(action: CloudProjectsRecoveryAction, isWorker: boolean): Promise<boolean> {
 		if (action === 'reconnect') {
 			return true;
 		}
 		const { confirmed } = await this._dialogService.confirm(action === 'fresh'
 			? {
 				type: Severity.Warning,
-				message: localize('cloudProjects.recover.fresh.confirm', "Start the coordinator fresh?"),
-				detail: localize('cloudProjects.recover.fresh.confirm.detail', "The coordinator moves to a new sandbox and forgets the earlier conversation. Anything in the old sandbox that was not pushed is no longer available to it. The messages stay visible here."),
+				message: isWorker ? localize('cloudProjects.recover.fresh.confirm.worker', "Start the worker fresh?") : localize('cloudProjects.recover.fresh.confirm', "Start the coordinator fresh?"),
+				detail: isWorker
+					? localize('cloudProjects.recover.fresh.confirm.detail.worker', "The worker moves to a new sandbox and forgets the earlier conversation. Anything in the old sandbox that was not pushed is no longer available to it. The messages stay visible here.")
+					: localize('cloudProjects.recover.fresh.confirm.detail', "The coordinator moves to a new sandbox and forgets the earlier conversation. Anything in the old sandbox that was not pushed is no longer available to it. The messages stay visible here."),
 				primaryButton: localize({ key: 'cloudProjects.recover.fresh.confirm.button', comment: ['&& denotes a mnemonic'] }, "&&Start Fresh"),
 			}
 			: {
 				type: Severity.Warning,
-				message: localize('cloudProjects.recover.replace.confirm', "Replace the coordinator?"),
-				detail: localize('cloudProjects.recover.replace.confirm.detail', "A new coordinator starts in a new sandbox with a limited handoff of the conversation. Work in the old sandbox that was not pushed is lost. The messages stay visible here."),
-				primaryButton: localize({ key: 'cloudProjects.recover.replace.confirm.button', comment: ['&& denotes a mnemonic'] }, "&&Replace Coordinator"),
+				message: isWorker ? localize('cloudProjects.recover.replace.confirm.worker', "Replace the worker?") : localize('cloudProjects.recover.replace.confirm', "Replace the coordinator?"),
+				detail: isWorker
+					? localize('cloudProjects.recover.replace.confirm.detail.worker', "A new worker starts in a new sandbox with a limited handoff of the conversation. Work in the old sandbox that was not pushed is lost. The messages stay visible here.")
+					: localize('cloudProjects.recover.replace.confirm.detail', "A new coordinator starts in a new sandbox with a limited handoff of the conversation. Work in the old sandbox that was not pushed is lost. The messages stay visible here."),
+				primaryButton: isWorker
+					? localize({ key: 'cloudProjects.recover.replace.confirm.button.worker', comment: ['&& denotes a mnemonic'] }, "&&Replace Worker")
+					: localize({ key: 'cloudProjects.recover.replace.confirm.button', comment: ['&& denotes a mnemonic'] }, "&&Replace Coordinator"),
 			});
 		return confirmed;
 	}
