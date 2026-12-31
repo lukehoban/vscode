@@ -90,6 +90,7 @@ export const enum AccessibilityVerbositySettingId {
 	Survey = 'accessibility.verbosity.survey',
 	Automations = 'accessibility.verbosity.automations',
 	AgentsWindowExtensions = 'accessibility.verbosity.agentsWindowExtensions',
+	CloudProjects = 'accessibility.verbosity.cloudProjects',
 	CustomizationsPanel = 'accessibility.verbosity.mcpServersPanel',
 	ConnectionDiagnostics = 'accessibility.verbosity.connectionDiagnostics',
 	SessionPorts = 'accessibility.verbosity.sessionPorts',
@@ -322,6 +323,10 @@ const configuration: IConfigurationNode = {
 		},
 		[AccessibilityVerbositySettingId.AgentsWindowExtensions]: {
 			description: localize('verbosity.agentsWindowExtensions', "Provide information about how to access accessibility help when managing which extensions run in the Agents window."),
+			...baseVerbosityProperty
+		},
+		[AccessibilityVerbositySettingId.CloudProjects]: {
+			description: localize('verbosity.cloudProjects', "Provide information about how to access accessibility help when a Cloud Projects view is focused."),
 			...baseVerbosityProperty
 		},
 		[AccessibilityVerbositySettingId.CustomizationsPanel]: {

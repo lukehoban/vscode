@@ -70,9 +70,25 @@ export function getCloudProjectArtifactFolder(name: string): string {
 	return slash < 0 ? '' : name.slice(0, slash);
 }
 
-/** The kind shown for an artifact, such as `text/markdown`, from its name. */
+/** The kind shown for an artifact, in plain words such as "Markdown" or "Image", from its name. */
 export function getCloudProjectArtifactKind(artifact: Pick<ICloudProjectArtifact, 'name'>): string {
-	return getCloudProjectArtifactTypeFromName(artifact.name) ?? localize('cloudProjects.library.otherKind', "Other");
+	const type = getCloudProjectArtifactTypeFromName(artifact.name);
+	if (type === 'text/markdown') {
+		return localize('cloudProjects.library.kind.markdown', "Markdown");
+	}
+	if (type?.startsWith('image/')) {
+		return localize('cloudProjects.library.kind.image', "Image");
+	}
+	if (type === 'application/pdf') {
+		return localize('cloudProjects.library.kind.pdf', "PDF");
+	}
+	if (type === 'application/json') {
+		return localize('cloudProjects.library.kind.json', "JSON");
+	}
+	if (type?.startsWith('text/')) {
+		return localize('cloudProjects.library.kind.text', "Text");
+	}
+	return localize('cloudProjects.library.kind.file', "File");
 }
 
 /** Keeps the artifacts whose name, folder or kind contains every word of the query, ignoring case. */

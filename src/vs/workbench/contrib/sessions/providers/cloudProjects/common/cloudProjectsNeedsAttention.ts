@@ -6,7 +6,7 @@
 import { localize } from '../../../../../../nls.js';
 import { ICloudProject } from './cloudProjects.js';
 import { ICloudProjectsInboxSummary, sanitizeGitHubUrl } from './cloudProjectsDataModels.js';
-import { getCloudProjectLinkLabel, ICloudProjectOutput } from './cloudProjectsOverviewTypes.js';
+import { getCloudProjectLinkLabel, getCloudProjectRepositoryFromUrl, ICloudProjectOutput } from './cloudProjectsOverviewTypes.js';
 
 /** One project that has items waiting, across all of the person's projects. */
 export interface ICloudProjectNeedsAttentionRow {
@@ -53,6 +53,10 @@ export interface ICloudProjectOpenPullRequest {
 	readonly label: string;
 	readonly lastAction?: string;
 	readonly createdAt?: string;
+	/** The title the output gave, when it had one. */
+	readonly title?: string;
+	readonly repository?: string;
+	readonly number?: number;
 }
 
 const pullRequestPath = /^\/[^/]+\/[^/]+\/pull\/\d+$/u;
@@ -93,5 +97,5 @@ export function getCloudProjectOpenPullRequests(outputs: readonly ICloudProjectO
 	return [...latest.entries()]
 		.filter(([, value]) => !/^(?:merged|closed)$/iu.test(value.action ?? ''))
 		.sort((a, b) => (b[1].time ?? 0) - (a[1].time ?? 0))
-		.map(([url, value]) => ({ url, label: getCloudProjectLinkLabel(url, value.title), lastAction: value.action, createdAt: value.createdAt }));
+		.map(([url, value]) => ({ url, label: getCloudProjectLinkLabel(url, value.title), title: value.title, repository: getCloudProjectRepositoryFromUrl(url), number: Number(/\/(?<number>\d+)$/u.exec(url)?.groups?.number) || undefined, lastAction: value.action, createdAt: value.createdAt }));
 }

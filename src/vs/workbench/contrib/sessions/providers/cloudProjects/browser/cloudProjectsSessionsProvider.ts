@@ -5,7 +5,7 @@
 
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
-import { constObservable, observableValue } from '../../../../../../base/common/observable.js';
+import { constObservable, IReader, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { localize } from '../../../../../../nls.js';
 import { getSessionApplication } from '../../../../../services/sessions/common/sessionApplication.js';
@@ -64,7 +64,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 		sessionType: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
 		harness: 'copilot',
 		environment: 'cloud-projects',
-		application: constObservable(getSessionApplication('cloud-projects', localize('cloudProjects.application', "Cloud Projects"))),
+		application: constObservable(getSessionApplication('vscode')),
 		icon: Codicon.project,
 		createdAt: new Date(project.createdAt),
 		workspace,
@@ -191,7 +191,9 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 	createNewSession = unsupported;
 	createQuickChat = unsupported;
 	createNewChat = unsupported;
-	getNestedChatWorkspaceSupport = unsupported;
+	getNestedChatWorkspaceSupport(_sessionId: string, _chat: URI, _reader: IReader | undefined): undefined {
+		return undefined;
+	}
 	resolveNestedChatFolder = unsupported;
 	getNestedChatBranches = unsupported;
 	applyNestedChatWorkspace = unsupported;

@@ -260,6 +260,13 @@ function describeOutput(kind: string, action: string | undefined, url: string | 
 	return action ? localize('cloudProjects.output.labelWithAction', "{0} {1}", label, getKnownActionVerb(action) ?? action) : label;
 }
 
+/** The `owner/name` in an `https://github.com/owner/name/pull/1` or `/issues/1` address; any other address gives `undefined`. */
+export function getCloudProjectRepositoryFromUrl(url: string | undefined): string | undefined {
+	const checked = sanitizeGitHubUrl(url);
+	const match = checked ? /^\/(?<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/(?<name>[A-Za-z0-9._-]{1,100})\/(?:pull|issues)\/\d+\/?$/u.exec(new URL(checked).pathname) : undefined;
+	return match?.groups ? `${match.groups.owner}/${match.groups.name}` : undefined;
+}
+
 /** The number in a GitHub issue or pull request address. */
 function getNumberFromUrl(url: string | undefined): number | undefined {
 	const match = url ? /\/(?:pull|issues)\/(?<number>\d+)(?:[/?#]|$)/u.exec(url) : undefined;
@@ -311,7 +318,9 @@ export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | u
 	const kind = title(record.kind) ?? 'unknown';
 	const url = sanitizeGitHubUrl(record.url);
 	const action = title(record.action);
-	const repository = title(record.repository);
+	const repositoryId = asRepositoryId(record.repositoryId);
+	// Without a repository the address of a pull request or issue still names it.
+	const repository = title(record.repository) ?? (repositoryId === undefined && /^(?:pull_?request|issue)$/iu.test(kind) ? getCloudProjectRepositoryFromUrl(url) : undefined);
 	const artifact = parseOutputArtifact(record.artifact);
 	const automation = parseOutputAutomation(record.automation);
 	const links: ICloudProjectLink[] = url ? [{ kind, url, title: title(record.title), number: num(record.number) ?? getNumberFromUrl(url), repository }] : [];
@@ -322,7 +331,7 @@ export function parseCloudProjectOutput(value: unknown): ICloudProjectOutput | u
 		text: sanitizeCloudProjectsText(asString(record.title) ?? asString(record.summary) ?? asString(record.text) ?? describeOutputSubject(artifact, automation) ?? describeOutput(kind, action, url), maxTextLength),
 		createdAt,
 		sessionId: title(record.reportedBySessionId),
-		repositoryId: asRepositoryId(record.repositoryId),
+		repositoryId,
 		repository,
 		artifact,
 		automation,
@@ -470,7 +479,7 @@ export function parseCloudProjectArtifactPage(value: unknown): ICloudProjectsPag
 
 const typesByExtension: Readonly<Record<string, string>> = {
 	md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', log: 'text/plain', json: 'application/json', csv: 'text/csv',
-	html: 'text/html', htm: 'text/html', svg: 'image/svg+xml',
+	html: 'text/html', htm: 'text/html', svg: 'image/svg+xml', pdf: 'application/pdf',
 	png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
 };
 

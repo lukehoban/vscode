@@ -38,7 +38,9 @@ import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
-import { relativeTime } from './cloudProjectViewUtils.js';
+import { findCloudProjectElements, relativeTime } from './cloudProjectViewUtils.js';
+import { buildCloudProjectAccessibleText, describeCloudProjectProposalChangesText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
 
 /** What started a run, in plain words. A value this client does not know is shown as the service sent it. */
@@ -533,8 +535,14 @@ export class CloudProjectAutomationsView extends Disposable {
 			dom.append(parent, dom.$('.automation-note', undefined, localize('cloudProjects.automations.changes.incomplete', "The current automation could not be compared with this proposal, so only the proposed values may be shown.")));
 		}
 		const unavailable = localize('cloudProjects.automations.changes.unavailable', "(unavailable)");
+		const comparisonText = () => buildCloudProjectAccessibleText(detail.proposal.name ?? detail.proposal.automationId, describeCloudProjectProposalChangesText(detail));
+		setCloudProjectAccessibleText(parent, `proposal:${detail.proposal.proposalId}`, comparisonText);
 		const none = localize('cloudProjects.automations.changes.empty', "(none)");
 		const table = dom.append(parent, dom.$('table.automation-changes'));
+		// The comparison can be read in the accessible view from here, so it can take focus.
+		table.tabIndex = 0;
+		table.setAttribute('aria-label', localize('cloudProjects.automations.changes.label', "Changes in this proposal"));
+		setCloudProjectAccessibleText(table, `changes:${detail.proposal.proposalId}`, comparisonText);
 		const head = dom.append(dom.append(table, dom.$('thead')), dom.$('tr'));
 		for (const label of [localize('cloudProjects.automations.changes.field', "Field"), localize('cloudProjects.automations.changes.before', "Before"), localize('cloudProjects.automations.changes.after', "After")]) {
 			dom.append(head, dom.$('th', { scope: 'col' }, label));
@@ -907,6 +915,13 @@ export class CloudProjectAutomationsView extends Disposable {
 			}
 			if (canStopCloudProjectAutomationRun(run)) {
 				this._button(row, localize('cloudProjects.automations.history.stop', "Stop"), `stop:${run.runId}`, () => void this._stop(automation, run), { disabled: this._readOnly || this._model.isBusy(`stop:${run.runId}`) });
+			}
+			if (problem) {
+				setCloudProjectAccessibleText(row, `run:${run.runId}`, () => buildCloudProjectAccessibleText(automation.name, describeRunStatus(run.state, run.outcome), problem));
+				// With no button in the row, the row itself takes focus so its text can be read in the accessible view.
+				if (!findCloudProjectElements(row, element => element.tabIndex >= 0).length) {
+					row.tabIndex = 0;
+				}
 			}
 		}
 		if (!runs.exhausted) {

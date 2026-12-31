@@ -68,6 +68,17 @@
 	text-decoration: underline;
 }
 
+/* The tree shows a spinning icon while it loads; the text beside it still says so. */
+.monaco-reduce-motion .cloud-projects-view .codicon-modifier-spin {
+	animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cloud-projects-view .codicon-modifier-spin {
+		animation: none;
+	}
+}
+
 @media (forced-colors: active) {
 	.cloud-projects-view .cloud-projects-row .badge {
 		border: 1px solid CanvasText;
