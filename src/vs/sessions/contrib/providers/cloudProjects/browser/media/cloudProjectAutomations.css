@@ -28,10 +28,10 @@
 	font-weight: 600;
 }
 
-/* Takes the free space, so a long name is shortened before the buttons wrap, and wrapped buttons start at the left. */
+/* Takes the free space: a long name is shortened to about a dozen letters before the buttons wrap, and wrapped buttons start at the left. */
 .cloud-project-automations .automations-project {
 	flex: 1 1 0;
-	min-width: 48px;
+	min-width: 80px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

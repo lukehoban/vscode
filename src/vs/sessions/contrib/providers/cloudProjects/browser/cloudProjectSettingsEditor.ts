@@ -5,7 +5,7 @@
 
 import './media/cloudProjectSettings.css';
 import * as dom from '../../../../../base/browser/dom.js';
-import { findCloudProjectElements } from './cloudProjectViewUtils.js';
+import { findCloudProjectElements, appendRefreshButton } from './cloudProjectViewUtils.js';
 import { Button } from '../../../../../base/browser/ui/button/button.js';
 import { Checkbox } from '../../../../../base/browser/ui/toggle/toggle.js';
 import { InputBox } from '../../../../../base/browser/ui/inputbox/inputBox.js';
@@ -240,11 +240,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		this._root.setAttribute('aria-label', project
 			? localize('cloudProjects.settings.projectTitle', "{0} Settings", project.name)
 			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings"));
-		const refresh = this._button(header, localize('cloudProjects.settings.refresh', "Refresh"), async () => {
+		const refresh = appendRefreshButton(header, this._content, async () => {
 			await Promise.all([this._reload(false), this.cloudProjectsService.model.refresh()]);
 			this._status = localize('cloudProjects.settings.refreshed', "Settings refreshed.");
 			this._render();
-		}, { secondary: true });
+		});
 		refresh.enabled = !(this._projectModel?.busy || this._accountModel?.busy);
 
 		const status = dom.append(page, dom.$('.status'));
@@ -874,7 +874,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const enabled = new Set(this._enabledEnvironmentsDraft ?? shown.filter(environment => environment.enabled).map(environment => environment.environmentId));
 		const list = dom.append(section, dom.$('ul'));
 		for (const environment of shown) {
-			const item = dom.append(list, dom.$('li'));
+			const item = dom.append(list, dom.$('li.toggle'));
 			const kind = environment.kind === 'user-codespace' ? localize('cloudProjects.account.environments.codespace', "Codespace") : localize('cloudProjects.account.environments.local', "Local");
 			const status = environments.statusUnavailable || !environment.status ? undefined : describeEnvironmentStatus(environment.status);
 			const label = status ? localize('cloudProjects.account.environments.labelWithStatus', "{0} ({1}, {2})", environment.name, kind, status) : localize('cloudProjects.account.environments.label', "{0} ({1})", environment.name, kind);

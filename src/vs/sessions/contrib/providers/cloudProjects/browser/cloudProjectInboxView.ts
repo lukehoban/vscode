@@ -6,7 +6,7 @@
 import * as dom from '../../../../../base/browser/dom.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
-import { findCloudProjectElements } from './cloudProjectViewUtils.js';
+import { findCloudProjectElements, appendRefreshButton } from './cloudProjectViewUtils.js';
 import { buildCloudProjectAccessibleText, describeCloudProjectQuestionText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
@@ -78,7 +78,7 @@ export class CloudProjectInboxView extends Disposable {
 		const actions = dom.append(header, dom.$('.cp-header-actions'));
 		this._createSelect(actions, localize('cloudProjects.inbox.groupBy', "Group By"), CLOUD_PROJECT_INBOX_GROUPS, describeCloudProjectInboxGroupBy, () => this._groupBy, value => { this._groupBy = value; this._render(); });
 		this._createSelect(actions, localize('cloudProjects.inbox.sortBy', "Sort By"), CLOUD_PROJECT_INBOX_SORTS, describeCloudProjectInboxSortBy, () => this._sortBy, value => { this._sortBy = value; this._render(); });
-		appendButton(actions, this._register(new DisposableStore()), localize('cloudProjects.inbox.refresh', "Refresh"), () => void this._refresh(), { key: 'refresh' });
+		appendRefreshButton(actions, this._store, () => void this._refresh());
 
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');

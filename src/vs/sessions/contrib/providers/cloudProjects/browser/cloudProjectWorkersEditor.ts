@@ -14,6 +14,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { CloudProjectWorkersView } from './cloudProjectWorkersView.js';
 import { CloudProjectPageEditor, CloudProjectPageEditorInput, registerCloudProjectPage } from './cloudProjectPageEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** The Workers of one Cloud Project. */
 export class CloudProjectWorkersEditorInput extends CloudProjectPageEditorInput {
@@ -35,8 +36,9 @@ export class CloudProjectWorkersEditor extends CloudProjectPageEditor {
 		@IThemeService themeService: IThemeService,
 		@IStorageService storageService: IStorageService,
 		@IInstantiationService instantiationService: IInstantiationService,
+		@ICloudProjectsPagesService pagesService: ICloudProjectsPagesService,
 	) {
-		super(CloudProjectWorkersEditor.ID, 'cloud-project-workers-editor', group, telemetryService, themeService, storageService, instantiationService);
+		super(CloudProjectWorkersEditor.ID, 'cloud-project-workers-editor', group, telemetryService, themeService, storageService, instantiationService, pagesService);
 	}
 
 	protected override createView(instantiationService: IInstantiationService, container: HTMLElement, project: ICloudProject): CloudProjectWorkersView {

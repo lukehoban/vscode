@@ -39,7 +39,7 @@ import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../
 import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
 import { CloudProjectAutomationForm, ICloudProjectAutomationFormDraft } from './cloudProjectAutomationForm.js';
 import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
-import { findCloudProjectElements, relativeTime } from './cloudProjectViewUtils.js';
+import { findCloudProjectElements, relativeTime, appendRefreshButton } from './cloudProjectViewUtils.js';
 import { buildCloudProjectAccessibleText, describeCloudProjectProposalChangesText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
@@ -192,9 +192,7 @@ export class CloudProjectAutomationsView extends Disposable {
 			this._templateButton.label = localize('cloudProjects.templates.add', "Add from Template");
 			this._register(this._templateButton.onDidClick(() => void this._addFromTemplate()));
 		}
-		const refresh = this._register(new Button(headerActions, { ...defaultButtonStyles, secondary: true }));
-		refresh.label = localize('cloudProjects.automations.refresh', "Refresh");
-		this._register(refresh.onDidClick(() => void this._model.refresh({ showLoading: true })));
+		appendRefreshButton(headerActions, this._store, () => void this._model.refresh({ showLoading: true }));
 
 		this._list = dom.append(root, dom.$('.automations-list-container'));
 		this._formContainer = dom.append(root, dom.$('.automations-form-container'));
