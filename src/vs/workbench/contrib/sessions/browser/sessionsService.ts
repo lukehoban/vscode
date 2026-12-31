@@ -14,6 +14,7 @@ import { mainWindow } from '../../../../base/browser/window.js';
 import { IHostService } from '../../../services/host/browser/host.js';
 import { IObservable, IReader, autorun, constObservable, derived, observableValue, transaction } from '../../../../base/common/observable.js';
 import { URI } from '../../../../base/common/uri.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -36,6 +37,7 @@ import { ISessionsPartService, SessionGridRequest } from '../../../services/sess
 import { IChatHostClosedChat, IChatHostOpener, IChatHostOpenerService } from '../../../services/sessions/browser/chatHostOpener.js';
 import { ICustomViewService } from './customView.js';
 import { IWindowCanvasService } from './windowCanvas.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING } from '../common/cloudProjectsConstants.js';
 import { IsNewChatSessionContext } from '../common/contextkeys.js';
 import { setHostSessionContextKeys } from '../common/sessionContextKeys.js';
 import { ISessionChangesStatsCache } from '../../../services/sessions/common/sessionChangesStatsCache.js';
@@ -649,6 +651,7 @@ export class SessionsService extends Disposable implements ISessionsService {
 		@IHostService hostService: IHostService,
 		@ISideChatPlacementService private readonly sideChatPlacementService: ISideChatPlacementService,
 		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
+		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) {
 		super();
 		this._register(hostService.onDidChangeActiveWindow(windowId => this._onDidChangeActiveWindow(windowId)));
@@ -2259,7 +2262,14 @@ export class SessionsService extends Disposable implements ISessionsService {
 
 	openNewSession(options?: IOpenNewSessionOptions | IOpenNewComposerOptions, token: CancellationToken = CancellationToken.None): Promise<IOpenNewSessionResult> {
 		// The Agents window has one composer, which a request for a new one opens at its target
-		return this._openNewSession(options?.newComposer ? { ...options, newComposer: undefined } : options, token, 'explicit');
+		const sessionOptions: IOpenNewSessionOptions | undefined = options?.newComposer ? { ...options, newComposer: undefined } : options;
+		// Cloud projects can take long to load at startup. A new session the user starts meanwhile stays, unlike a draft
+		// the composer creates for itself.
+		if (!sessionOptions?.preserveNavigation && !sessionOptions?.preserveCustomView && !sessionOptions?.background && !sessionOptions?.draftSlot
+			&& this.configurationService.getValue(CLOUD_PROJECTS_ENABLED_SETTING) === true) {
+			this._cancelRestore();
+		}
+		return this._openNewSession(sessionOptions, token, 'explicit');
 	}
 
 	registerSavedDraftOpener(opener: (draftId: string, token: CancellationToken) => Promise<boolean>): IDisposable {

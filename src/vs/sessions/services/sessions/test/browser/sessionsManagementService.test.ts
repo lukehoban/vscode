@@ -64,6 +64,7 @@ import { SessionsManagementService } from '../../../../../workbench/contrib/sess
 import { VisibleSessions } from '../../../../../workbench/services/sessions/browser/visibleSessions.js';
 import { ISessionsManagementService, IChatDeletedEvent, ICreateNewSessionOptions, inheritableSessionTarget, INewSessionDraftSlot, ISendRequestSentEvent, trackNewSessionRequestEnd, WorkspaceNotTrustedError } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { IOpenNewSessionOptions, IOpenSessionOptions, ISessionsService, SessionsService } from '../../../../../workbench/contrib/sessions/browser/sessionsService.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { SessionDraftsService } from '../../../../../workbench/contrib/sessions/browser/sessionDraftsService.js';
 import { ISessionGroupsService } from '../../../../../workbench/contrib/sessions/browser/sessionGroupsService.js';
 import { ISessionGridState } from '../../../../../workbench/browser/parts/sessions/sessionGridState.js';
@@ -455,13 +456,14 @@ function createView(
 	openTelemetryService: ISessionOpenTelemetryService = disposables.add(new SessionOpenTelemetryService(NullTelemetryService)),
 	canvasService: TestWindowCanvasService = new TestWindowCanvasService(customViewService),
 	layoutService: IWorkbenchLayoutService = createSessionLayoutService(),
+	configurationService: IConfigurationService = new TestConfigurationService(),
 ): SessionsService {
 	instantiationService.stub(ISessionsManagementService, service);
 	instantiationService.stub(ISessionsPartService, sessionsPartService);
 	instantiationService.stub(ICustomViewService, customViewService);
 	instantiationService.stub(IWindowCanvasService, canvasService);
 	instantiationService.stub(IWorkbenchLayoutService, layoutService);
-	instantiationService.stub(IConfigurationService, new TestConfigurationService());
+	instantiationService.stub(IConfigurationService, configurationService);
 	instantiationService.stub(ISessionOpenTelemetryService, openTelemetryService);
 	const onDidChangeActiveWindow = disposables.add(new Emitter<number>());
 	instantiationService.stub(IHostService, new class extends mock<IHostService>() {
@@ -6101,6 +6103,57 @@ suite('SessionsManagementService', () => {
 		}, {
 			hasTarget: false,
 			active: 'fresh',
+		});
+	});
+
+	test('RACE: with Cloud Projects on, a new session the user starts wins over startup restoration', async () => {
+		const activeAfterRestore = async (cloudProjects: boolean, options?: IOpenNewSessionOptions) => {
+			const targetSession = stubSession({ sessionId: 'target', providerId: 'test' });
+			const onDidChangeSessions = disposables.add(new Emitter<ISessionChangeEvent>());
+			let sessions: ISession[] = [];
+			const provider = new class extends TestSessionsProvider {
+				override readonly onDidChangeSessions = onDidChangeSessions.event;
+				constructor() { super(targetSession); }
+				override getSessions(): ISession[] { return sessions; }
+			};
+			const storage = disposables.add(new InMemoryStorageService());
+			storage.store(
+				'agentSessions.activeSessionStates',
+				JSON.stringify([{ sessionResource: targetSession.resource.toString(), visibleOrder: 0, isActive: true }]),
+				StorageScope.WORKSPACE,
+				StorageTarget.MACHINE,
+			);
+			const instantiationService = disposables.add(new TestInstantiationService());
+			instantiationService.stub(IStorageService, storage);
+			instantiationService.stub(ILogService, new NullLogService());
+			instantiationService.stub(IContextKeyService, disposables.add(new MockContextKeyService()));
+			instantiationService.stub(ISessionsProvidersService, new TestSessionsProvidersService([provider]));
+			instantiationService.stub(IUriIdentityService, { extUri: extUriBiasedIgnorePathCase });
+			instantiationService.stub(IChatWidgetService, new TestChatWidgetService());
+			instantiationService.stub(IProgressService, new TestProgressService());
+			instantiationService.stub(IChatService, new class extends mock<IChatService>() {
+				override readonly onDidSubmitRequest = Event.None;
+			});
+			const service = disposables.add(instantiationService.createInstance(SessionsManagementService));
+			const view = createView(instantiationService, service, disposables, undefined, undefined, undefined, undefined, undefined, new TestConfigurationService({ [CLOUD_PROJECTS_ENABLED_SETTING]: cloudProjects }));
+			const restorePromise = view.restoreVisibleSessions();
+			await Promise.resolve();
+
+			await view.openNewSession(options);
+			sessions = [targetSession];
+			onDidChangeSessions.fire({ added: [targetSession], removed: [], changed: [] });
+			await restorePromise;
+			return activeSessionOf(view)?.sessionId;
+		};
+
+		assert.deepStrictEqual({
+			startedByUser: await activeAfterRestore(true),
+			composerDraft: await activeAfterRestore(true, { preserveNavigation: true }),
+			cloudProjectsOff: await activeAfterRestore(false),
+		}, {
+			startedByUser: undefined,
+			composerDraft: 'target',
+			cloudProjectsOff: 'target',
 		});
 	});
 
