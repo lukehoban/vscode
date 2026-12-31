@@ -32,7 +32,7 @@ import { ChatAgentLocation, ChatModeKind } from '../../../../chat/common/constan
 import { IChatAgentData, IChatAgentRequest, IChatAgentService } from '../../../../chat/common/participants/chatAgents.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
-import { ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
+import { getCloudProjectsCoordinatorResource, ICloudProjectRecovery, isCloudProjectModelPickable, CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, parseCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsChatClient, CloudProjectsRecoveryAction, ICloudProjectsChatBackend } from '../common/cloudProjectsChatApi.js';
 import { CLOUD_PROJECTS_OPEN_PROJECT_SETTINGS_COMMAND, CLOUD_PROJECTS_OPEN_SESSION_COMMAND, CLOUD_PROJECTS_REVIEW_PROPOSAL_COMMAND } from '../common/cloudProjectsChatHistory.js';
 import { buildCloudProjectModelPicker, CLOUD_PROJECTS_EFFORT_OPTION_GROUP_ID as EFFORT_OPTION_GROUP_ID, CLOUD_PROJECTS_MODEL_OPTION_GROUP_ID as MODEL_OPTION_GROUP_ID, getCloudProjectModelChangeBlock } from '../common/cloudProjectsModelPicker.js';
@@ -103,6 +103,8 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 			? new CloudProjectsMockChatBackend()
 			: new CloudProjectsChatClient(new CloudProjectsApiClient(createCloudProjectsAccessTokenProvider(this._authenticationService, this._defaultAccountService), this._requestService.fetch, undefined, this._logService));
 		const outbox = store.add(new CloudProjectsOutbox(backend, this._createOutboxStorage()));
+		// Loading a conversation picks up its undelivered messages; one that is loaded already did.
+		store.add(this._cloudProjectsService.registerSendCheck(sessionId => !this._sessions.has(getCloudProjectsCoordinatorResource(sessionId)) && outbox.hasUndelivered(sessionId)));
 
 		store.add(this._chatSessionsService.registerChatSessionContribution({
 			type: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,

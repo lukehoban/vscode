@@ -10,9 +10,9 @@ import { IConfigurationService } from '../../../../../platform/configuration/com
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
-import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
 import { CloudProjectWorkersEditorInput } from './cloudProjectWorkersEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
 
 /** Adds the Inbox and Workers entries to every project while Cloud Projects is turned on. */
 class CloudProjectInboxWorkersContribution extends Disposable implements IWorkbenchContribution {
@@ -23,7 +23,7 @@ class CloudProjectInboxWorkersContribution extends Disposable implements IWorkbe
 	constructor(
 		@IConfigurationService private readonly _configurationService: IConfigurationService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
-		@IEditorService private readonly _editorService: IEditorService,
+		@ICloudProjectsPagesService private readonly _pagesService: ICloudProjectsPagesService,
 	) {
 		super();
 		this._update();
@@ -48,14 +48,14 @@ class CloudProjectInboxWorkersContribution extends Disposable implements IWorkbe
 			label: localize('cloudProjects.inbox.section', "Inbox"),
 			icon: Codicon.inbox,
 			order: 10,
-			open: project => void this._editorService.openEditor(new CloudProjectInboxEditorInput(project), { pinned: true }),
+			open: project => void this._pagesService.openPage(project, new CloudProjectInboxEditorInput(project)),
 		}));
 		store.add(this._cloudProjectsService.registerSection({
 			id: 'cloudProjects.workers',
 			label: localize('cloudProjects.workers.section', "Workers"),
 			icon: Codicon.organization,
 			order: 20,
-			open: project => void this._editorService.openEditor(new CloudProjectWorkersEditorInput(project), { pinned: true }),
+			open: project => void this._pagesService.openPage(project, new CloudProjectWorkersEditorInput(project)),
 		}));
 		this._sections.value = store;
 	}

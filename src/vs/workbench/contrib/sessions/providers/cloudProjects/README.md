@@ -25,6 +25,7 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | --- | --- |
 | Service, section registry, sessions provider | `browser/cloudProjectsService.ts`, `browser/cloudProjectsSessionsProvider.ts`, `browser/cloudProjectsProvider.contribution.ts` |
 | Project tree, create/refresh actions | `cloudProjectsView.ts`, `cloudProjects.contribution.ts` (views folder) |
+| Page tabs beside the coordinator chat | `cloudProjectsPagesService.ts`, `cloudProjectPageEditor.ts` (views folder); `common/cloudProjectsPages.ts` |
 | Overview and Library | `cloudProjectOverview*.ts`, `cloudProjectLibrary*.ts`; `common/cloudProjectsOverview*.ts` |
 | Inbox and Workers | `cloudProjectInbox*.ts`, `cloudProjectWorkers*.ts`; `common/cloudProjectsInboxModel.ts`, `cloudProjectsWorkersModel.ts` |
 | Automations | `cloudProjectAutomation*.ts`; `common/cloudProjectsAutomations*.ts` |
@@ -32,6 +33,14 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | Coordinator chat (own and shared) | `browser/cloudProjectsChat*.ts`, `browser/cloudProjectsSharedChat.contribution.ts`; `common/cloudProjectsChat*.ts` |
 
 Each section registers itself with `ICloudProjectsService.registerSection`; the tree and the open-session requests go through the same service.
+
+## Pages beside the chat
+
+A section opens as a tab in the side pane, and the project's coordinator chat shows next to it. There is one tab per section and project. A worker conversation opens as another tab, so the coordinator stays visible.
+
+- Showing a chat follows up its undelivered messages, which can send them again. So opening a section leaves the current chat alone while `ICloudProjectsService.mayOpeningSend` says that could happen. Opening the coordinator itself is always possible.
+- The tabs belong to the chat they were opened beside: they come back when that chat is shown again and after a reload. Settings is not restored.
+- The Inbox and Automations views are kept while another tab is in front, so typed text is not lost. They implement `reveal`. Switching to another chat still discards it.
 
 ## How requests reach the service
 
@@ -56,6 +65,7 @@ The `common` tests have no DOM or Electron dependency, so they also run bundled 
 
 ## Known gaps
 
+- The model picker of a coordinator only shows when its chat is a tab; the main chat area of the Agents window does not render the toolbar it is in.
 - Desktop only; the web build reports Cloud Projects as unavailable.
 - Views have no DOM tests; only the logic in `common/` is tested.
 - The chat option groups (model and effort) are registered per session type, so with several coordinator chats open they reflect the most recently read one; the selected values are per chat.

@@ -10,8 +10,8 @@ import { IConfigurationService } from '../../../../../platform/configuration/com
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
-import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectAutomationsEditorInput } from './cloudProjectAutomationsEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
 
 /** Adds the Automations entry to every project while Cloud Projects is turned on. */
 class CloudProjectAutomationsContribution extends Disposable implements IWorkbenchContribution {
@@ -22,7 +22,7 @@ class CloudProjectAutomationsContribution extends Disposable implements IWorkben
 	constructor(
 		@IConfigurationService private readonly _configurationService: IConfigurationService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
-		@IEditorService private readonly _editorService: IEditorService,
+		@ICloudProjectsPagesService private readonly _pagesService: ICloudProjectsPagesService,
 	) {
 		super();
 		this._update();
@@ -46,7 +46,7 @@ class CloudProjectAutomationsContribution extends Disposable implements IWorkben
 			label: localize('cloudProjects.automations.section', "Automations"),
 			icon: Codicon.calendar,
 			order: 40,
-			open: project => void this._editorService.openEditor(new CloudProjectAutomationsEditorInput(project), { pinned: true }),
+			open: project => void this._pagesService.openPage(project, new CloudProjectAutomationsEditorInput(project)),
 		});
 	}
 }
