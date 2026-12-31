@@ -64,7 +64,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 		sessionType: CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE,
 		harness: 'copilot',
 		environment: 'cloud-projects',
-		application: constObservable(getSessionApplication('cloud-projects', localize('cloudProjects.application', "Cloud Projects"))),
+		application: constObservable(getSessionApplication('vscode')),
 		icon: Codicon.project,
 		createdAt: new Date(project.createdAt),
 		workspace,
