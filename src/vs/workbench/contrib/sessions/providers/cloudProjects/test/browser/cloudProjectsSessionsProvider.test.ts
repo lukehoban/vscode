@@ -44,6 +44,8 @@ suite('Cloud Projects sessions provider', () => {
 			assert.strictEqual(changes[0], 1);
 			// Any other application id is hidden by the Sessions list's default filters.
 			assert.strictEqual(session.application.get().id, 'vscode');
+			// The new-chat composer asks every provider; it must get "no support", not an exception.
+			assert.strictEqual(provider.getNestedChatWorkspaceSupport(session.sessionId, session.resource, undefined), undefined);
 
 			assert.strictEqual(session.isRead.get(), true);
 			await provider.setSessionReadState(session.sessionId, false);
