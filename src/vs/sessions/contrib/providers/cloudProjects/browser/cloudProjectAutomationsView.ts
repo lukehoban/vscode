@@ -36,6 +36,7 @@ import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sess
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
+import { relativeTime } from './cloudProjectViewUtils.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
 
 /** What started a run, in plain words. A value this client does not know is shown as the service sent it. */
@@ -507,17 +508,22 @@ export class CloudProjectAutomationsView extends Disposable {
 				dom.append(details, dom.$('span', undefined, localize('cloudProjects.automations.createdByYou', "Created by You")));
 			}
 			const lastRun = automation.lastRun;
-			const lastRunTime = formatTime(lastRun?.updatedAt ?? lastRun?.createdAt);
+			const lastRunAt = lastRun?.updatedAt ?? lastRun?.createdAt;
+			const lastRunTime = relativeTime(lastRunAt);
 			if (automation.activeRuns.running > 0 || !automation.activeRuns.complete) {
 				dom.append(details, dom.$('span', undefined, automation.activeRuns.complete
 					? localize('cloudProjects.automations.activeRuns', "{0} running", automation.activeRuns.running)
 					: localize('cloudProjects.automations.activeRunsAtLeast', "At least {0} running", automation.activeRuns.running)));
 			}
-			dom.append(details, dom.$('span', undefined, lastRun
+			const lastRunElement = dom.append(details, dom.$('span', undefined, lastRun
 				? lastRunTime
 					? localize('cloudProjects.automations.lastRun', "Last run: {0}, {1}", describeRunStatus(lastRun.state, lastRun.outcome), lastRunTime)
 					: localize('cloudProjects.automations.lastRunNoTime', "Last run: {0}", describeRunStatus(lastRun.state, lastRun.outcome))
 				: localize('cloudProjects.automations.lastRunNever', "Last run: never")));
+			// The same relative time as the overview; the exact date is the tooltip.
+			if (lastRunTime) {
+				lastRunElement.title = formatTime(lastRunAt) ?? '';
+			}
 			const history = this._model.getHistory(automation);
 			const nextRun = history?.kind === 'ready' && automation.enabled ? formatTime(history.details?.scheduleStartsAt) : undefined;
 			if (nextRun) {

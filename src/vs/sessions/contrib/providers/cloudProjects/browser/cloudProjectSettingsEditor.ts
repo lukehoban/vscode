@@ -32,7 +32,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { getCloudProjectSettingsSignature, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { captureFocus, restoreFocus } from './cloudProjectInboxWorkersUtils.js';
 import { ICloudProjectSettingsData, CloudProjectSettingsModel, CloudProjectSettingsWriteOutcome, CloudProjectsAccountSettingsModel, CloudProjectsSettingsFailure, getCloudProjectsUtf8ByteLength, ICloudProjectsAccountChange, isShownCloudProjectsEnvironmentKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsSettingsModel.js';
-import { getCloudProjectAutonomyLabel, getCloudProjectAutonomyOptions, getCloudProjectFactoryAutonomyDescription, getCloudProjectFactoryAutonomyLabel, getCloudProjectFactoryAutonomyOptions, getCloudProjectResponsibilities, isCloudProjectAutonomyAllowedFor, isCustomCloudProjectAutonomy, ICloudProjectAutonomyOption } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
+import { getCloudProjectAutonomyLabel, describeCustomCloudProjectAutonomy, getCloudProjectAutonomyOptions, getCloudProjectFactoryAutonomyDescription, getCloudProjectFactoryAutonomyLabel, getCloudProjectFactoryAutonomyOptions, getCloudProjectResponsibilities, isCloudProjectAutonomyAllowedFor, isCustomCloudProjectAutonomy, ICloudProjectAutonomyOption } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutonomy.js';
 import { ICloudProjectMemory, ICloudProjectsEnvironments, ICloudProjectsAccountSettings } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
@@ -410,7 +410,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const custom = isCustomCloudProjectAutonomy(level, factory);
 		const notSet = localize('cloudProjects.settings.autonomy.notSet', "Not Set");
 		const options = getCloudProjectAutonomyOptions();
-		const labelOf = custom ? () => localize('cloudProjects.settings.autonomy.custom', "Custom") : getCloudProjectAutonomyLabel;
+		const labelOf = custom && level !== undefined && factory !== undefined ? () => describeCustomCloudProjectAutonomy(level, factory) : getCloudProjectAutonomyLabel;
 		this._renderLevelRow(section, localize('cloudProjects.settings.autonomy.project', "Project"), level, custom ? [] : options, level === undefined ? notSet : undefined, labelOf, editable,
 			value => value === null ? Promise.resolve('invalid' as const) : model.setLevel(value));
 		if (reportsFactory) {
@@ -428,7 +428,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			for (const row of rows) {
 				const item = dom.append(list, dom.$('li'));
 				dom.append(item, dom.$('span.name')).textContent = row.label;
-				dom.append(item, dom.$('span')).textContent = row.value;
+				dom.append(item, dom.$('span.value')).textContent = row.value;
 			}
 		}
 		dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.autonomy.footer', "Applies to the project's agent and every repository without its own level. Repositories can use a lower level, never a higher one.");
@@ -473,7 +473,10 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const select = this._content.add(new SelectBox(texts.map(text => ({ text })), Math.max(0, values.indexOf(current ?? null)), this.contextViewService, defaultSelectBoxStyles, {
 			ariaLabel: localize('cloudProjects.settings.autonomy.label', "Autonomy for {0}", name),
 		}));
-		select.render(dom.append(row, dom.$('.select')));
+		const selectContainer = dom.append(row, dom.$('.select'));
+		select.render(selectContainer);
+		// Long option text is cut off by the dropdown arrow, so the full text is also the tooltip.
+		selectContainer.title = texts[Math.max(0, values.indexOf(current ?? null))];
 		select.setEnabled(editable);
 		this._content.add(select.onDidSelect(event => {
 			const value = values[event.index];
@@ -522,7 +525,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			const draft = box.value;
 			this._memoryDraft = draft === baseline ? undefined : draft;
 			const message = model.validateMemory(draft);
-			counter.textContent = localize('cloudProjects.settings.memory.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft), model.getMemoryMaxBytes());
+			counter.textContent = localize('cloudProjects.settings.memory.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft).toLocaleString(), model.getMemoryMaxBytes().toLocaleString());
 			error.setAttribute('role', 'alert');
 			error.textContent = message ?? '';
 			const dirty = draft !== baseline;
@@ -564,10 +567,16 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				dom.append(card, dom.$('p.muted')).textContent = agent.description;
 			}
 			const toggleRow = dom.append(card, dom.$('.row.toggle'));
+			if (agent.enabled === undefined) {
+				// An unreported state is not shown as an unticked box, which would claim it is off.
+				dom.append(toggleRow, dom.$('span.muted')).textContent = localize('cloudProjects.settings.agents.onUnknown', "Whether this is turned on isn't reported.");
+			}
 			const toggle = this._content.add(new Checkbox(localize('cloudProjects.settings.agents.on', "Turned on"), agent.enabled ?? false, defaultCheckboxStyles));
 			toggle.domNode.setAttribute('aria-label', localize('cloudProjects.settings.agents.onFor', "{0} is on", agentName));
-			toggleRow.appendChild(toggle.domNode);
-			dom.append(toggleRow, dom.$('span')).textContent = localize('cloudProjects.settings.agents.onLabel', "Turned on");
+			if (agent.enabled !== undefined) {
+				toggleRow.appendChild(toggle.domNode);
+				dom.append(toggleRow, dom.$('span')).textContent = localize('cloudProjects.settings.agents.onLabel', "Turned on");
+			}
 			if (agent.enabled === undefined || !editable) {
 				toggle.disable();
 			}
@@ -610,7 +619,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 					this._agentDrafts.set(agent.role, draft);
 				}
 				const message = model.validatePrompt(draft);
-				counter.textContent = localize('cloudProjects.settings.agents.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft), model.maxPromptBytes);
+				counter.textContent = localize('cloudProjects.settings.agents.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft).toLocaleString(), model.maxPromptBytes.toLocaleString());
 				error.setAttribute('role', 'alert');
 				error.textContent = message ?? '';
 				save.enabled = editable && draft !== baseline && !message && !!agent.revisionId;
@@ -902,11 +911,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	}
 
 	private _button(parent: HTMLElement, label: string, run: () => unknown, options: { readonly secondary?: boolean; readonly enabled?: boolean; readonly icon?: ThemeIcon } = {}): Button {
-		const button = this._content.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary }));
-		button.label = label;
-		if (options.icon) {
-			button.icon = options.icon;
-		}
+		const button = this._content.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary, supportIcons: !!options.icon }));
+		// The icon is a separate element inside the label, so the label text keeps the UI font.
+		button.label = options.icon ? `$(${options.icon.id}) ${label}` : label;
 		button.enabled = options.enabled ?? true;
 		this._content.add(button.onDidClick(() => void run()));
 		return button;
