@@ -11,6 +11,23 @@ import { CloudProjectsCommandKind, ICloudProjectChatSnapshot, ICloudProjectHisto
 /** How long after a message the sample reply appears, so it reads like an answer rather than an echo. */
 const sampleReplyDelayMs = 1500;
 
+/** A worker that has not said anything yet and is offered other models than its coordinator. The other sample workers can't be read. */
+const sampleWorkerSnapshot: ICloudProjectChatSnapshot = {
+	session: { sessionId: 'session-review', status: 'idle', parentSessionId: 'session-coordinator', messages: [] },
+	history: {},
+	modelSelection: {
+		current: { id: 'worker-model', name: 'Worker Model' },
+		choices: [
+			{ id: 'worker-model', name: 'Worker Model' },
+			{ id: 'worker-model-small', name: 'Small Worker Model' },
+		],
+	},
+	modelConfig: {
+		current: { reasoningEffort: 'low' },
+		options: [{ modelIds: ['worker-model'], reasoningEffort: { values: ['low', 'high'], labels: { low: 'Low', high: 'High' }, default: 'low' } }],
+	},
+};
+
 /** Serves the sample coordinator conversation without a service connection. A sent message gets a short sample reply, labelled as one. */
 export class CloudProjectsMockChatBackend implements ICloudProjectsChatBackend {
 
@@ -20,10 +37,13 @@ export class CloudProjectsMockChatBackend implements ICloudProjectsChatBackend {
 	constructor(private readonly _now: () => number = Date.now) { }
 
 	async getSnapshot(sessionId: string): Promise<ICloudProjectChatSnapshot | undefined> {
+		if (sessionId === sampleWorkerSnapshot.session.sessionId) {
+			return { ...sampleWorkerSnapshot, session: { ...sampleWorkerSnapshot.session, messages: this._dueReplies(sessionId) } };
+		}
 		const session = await this._provider.getSession(sessionId);
 		return session ? {
 			// A conversation that is waiting for nobody is idle, which is when the model may be changed.
-			session: { ...session, status: session.status === 'waiting' ? 'idle' : session.status, messages: [...session.messages, ...this._replies.filter(reply => reply.sessionId === sessionId && reply.dueAt <= this._now()).map(reply => reply.message)] },
+			session: { ...session, status: session.status === 'waiting' ? 'idle' : session.status, messages: [...session.messages, ...this._dueReplies(sessionId)] },
 			history: {},
 			modelSelection: {
 				current: { id: 'auto', name: 'Auto' },
@@ -38,6 +58,10 @@ export class CloudProjectsMockChatBackend implements ICloudProjectsChatBackend {
 				options: [{ modelIds: ['sample-model'], reasoningEffort: { values: ['low', 'medium', 'high'], labels: { low: 'Low', medium: 'Medium', high: 'High' }, default: 'medium' } }],
 			},
 		} : undefined;
+	}
+
+	private _dueReplies(sessionId: string): readonly ICloudProjectMessage[] {
+		return this._replies.filter(reply => reply.sessionId === sessionId && reply.dueAt <= this._now()).map(reply => reply.message);
 	}
 
 	async getHistoryPage(): Promise<ICloudProjectHistoryPage | undefined> {
@@ -60,7 +84,9 @@ export class CloudProjectsMockChatBackend implements ICloudProjectsChatBackend {
 		if (command.kind !== CloudProjectsCommandKind.Send) {
 			return;
 		}
-		const text = localize('cloudProjects.chat.sampleReply', "This is a sample reply. The coordinator isn't connected, so nothing was sent.");
+		const text = sessionId === sampleWorkerSnapshot.session.sessionId
+			? localize('cloudProjects.chat.sampleReply.worker', "This is a sample reply. The worker isn't connected, so nothing was sent.")
+			: localize('cloudProjects.chat.sampleReply', "This is a sample reply. The coordinator isn't connected, so nothing was sent.");
 		const now = this._now();
 		this._replies.push({
 			sessionId,
