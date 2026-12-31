@@ -368,13 +368,16 @@ export class CloudProjectAutomationForm extends Disposable {
 			const entry = catalog.find(candidate => candidate.event === eventSelect.value) ?? catalog[0];
 			return { entry, action: actionSelect.value };
 		};
-		const refresh = () => {
+		const refreshActions = () => {
 			const { entry } = current();
 			dom.clearNode(actionSelect);
 			for (const action of entry.actions) {
 				dom.append(actionSelect, dom.$<HTMLOptionElement>('option', { value: action }, action));
 			}
 			actionField.style.display = entry.actions.length ? '' : 'none';
+		};
+		const refreshFilters = () => {
+			const { entry } = current();
 			const joined = entry.actions.length ? `${entry.event}.${actionSelect.value}` : entry.event;
 			mergedField.style.display = joined === 'pull_request.closed' ? '' : 'none';
 			const choices = entry.conclusions.get(joined) ?? [];
@@ -382,9 +385,14 @@ export class CloudProjectAutomationForm extends Disposable {
 			// workflow_run.completed needs conclusions even when the catalog gives no choices.
 			const needsConclusions = hasChoices || joined === 'workflow_run.completed';
 			conclusions.element.style.display = needsConclusions && !hasChoices ? '' : 'none';
-			dom.clearNode(conclusionChoices);
-			for (const choice of choices) {
-				dom.append(conclusionChoices, dom.$<HTMLOptionElement>('option', { value: choice }, sanitizeCloudProjectsText(choice, 100)));
+			// Without choices the list is only hidden, so what was chosen is still there when it is offered again.
+			if (hasChoices) {
+				const chosen = new Set([...conclusionChoices.selectedOptions].map(option => option.value));
+				dom.clearNode(conclusionChoices);
+				for (const choice of choices) {
+					const option = dom.append(conclusionChoices, dom.$<HTMLOptionElement>('option', { value: choice }, sanitizeCloudProjectsText(choice, 100)));
+					option.selected = chosen.has(choice);
+				}
 			}
 			conclusionChoices.style.display = needsConclusions && hasChoices ? '' : 'none';
 			const conclusionsRequired = joined === 'workflow_run.completed';
@@ -401,9 +409,13 @@ export class CloudProjectAutomationForm extends Disposable {
 			itemLabels.element.style.display = itemLabelsOffered ? '' : 'none';
 			itemLabelsError.textContent = '';
 		};
-		this._register(dom.addDisposableListener(eventSelect, dom.EventType.CHANGE, refresh));
-		this._register(dom.addDisposableListener(actionSelect, dom.EventType.CHANGE, refresh));
-		refresh();
+		this._register(dom.addDisposableListener(eventSelect, dom.EventType.CHANGE, () => {
+			refreshActions();
+			refreshFilters();
+		}));
+		this._register(dom.addDisposableListener(actionSelect, dom.EventType.CHANGE, refreshFilters));
+		refreshActions();
+		refreshFilters();
 		const add = this._register(new Button(picker, { ...defaultButtonStyles, secondary: true }));
 		add.label = localize('cloudProjects.automations.form.addEvent', "Add Event Trigger");
 		this._register(add.onDidClick(() => {

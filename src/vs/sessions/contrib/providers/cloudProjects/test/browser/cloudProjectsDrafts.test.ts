@@ -18,6 +18,7 @@ import { IDefaultAccountService } from '../../../../../../platform/defaultAccoun
 import { ICloudProjectsService } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { CloudProjectAutomationsMock } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsMock.js';
+import { ICloudProjectTriggerCatalogEntry } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { CloudProjectsMockDataClient } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsMockDataClient.js';
 import { CloudProjectAutomationForm } from '../../browser/cloudProjectAutomationForm.js';
@@ -140,10 +141,10 @@ suite('Cloud Projects drafts', () => {
 
 	suite('Automations', () => {
 
-		function createForm(container: HTMLElement, draft: ReturnType<CloudProjectAutomationForm['getDraft']> | undefined): CloudProjectAutomationForm {
+		function createForm(container: HTMLElement, draft: ReturnType<CloudProjectAutomationForm['getDraft']> | undefined, catalog: readonly ICloudProjectTriggerCatalogEntry[] = []): CloudProjectAutomationForm {
 			const instantiationService = store.add(new TestInstantiationService());
 			instantiationService.stub(IContextViewService, new class extends mock<IContextViewService>() { });
-			return store.add(instantiationService.createInstance(CloudProjectAutomationForm, container, project, undefined, undefined, { save: async () => { }, cancel: () => { } } as never, draft));
+			return store.add(instantiationService.createInstance(CloudProjectAutomationForm, container, project, undefined, undefined, { save: async () => { }, cancel: () => { }, getTriggerCatalog: async () => catalog } as never, draft));
 		}
 
 		function findInput(container: HTMLElement, label: string): HTMLInputElement | undefined {
@@ -164,6 +165,76 @@ suite('Cloud Projects drafts', () => {
 				name: draft.name, prompt: draft.prompt,
 				restored: [findInput(secondContainer, 'Name')!.value, findInput(secondContainer, 'Instructions')!.value],
 			}, { name: 'Nightly review', prompt: 'Review what changed last night', restored: ['Nightly review', 'Review what changed last night'] });
+		});
+
+		suite('event picker', () => {
+
+			const catalog: readonly ICloudProjectTriggerCatalogEntry[] = [
+				{ event: 'issues', label: 'Issues', actions: ['opened', 'labeled', 'unlabeled'], conclusions: new Map() },
+				{ event: 'pull_request', label: 'Pull requests', actions: ['opened', 'closed', 'labeled'], conclusions: new Map() },
+				{ event: 'workflow_run', label: 'Workflow runs', actions: ['requested', 'completed'], conclusions: new Map([['workflow_run.completed', ['success', 'failure']]]) },
+			];
+
+			async function openPicker() {
+				const container = createContainer();
+				const form = createForm(container, undefined, catalog);
+				await waitFor(() => findInput(container, 'Event'));
+				const select = (label: string) => findCloudProjectElements(container, element => element.tagName === 'SELECT' && element.getAttribute('aria-label') === label)[0] as HTMLSelectElement;
+				return {
+					form, select,
+					input: (label: string) => findInput(container, label)!,
+					choose: (label: string, value: string) => {
+						select(label).value = value;
+						select(label).dispatchEvent(new mainWindow.Event('change', { bubbles: true }));
+					},
+					add: () => findCloudProjectElements(container, element => element.textContent === 'Add Event Trigger')[0].click(),
+				};
+			}
+
+			test('adds the chosen action with its own filters, and none from fields that are hidden', async () => {
+				const { form, input, choose, add } = await openPicker();
+				choose('Action', 'labeled');
+				type(input('Labels, separated by commas'), 'bug, docs');
+				add();
+				choose('Action', 'opened');
+				add();
+				choose('Event', 'pull_request');
+				choose('Draft pull requests', 'false');
+				choose('Action', 'closed');
+				choose('Merged', 'false');
+				add();
+				choose('Event', 'issues');
+				add();
+				assert.deepStrictEqual(form.getDraft().eventTriggers, [
+					{ kind: 'event', event: 'issues.labeled', filters: { labels: ['bug', 'docs'] } },
+					{ kind: 'event', event: 'issues.opened', filters: {} },
+					{ kind: 'event', event: 'pull_request.closed', filters: { merged: false, draft: false } },
+					{ kind: 'event', event: 'issues.opened', filters: {} },
+				]);
+			});
+
+			test('starts at the first action of a newly chosen event', async () => {
+				const { select, choose } = await openPicker();
+				choose('Action', 'labeled');
+				const before = select('Action').value;
+				choose('Event', 'pull_request');
+				assert.deepStrictEqual({ before, after: select('Action').value, offered: [...select('Action').options].map(option => option.value) }, { before: 'labeled', after: 'opened', offered: ['opened', 'closed', 'labeled'] });
+			});
+
+			test('keeps the chosen conclusions while another action is looked at, and adds them only where they apply', async () => {
+				const { form, select, choose, add } = await openPicker();
+				choose('Event', 'workflow_run');
+				choose('Action', 'completed');
+				select('Conclusions (required): choose at least one').options[1].selected = true;
+				choose('Action', 'requested');
+				add();
+				choose('Action', 'completed');
+				add();
+				assert.deepStrictEqual(form.getDraft().eventTriggers, [
+					{ kind: 'event', event: 'workflow_run.requested', filters: {} },
+					{ kind: 'event', event: 'workflow_run.completed', filters: { conclusions: ['failure'] } },
+				]);
+			});
 		});
 
 		function createView(drafts: ICloudProjectsDraftsService, container: HTMLElement): CloudProjectAutomationsView {
