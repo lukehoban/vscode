@@ -32,7 +32,8 @@ const editorAreas = new Map<string, CloudProjectsHelpArea>([
 /** Alt+F1 help for the Cloud Projects tree and its pages. */
 export class CloudProjectsAccessibilityHelp implements IAccessibleViewImplementation {
 	readonly type = AccessibleViewType.Help;
-	readonly priority = 110;
+	// Above the window-wide Agents chat help (120), which answers everywhere; getProvider returns undefined outside Cloud Projects focus so that help still shows in a chat.
+	readonly priority = 125;
 	readonly name = 'cloud-projects-help';
 	readonly when = ContextKeyExpr.or(
 		FocusedViewContext.isEqualTo(CLOUD_PROJECTS_VIEW_ID),
