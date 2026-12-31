@@ -29,6 +29,66 @@
 	line-height: 16px;
 }
 
+/* The header of Inbox, Workers and Automations. Only the content before Refresh wraps, so Refresh stays at the right end of the first row. */
+.cloud-project-page .cp-header {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.cloud-project-page .cp-header-main {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+/* The title and project name are as tall as Refresh, which keeps the first row centered on it. */
+.cloud-project-page .cp-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+	line-height: 26px;
+}
+
+/* Takes the free space: a long name is shortened to about a dozen letters before the buttons wrap, and wrapped buttons start at the left. */
+.cloud-project-page .cp-project {
+	flex: 1 1 0;
+	min-width: 80px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	line-height: 26px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-page .cp-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-page .cp-header-actions:empty {
+	display: none;
+}
+
+.cloud-project-page .cloud-project-automations .cp-header-actions {
+	gap: 6px;
+}
+
+.cloud-project-page .cp-header-actions .monaco-button {
+	width: auto;
+	flex: none;
+	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	line-height: 18px;
+	white-space: nowrap;
+}
+
 /* Pages share the window with the coordinator chat, so they have to fit a side pane of about 400px. */
 @container cloud-project-page (max-width: 600px) {
 	.cloud-project-page .cloud-project-view,
@@ -58,11 +118,6 @@
 	/* Lines up with the text after the icon. */
 	.cloud-project-page .cloud-project-view .cloud-project-row.with-icon > .cloud-project-link-button {
 		margin-left: 29px;
-	}
-
-	.cloud-project-page .cp-header-actions,
-	.cloud-project-page .automations-header-actions {
-		flex-wrap: wrap;
 	}
 
 	.cloud-project-page .cp-item-head {

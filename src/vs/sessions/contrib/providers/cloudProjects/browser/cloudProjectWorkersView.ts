@@ -47,8 +47,9 @@ export class CloudProjectWorkersView extends Disposable {
 		super();
 		const root = this._root = dom.append(container, dom.$('.cloud-project-workers'));
 		const header = dom.append(root, dom.$('.cp-header'));
-		dom.append(header, dom.$('h1.cp-title', undefined, localize('cloudProjects.workers.title', "Workers")));
-		dom.append(header, dom.$('.cp-project', undefined, _project.name));
+		const main = dom.append(header, dom.$('.cp-header-main'));
+		dom.append(main, dom.$('h1.cp-title', undefined, localize('cloudProjects.workers.title', "Workers")));
+		dom.append(main, dom.$('.cp-project', undefined, _project.name));
 		const coordinatorSessionId = _project.coordinator?.sessionId;
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');
@@ -57,8 +58,9 @@ export class CloudProjectWorkersView extends Disposable {
 			dom.append(this._content, dom.$('.cp-message', undefined, localize('cloudProjects.workers.noCoordinator', "This project has no coordinator yet, so it has no workers.")));
 			return;
 		}
-		this._model = this._register(new CloudProjectsWorkersModel(this._cloudProjectsService.data, coordinatorSessionId, _project.projectId));
-		this._headerActions = dom.append(header, dom.$('.cp-header-actions'));
+		const model = this._model = this._register(new CloudProjectsWorkersModel(this._cloudProjectsService.data, coordinatorSessionId, _project.projectId));
+		this._headerActions = dom.append(main, dom.$('.cp-header-actions'));
+		appendRefreshButton(header, this._store, () => { this._archiveMessage = undefined; void model.refresh(); });
 		this._register(this._model.onDidChange(() => this._render()));
 		this._render();
 		void this._model.refresh();
@@ -152,7 +154,6 @@ export class CloudProjectWorkersView extends Disposable {
 		if (model.view === 'active' && finished > 0) {
 			appendButton(actions, this._rowStore, localize('cloudProjects.workers.archiveFinished', "Archive All Finished"), () => void this._archiveFinished(), { disabled: this._archiving, ariaLabel: localize('cloudProjects.workers.archiveFinishedLabel', "Archive All Finished ({0})", finished), key: 'archiveFinished' });
 		}
-		appendRefreshButton(actions, this._rowStore, () => { this._archiveMessage = undefined; void model.refresh(); });
 	}
 
 	/** Confirms with the count, then archives only workers that are still finished; running and waiting ones are never touched. */
