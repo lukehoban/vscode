@@ -629,9 +629,9 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		});
 	}
 
-	/** A worker's conversation has a parent session; a coordinator's has none. */
+	/** A worker's conversation has a parent session; a coordinator's has none. The ownership fallback applies only before a snapshot has been read. */
 	private get _isWorker(): boolean {
-		return !!this._snapshot?.session.parentSessionId || !!this._options.isWorker?.();
+		return this._snapshot ? !!this._snapshot.session.parentSessionId : !!this._options.isWorker?.();
 	}
 
 	private _describeState(): IChatSessionHistoryStatus | undefined {
