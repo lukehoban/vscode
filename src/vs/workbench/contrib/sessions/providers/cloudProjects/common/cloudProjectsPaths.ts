@@ -85,6 +85,10 @@ export const cloudProjectsPaths = {
 		withQuery(`repositories/${segment(repositoryId)}/automation-proposals/${segment(proposalId)}`, { ...params }),
 	automationProposalDismiss: (repositoryId: string, proposalId: string) => `repositories/${segment(repositoryId)}/automation-proposals/${segment(proposalId)}/dismiss`,
 
+	// Templates (starter kits)
+	factoryKits: () => 'factory-kits',
+	factoryKitApply: (projectId: string, kitId: string) => `projects/${segment(projectId)}/factory-kits/${segment(kitId)}/apply`,
+
 	// Settings
 	projectSettings: (projectId: string) => `projects/${segment(projectId)}/settings`,
 	workerLimit: (projectId: string) => `projects/${segment(projectId)}/worker-limit`,
