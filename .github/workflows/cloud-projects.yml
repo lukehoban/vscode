@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - cloud-projects
+      - cloud-projects-full-tests
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,7 @@ concurrency:
 jobs:
   typecheck:
     name: Client Typecheck
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -49,6 +51,7 @@ jobs:
 
   layers:
     name: Valid Layers
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,6 +78,7 @@ jobs:
 
   lint:
     name: Changed-File Hygiene and Lint
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -115,6 +119,7 @@ jobs:
 
   unit-tests:
     name: Cloud Projects Electron Unit Tests
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -161,7 +166,7 @@ jobs:
 
   full-unit-tests:
     name: Full Electron Unit Tests (manual)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/cloud-projects-full-tests'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
