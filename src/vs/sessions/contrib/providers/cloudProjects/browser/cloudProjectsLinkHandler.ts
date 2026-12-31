@@ -93,12 +93,19 @@ export class CloudProjectsLinkHandler extends Disposable implements IWorkbenchCo
 				this.notificationService.warn(localize('cloudProjects.link.invalid', "This Cloud Projects link is not valid."));
 				return;
 			case 'notFound':
-				this.notificationService.warn(localize('cloudProjects.link.notFound', "The project or session in this link was not found, or you don't have access to it."));
+				this.notificationService.warn(outcome.activeOnly
+					? localize('cloudProjects.link.notFoundActive', "This session was not found among your active sessions, or you don't have access to it.")
+					: localize('cloudProjects.link.notFound', "The project or session in this link was not found, or you don't have access to it."));
+				return;
+			case 'notListed':
+				this.notificationService.warn(localize('cloudProjects.link.notListed', "This project isn't in the list. Some projects shared with you may not be listed."));
 				return;
 			case 'unavailable':
 				this.notificationService.warn(outcome.reason === 'failed'
 					? localize('cloudProjects.link.unavailable', "Cloud Projects could not be loaded, so this link was not opened. Try again.")
-					: localize('cloudProjects.link.signIn', "Sign in to Cloud Projects to open this link."));
+					: outcome.reason === 'notAuthorized'
+						? localize('cloudProjects.link.refused', "Your account was refused access to Cloud Projects, so this link was not opened.")
+						: localize('cloudProjects.link.signIn', "Sign in to Cloud Projects to open this link."));
 				return;
 		}
 	}

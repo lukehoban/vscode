@@ -19,7 +19,7 @@ function parse(url: string) {
 	return parseCloudProjectsLink(URI.parse(url), 'sample');
 }
 
-function context(states: CloudProjectsViewState[], workers: Record<string, ICloudProjectSessionSummary[] | 'fail' | 'partial'> = {}, enabled = true): { context: ICloudProjectsLinkContext; refreshes: () => number } {
+function context(states: CloudProjectsViewState[], workers: Record<string, ICloudProjectSessionSummary[] | 'fail' | 'partial'> = {}, enabled = true, archived: Record<string, ICloudProjectSessionSummary[] | 'fail' | 'partial'> = {}, reads: string[] = []): { context: ICloudProjectsLinkContext; refreshes: () => number } {
 	let index = 0;
 	let refreshes = 0;
 	return {
@@ -31,7 +31,8 @@ function context(states: CloudProjectsViewState[], workers: Record<string, IClou
 				async refresh() { refreshes++; index++; },
 			},
 			async listWorkers(scope) {
-				const list = workers[scope.projectId] ?? [];
+				reads.push(`${scope.projectId}:${scope.view}`);
+				const list = (scope.view === 'archived' ? archived[scope.projectId] : workers[scope.projectId]) ?? [];
 				if (list === 'fail') {
 					throw new Error('failed');
 				}
@@ -41,8 +42,8 @@ function context(states: CloudProjectsViewState[], workers: Record<string, IClou
 	};
 }
 
-function ready(projects: ICloudProject[], shared: ICloudProject[] = [], sharedUnavailable = false): CloudProjectsViewState {
-	return { kind: 'ready', projects, shared, sharedUnavailable, writable: true };
+function ready(projects: ICloudProject[], shared: ICloudProject[] = [], sharedUnavailable = false, sharedTruncated = false): CloudProjectsViewState {
+	return { kind: 'ready', projects, shared, sharedUnavailable, sharedTruncated, writable: true };
 }
 
 suite('Cloud Projects links', () => {
@@ -156,6 +157,44 @@ suite('Cloud Projects links', () => {
 		const failed = await resolveCloudProjectsLink({ kind: 'session', sessionId: 's1' }, context([ready([p1])], { p1: 'fail' }).context);
 		const partial = await resolveCloudProjectsLink({ kind: 'session', sessionId: 's1' }, context([ready([p1])], { p1: 'partial' }).context);
 		assert.deepStrictEqual([failed, partial], [{ kind: 'unavailable', reason: 'failed' }, { kind: 'unavailable', reason: 'failed' }]);
+	});
+
+	test('does not call an unlisted project missing when the shared list was cut short', async () => {
+		const { context: ctx } = context([ready([project('p1')], [], false, true)]);
+		const projectLink = await resolveCloudProjectsLink({ kind: 'project', projectId: 'x' }, ctx);
+		const sessionLink = await resolveCloudProjectsLink({ kind: 'session', sessionId: 's1', projectId: 'x' }, ctx);
+		assert.deepStrictEqual([projectLink, sessionLink], [{ kind: 'notListed' }, { kind: 'notListed' }]);
+	});
+
+	test('opens the coordinator session of a project without reading workers', async () => {
+		const p1 = project('p1');
+		const reads: string[] = [];
+		const outcome = await resolveCloudProjectsLink({ kind: 'session', sessionId: 'p1-coordinator' }, context([ready([p1])], {}, true, {}, reads).context);
+		assert.deepStrictEqual([outcome, reads], [{ kind: 'session', project: p1, sessionId: 'p1-coordinator' }, []]);
+	});
+
+	test('reads the archive only when the link names the project', async () => {
+		const p1 = project('p1');
+		const reads: string[] = [];
+		const archived = { p1: [{ sessionId: 's1', title: 'Old' }] };
+		const named = await resolveCloudProjectsLink({ kind: 'session', sessionId: 's1', projectId: 'p1' }, context([ready([p1])], {}, true, archived, reads).context);
+		const unnamedReads: string[] = [];
+		const unnamed = await resolveCloudProjectsLink({ kind: 'session', sessionId: 's1' }, context([ready([p1])], {}, true, archived, unnamedReads).context);
+		assert.deepStrictEqual([named, reads, unnamed, unnamedReads.filter(read => read.endsWith('archived'))], [
+			{ kind: 'session', project: p1, sessionId: 's1', title: 'Old' },
+			['p1:active', 'p1:archived'],
+			{ kind: 'notFound', activeOnly: true },
+			[],
+		]);
+	});
+
+	test('reads the projects it already searched only once when it reloads', async () => {
+		const p1 = project('p1');
+		const p2 = project('p2');
+		const reads: string[] = [];
+		const { context: ctx } = context([ready([p1]), ready([p1, p2])], {}, true, {}, reads);
+		const outcome = await resolveCloudProjectsLink({ kind: 'session', sessionId: 's1' }, ctx);
+		assert.deepStrictEqual([outcome, reads], [{ kind: 'notFound', activeOnly: true }, ['p1:active', 'p2:active']]);
 	});
 
 	test('rejects an invalid link and opens the list without reading', async () => {

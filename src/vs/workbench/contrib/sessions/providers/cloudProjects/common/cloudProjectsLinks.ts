@@ -90,7 +90,10 @@ export type CloudProjectsLinkOutcome =
 	| { readonly kind: 'invalid' }
 	/** The projects could not be read, so nothing can be said about whether the project exists. */
 	| { readonly kind: 'unavailable'; readonly reason: 'signedOut' | 'reauthorize' | 'notAuthorized' | 'failed' }
-	| { readonly kind: 'notFound' }
+	/** `activeOnly` is set when only active sessions were searched, so an archived one may still exist. */
+	| { readonly kind: 'notFound'; readonly activeOnly?: true }
+	/** The shared list was cut short, so the project may be one shared with the person that is not listed. */
+	| { readonly kind: 'notListed' }
 	| { readonly kind: 'list' }
 	/** Opens one of the project's panes, or its shared view when the project is shared with the person. */
 	| { readonly kind: 'project'; readonly project: ICloudProject; readonly shared: boolean; readonly tab: CloudProjectsLinkTab }
@@ -133,23 +136,46 @@ function ownProjects(state: ReadyState): readonly ICloudProject[] {
 	return state.projects.filter(project => project.orchestrator !== true);
 }
 
-async function findSession(context: ICloudProjectsLinkContext, projects: readonly ICloudProject[], sessionId: string): Promise<CloudProjectsLinkOutcome> {
+/** Reads one view of a project's workers. Returns the match, or whether the list was complete. */
+async function searchWorkers(context: ICloudProjectsLinkContext, project: ICloudProject, sessionId: string, view: 'active' | 'archived'): Promise<{ readonly title?: string } | 'complete' | 'incomplete'> {
+	try {
+		const list = await context.listWorkers({ projectId: project.projectId, coordinatorSessionId: project.coordinator?.sessionId, view });
+		const match = list.workers.find(candidate => candidate.sessionId === sessionId);
+		return match ? { title: match.title } : list.complete ? 'complete' : 'incomplete';
+	} catch {
+		return 'incomplete';
+	}
+}
+
+/**
+ * Looks for a session among the workers of the projects. Projects in `searched` were fully searched by an earlier pass, and are skipped.
+ * The archive is only read when the link names the project.
+ */
+async function findSession(context: ICloudProjectsLinkContext, projects: readonly ICloudProject[], sessionId: string, searchArchived: boolean, searched: Set<string>): Promise<CloudProjectsLinkOutcome> {
+	const coordinatorOf = projects.find(project => project.coordinator?.sessionId === sessionId);
+	if (coordinatorOf) {
+		return { kind: 'session', project: coordinatorOf, sessionId };
+	}
 	let failed = false;
-	const queue = projects.slice(0, MAX_PROJECTS_SEARCHED);
+	const pending = projects.filter(project => !searched.has(project.projectId));
+	const queue = pending.slice(0, MAX_PROJECTS_SEARCHED);
 	let found: CloudProjectsLinkOutcome | undefined;
 	let next = 0;
 	const worker = async () => {
 		while (!found && next < queue.length) {
 			const project = queue[next++];
-			try {
-				const list = await context.listWorkers({ projectId: project.projectId, coordinatorSessionId: project.coordinator?.sessionId, view: 'active' });
-				const match = list.workers.find(candidate => candidate.sessionId === sessionId);
-				if (match) {
-					found = { kind: 'session', project, sessionId, title: match.title };
-				} else if (!list.complete) {
-					failed = true;
+			let complete = true;
+			for (const view of searchArchived ? ['active', 'archived'] as const : ['active'] as const) {
+				const result = await searchWorkers(context, project, sessionId, view);
+				if (typeof result === 'object') {
+					found = { kind: 'session', project, sessionId, title: result.title };
+					return;
 				}
-			} catch {
+				complete = complete && result === 'complete';
+			}
+			if (complete) {
+				searched.add(project.projectId);
+			} else {
 				failed = true;
 			}
 		}
@@ -158,7 +184,10 @@ async function findSession(context: ICloudProjectsLinkContext, projects: readonl
 	if (found) {
 		return found;
 	}
-	return failed || projects.length > MAX_PROJECTS_SEARCHED ? { kind: 'unavailable', reason: 'failed' } : { kind: 'notFound' };
+	if (failed || pending.length > MAX_PROJECTS_SEARCHED) {
+		return { kind: 'unavailable', reason: 'failed' };
+	}
+	return searchArchived ? { kind: 'notFound' } : { kind: 'notFound', activeOnly: true };
 }
 
 /**
@@ -176,6 +205,9 @@ export async function resolveCloudProjectsLink(link: CloudProjectsLink | 'invali
 		return { kind: 'list' };
 	}
 
+	// Without the shared list, or with it cut short, the project may be one of those, so it cannot be called missing.
+	const unlisted = (state: ReadyState): CloudProjectsLinkOutcome => state.sharedUnavailable ? { kind: 'unavailable', reason: 'failed' } : state.sharedTruncated ? { kind: 'notListed' } : { kind: 'notFound' };
+	const searched = new Set<string>();
 	const resolve = async (state: ReadyState): Promise<CloudProjectsLinkOutcome> => {
 		if (link.kind === 'project') {
 			const own = ownProjects(state).find(project => project.projectId === link.projectId);
@@ -186,14 +218,13 @@ export async function resolveCloudProjectsLink(link: CloudProjectsLink | 'invali
 			if (shared) {
 				return { kind: 'project', project: shared, shared: true, tab: 'overview' };
 			}
-			// Without the shared list the project may be one of those, so it cannot be called missing.
-			return state.sharedUnavailable ? { kind: 'unavailable', reason: 'failed' } : { kind: 'notFound' };
+			return unlisted(state);
 		}
 		if (link.projectId !== undefined) {
 			const project = ownProjects(state).find(candidate => candidate.projectId === link.projectId);
-			return project ? findSession(context, [project], link.sessionId) : { kind: 'notFound' };
+			return project ? findSession(context, [project], link.sessionId, true, searched) : unlisted(state);
 		}
-		return findSession(context, ownProjects(state), link.sessionId);
+		return findSession(context, ownProjects(state), link.sessionId, false, searched);
 	};
 
 	let read = await readProjects(context, false);
