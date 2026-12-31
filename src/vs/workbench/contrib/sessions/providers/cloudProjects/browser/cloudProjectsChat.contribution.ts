@@ -52,7 +52,7 @@ const outboxStorageKey = 'cloudProjects.outbox';
  * Presents project coordinator conversations in the chat surface. Inert unless
  * Cloud Projects is enabled; reading a conversation never starts a sandbox.
  */
-class CloudProjectsChatContribution extends Disposable implements IWorkbenchContribution {
+export class CloudProjectsChatContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'workbench.contrib.cloudProjectsChat';
 
@@ -196,16 +196,18 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					tabVisibility: createCloudProjectsTabVisibility(this._chatWidgetService, sessionResource),
 				});
 				this._sessions.set(sessionResource, session);
-				session.onWillDispose(() => {
+				const listeners = new DisposableStore();
+				listeners.add(session.onWillDispose(() => {
+					listeners.dispose();
 					this._acceptedModels.delete(sessionResource);
 					if (this._sessions.get(sessionResource) === session) {
 						this._sessions.delete(sessionResource);
 					}
-				});
+				}));
 				await session.load();
 				// The chat surface only offers a picker for an option the session has set, so the first values are handed over with the session.
 				session.options = this._publishModels(session);
-				session.onDidChangeModels(() => this._publishModels(session));
+				listeners.add(session.onDidChangeModels(() => this._publishModels(session)));
 				return session;
 			},
 		}));
