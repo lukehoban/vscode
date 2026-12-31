@@ -231,13 +231,13 @@ suite('Sessions - Actions', () => {
 		}, {
 			toolbar: [
 				{ id: 'sessions.chatCompositeBar.addChat', group: 'navigation', order: 1, when: 'sessionSupportsMultipleChats && sessionsListPromoteNewChatAction && !sessionIsArchived && !sessionItem.inExternalSection && !sessionItem.isCloud' },
-				{ id: ARCHIVE_SESSION_COMMAND_ID, group: 'navigation', order: 2, when: "chatIsEnabled && !sessionIsArchived && sessionProviderId != 'default-cloud-projects'" },
+				{ id: ARCHIVE_SESSION_COMMAND_ID, group: 'navigation', order: 2, when: 'chatIsEnabled && !sessionIsArchived && sessionProviderId != \'default-cloud-projects\'' },
 				{ id: 'sessionsViewPane.pinSession', group: 'navigation', order: 1, when: '!sessionIsArchived && !sessionItem.isPinned && !sessionsListPromoteNewChatAction' },
 				{ id: 'sessionsViewPane.unpinSession', group: 'navigation', order: 1, when: 'sessionItem.isPinned && !sessionIsArchived && !sessionsListPromoteNewChatAction' },
 			],
 			contextMenu: [
 				{ id: 'sessions.chatCompositeBar.addChat', group: 'navigation', order: 2, when: 'sessionSupportsMultipleChats && !sessionIsArchived && !sessionItem.inExternalSection' },
-				{ id: ARCHIVE_SESSION_COMMAND_ID, group: '1_state', order: 3, when: "chatIsEnabled && !sessionIsArchived && sessionProviderId != 'default-cloud-projects'" },
+				{ id: ARCHIVE_SESSION_COMMAND_ID, group: '1_state', order: 3, when: 'chatIsEnabled && !sessionIsArchived && sessionProviderId != \'default-cloud-projects\'' },
 				{ id: 'sessionsViewPane.pinSession', group: '2_organize', order: 1, when: '!sessionIsArchived && !sessionItem.isPinned' },
 				{ id: 'sessionsViewPane.unpinSession', group: '2_organize', order: 1, when: 'sessionItem.isPinned && !sessionIsArchived' },
 			],
@@ -983,7 +983,7 @@ suite('Sessions - Actions', () => {
 				title: 'Archive',
 				group: 'secondary/1_state',
 				order: 20,
-				when: "sessionIsCreated && !sessionHeaderTargetsChat && !sessionIsArchived && sessionProviderId != 'default-cloud-projects'",
+				when: 'sessionIsCreated && !sessionHeaderTargetsChat && !sessionIsArchived && sessionProviderId != \'default-cloud-projects\'',
 			}],
 			archiveNestedSession: [{
 				title: 'Archive',
