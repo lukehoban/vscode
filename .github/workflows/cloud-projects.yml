@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - cloud-projects
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -157,3 +158,41 @@ jobs:
             echo "Cloud Projects test selection completed without reporting any passing tests." >&2
             exit 1
           fi
+
+  full-unit-tests:
+    name: Full Electron Unit Tests (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev xvfb
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Download Electron
+        run: pnpm exec npm-run-all2 -l 'electron x64'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Configure Electron sandbox
+        run: sudo chown root .build/electron/chrome-sandbox && sudo chmod 4755 .build/electron/chrome-sandbox
+      - name: Transpile sources
+        run: pnpm run transpile-client
+      - name: Run all unit tests
+        run: xvfb-run -a ./scripts/test.sh --reporter dot
