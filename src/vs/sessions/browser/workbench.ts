@@ -235,7 +235,7 @@ export interface IAgentWorkbenchLayoutService extends IWorkbenchLayoutService, I
 	 * {@link SessionsListAutoHide} describes. A Sessions list hidden this way shows again when the side pane closes, even
 	 * after this is set to `never`.
 	 *
-	 * `undefined`, where the user chose no mode, is `never` except in a window too narrow for the minimum widths of the
+	 * `undefined`, while Cloud Projects is turned on and the user chose no mode, is `never` except in a window too narrow for the minimum widths of the
 	 * Sessions list, the chat and the side pane: there the Sessions list hides rather than push the side pane off screen.
 	 */
 	setAutoHideSessionsList(mode: SessionsListAutoHide | undefined): void;

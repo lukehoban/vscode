@@ -24,6 +24,7 @@ import { LayoutEdgeTabsWebviewPointerContribution } from '../../browser/layoutEd
 import { ConfigurationMigration, Extensions as WorkbenchConfigurationExtensions, IConfigurationMigrationRegistry } from '../../../../../workbench/common/configuration.js';
 import { webviewMouseActivityEvent } from '../../../../../workbench/contrib/webview/common/webview.js';
 import { LEGACY_SESSION_TOOLBAR_SETTING, SESSION_ACTIVITY_BAR_SETTING, SESSIONS_FLOATING_DETAILS_SETTING, SESSIONS_DETAILS_POSITION_SETTING, SESSIONS_LAYOUT_EDGE_TABS_SETTING, SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING } from '../../../../../workbench/contrib/sessions/common/sessionConfig.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 
 // Capture registration before configuration tests reset the shared registry.
 const registeredProperties = { ...Registry.as<IConfigurationRegistry>(Extensions.Configuration).getConfigurationProperties() };
@@ -94,15 +95,35 @@ suite('Sessions chat layout configuration', () => {
 		// A boolean of the earlier setting that is not migrated yet.
 		await configuration.setUserConfiguration(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, true);
 		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: () => true }));
-		// Chosen by the user, as opposed to the default.
-		await configuration.setUserConfiguration(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, 'never');
-		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: () => true }));
 		contribution.dispose();
 		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: () => true }));
 		store.add(new SessionsSidePaneLayoutContribution(configuration, upcastPartial<IAgentWorkbenchLayoutService>({
 			...layout, agentWorkbenchLayout: AgentWorkbenchLayout.Mobile,
 		})));
-		assert.deepStrictEqual(calls, ['right', false, 'autoHide:undefined', 'left', false, 'autoHide:undefined', 'bottom', true, 'autoHide:adaptive', 'bottom', true, 'autoHide:always', 'bottom', true, 'autoHide:never']);
+		assert.deepStrictEqual(calls, ['right', false, 'autoHide:never', 'left', false, 'autoHide:never', 'bottom', true, 'autoHide:adaptive', 'bottom', true, 'autoHide:always']);
+	});
+
+	test('keeps the side pane on screen only while Cloud Projects is on and the user chose no auto-hide mode', async () => {
+		const configuration = new TestConfigurationService();
+		store.add(configuration.onDidChangeConfigurationEmitter);
+		const modes: (string | undefined)[] = [];
+		store.add(new SessionsSidePaneLayoutContribution(configuration, upcastPartial<IAgentWorkbenchLayoutService>({
+			agentWorkbenchLayout: AgentWorkbenchLayout.Desktop,
+			setDetailsPosition: () => { },
+			setAuxiliaryBarFloating: () => { },
+			setAutoHideSessionsList: mode => modes.push(mode),
+		})));
+		const set = async (key: string, value: string | boolean | undefined) => {
+			await configuration.setUserConfiguration(key, value);
+			configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: changed => changed === key }));
+		};
+		await set(CLOUD_PROJECTS_ENABLED_SETTING, true);
+		await set(CLOUD_PROJECTS_ENABLED_SETTING, false);
+		await set(CLOUD_PROJECTS_ENABLED_SETTING, true);
+		await set(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, 'never');
+		await set(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, 'adaptive');
+		await set(SESSIONS_SIDE_PANE_AUTO_HIDE_SESSIONS_LIST_SETTING, undefined);
+		assert.deepStrictEqual(modes, ['never', undefined, 'never', undefined, 'never', 'adaptive', undefined]);
 	});
 
 	test('forwards the pointer that webviews report to the layout edge tabs only while they are enabled, on the desktop', async () => {
