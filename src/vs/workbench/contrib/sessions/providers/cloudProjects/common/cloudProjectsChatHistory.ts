@@ -161,7 +161,7 @@ export function createCloudProjectsResponsePart(part: CloudProjectsChatTurnPart,
 	}
 }
 
-export function createCloudProjectsQuestionPart(input: ICloudProjectPendingInput): IChatProgress {
+export function createCloudProjectsQuestionPart(input: ICloudProjectPendingInput, isWorker = false): IChatProgress {
 	const lines = [input.question];
 	if (input.choices.length) {
 		lines.push('', ...input.choices.map(choice => `- ${choice.replace(/\n/gu, ' ')}`));
@@ -172,7 +172,9 @@ export function createCloudProjectsQuestionPart(input: ICloudProjectPendingInput
 	const data: ICloudProjectsQuestionConfirmationData = { kind: 'cloudProjectsQuestion', requestId: input.id };
 	return {
 		kind: 'confirmation',
-		title: localize('cloudProjects.chat.questionTitle', "Question from the coordinator"),
+		title: isWorker
+			? localize('cloudProjects.chat.questionTitle.worker', "Question from the worker")
+			: localize('cloudProjects.chat.questionTitle', "Question from the coordinator"),
 		message: createCloudProjectsMarkdown(lines.join('\n')),
 		data,
 		buttons: [localize('cloudProjects.chat.decline', "Decline"), localize('cloudProjects.chat.replyInstead', "Reply Instead")],
@@ -208,6 +210,7 @@ export interface ICloudProjectsHistoryOptions {
 	readonly context?: ICloudProjectsCardContext;
 	readonly pendingInput?: ICloudProjectPendingInput;
 	readonly pendingPermission?: ICloudProjectPendingPermission;
+	readonly isWorker?: boolean;
 }
 
 /** The turns of a transcript, then what the coordinator waits for, as history the chat surface can restore. */
@@ -218,7 +221,7 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
 		const parts = turn.response.map(part => createCloudProjectsResponsePart(part, options.context));
 		if (isLast) {
 			if (options.pendingInput) {
-				parts.push(createCloudProjectsQuestionPart(options.pendingInput));
+				parts.push(createCloudProjectsQuestionPart(options.pendingInput, options.isWorker));
 			}
 			if (options.pendingPermission) {
 				parts.push(createCloudProjectsPermissionPart(options.pendingPermission));

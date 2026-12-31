@@ -1,0 +1,10 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* The main chat area hides the option pickers of the primary toolbar, because other session types show theirs elsewhere.
+ * A coordinator has no other place for its model and effort pickers. */
+.chat-view-chat[data-bound-chat-resource^="cloud-projects-coordinator:"] .interactive-session .chat-input-toolbars .chat-sessionPicker-container {
+	display: flex;
+}
