@@ -48,6 +48,7 @@ import {
 	verifyCloudProjectAutomationValue,
 } from './cloudProjectsAutomationsTypes.js';
 import { cloudProjectsPaths } from './cloudProjectsPaths.js';
+import { CloudProjectTemplatesClient, ICloudProjectTemplatesProvider } from './cloudProjectsTemplates.js';
 
 /** Creating, changing and deleting automations. */
 export interface ICloudProjectAutomationAuthoring {
@@ -91,6 +92,8 @@ export interface ICloudProjectAutomationsProvider {
 	dismissProposal(proposal: ICloudProjectAutomationProposal, reason?: string): Promise<void>;
 	/** Present only when the credentials of an automation can be managed. Reading them is for the owner only. */
 	readonly credentials?: ICloudProjectAutomationCredentialsProvider;
+	/** Present only when starter templates can be added. */
+	readonly templates?: ICloudProjectTemplatesProvider;
 }
 
 export interface ICloudProjectAutomationCredentialsProvider {
@@ -240,7 +243,11 @@ export class CloudProjectAutomationsClient implements ICloudProjectAutomationsPr
 	};
 
 
-	constructor(private readonly _api: CloudProjectsApiClient) { }
+	readonly templates: ICloudProjectTemplatesProvider;
+
+	constructor(private readonly _api: CloudProjectsApiClient) {
+		this.templates = new CloudProjectTemplatesClient(_api);
+	}
 
 	async listAutomations(repositoryIds: readonly string[]): Promise<ICloudProjectAutomationList> {
 		const results = await Promise.allSettled(repositoryIds.map(repositoryId => this._listRepository(repositoryId)));

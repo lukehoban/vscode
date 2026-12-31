@@ -5,6 +5,7 @@
 
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { getAutomationKey, validateCloudProjectCron } from './cloudProjectsAutomationsModel.js';
+import { CloudProjectTemplatesMock, ICloudProjectTemplatesProvider } from './cloudProjectsTemplates.js';
 import { ICloudProjectAutomationAuthoring, ICloudProjectAutomationsProvider } from './cloudProjectsAutomationsClient.js';
 import {
 	ICloudProjectAutomation,
@@ -40,6 +41,17 @@ function conflict(): CloudProjectsApiError {
 /** A stateful, in-memory automations service that answers with the same shapes as the real one. */
 export class CloudProjectAutomationsMock implements ICloudProjectAutomationsProvider {
 
+	readonly templates: ICloudProjectTemplatesProvider = new CloudProjectTemplatesMock((template, repository, enable) => {
+		const automationId = `automation-${template.id}-${repository.repositoryId}`;
+		this._automations.push({
+			automation: {
+				repositoryId: repository.repositoryId, automationId, name: template.title, enabled: enable, generation: 1, revisionId: 'revision-1',
+				triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }], activeRuns: { running: 0, queued: 0, complete: true }, tags: [],
+			},
+			prompt: template.description,
+			runs: [],
+		});
+	});
 	private readonly _automations: IMockAutomation[];
 	private _proposals: ICloudProjectAutomationProposal[];
 	private readonly _lastScheduled: string;
