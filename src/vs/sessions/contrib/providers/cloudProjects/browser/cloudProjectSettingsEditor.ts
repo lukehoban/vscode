@@ -234,14 +234,17 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const title = dom.append(header, dom.$('h1'));
 		const project = this._currentProject();
 		title.textContent = project
+			? localize('cloudProjects.settings.shortTitle', "Settings")
+			: localize('cloudProjects.settings.accountShortTitle', "Account Settings");
+		dom.append(header, dom.$('.project', undefined, project?.name ?? localize('cloudProjects.settings.allProjects', "Cloud Projects")));
+		this._root.setAttribute('aria-label', project
 			? localize('cloudProjects.settings.projectTitle', "{0} Settings", project.name)
-			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings");
-		this._root.setAttribute('aria-label', title.textContent);
+			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings"));
 		const refresh = this._button(header, localize('cloudProjects.settings.refresh', "Refresh"), async () => {
 			await Promise.all([this._reload(false), this.cloudProjectsService.model.refresh()]);
 			this._status = localize('cloudProjects.settings.refreshed', "Settings refreshed.");
 			this._render();
-		}, { secondary: true, icon: Codicon.refresh });
+		}, { secondary: true });
 		refresh.enabled = !(this._projectModel?.busy || this._accountModel?.busy);
 
 		const status = dom.append(page, dom.$('.status'));
@@ -974,10 +977,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		dom.append(notice, dom.$('span')).textContent = text;
 	}
 
-	private _button(parent: HTMLElement, label: string, run: () => unknown, options: { readonly secondary?: boolean; readonly enabled?: boolean; readonly icon?: ThemeIcon } = {}): Button {
-		const button = this._content.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary, supportIcons: !!options.icon }));
-		// The icon is a separate element inside the label, so the label text keeps the UI font.
-		button.label = options.icon ? `$(${options.icon.id}) ${label}` : label;
+	private _button(parent: HTMLElement, label: string, run: () => unknown, options: { readonly secondary?: boolean; readonly enabled?: boolean } = {}): Button {
+		const button = this._content.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary }));
+		button.label = label;
 		button.enabled = options.enabled ?? true;
 		this._content.add(button.onDidClick(() => void run()));
 		return button;

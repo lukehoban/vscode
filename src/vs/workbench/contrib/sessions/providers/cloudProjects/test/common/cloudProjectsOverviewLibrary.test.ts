@@ -19,6 +19,7 @@ import {
 	describeCloudProjectArtifactNotSaved,
 	CloudProjectArtifactPresentation,
 	createCloudProjectArtifactContent,
+	getCloudProjectCountLines,
 	ICloudProjectOutput,
 	parseCloudProjectArtifactPage,
 	parseCloudProjectCapacity,
@@ -179,6 +180,12 @@ suite('Cloud Projects overview and library', () => {
 			const { items } = await mock.listOutputs('p');
 			const files = await mock.listArtifacts('p');
 			assert.deepStrictEqual({ repositories: items.map(item => item.repositoryId), reporters: files.items.map(file => file.sessionId) }, { repositories: ['981234', '981234', '981234', '981235'], reporters: ['session-review', undefined, undefined, undefined] });
+		});
+
+		test('the sample counts cover the outputs the sample lists', async () => {
+			const mock = new CloudProjectOverviewMock();
+			const [{ items }, counts] = await Promise.all([mock.listOutputs('p'), mock.getOutputCounts()]);
+			assert.deepStrictEqual({ total: counts.total, lines: getCloudProjectCountLines(counts).length }, { total: items.length, lines: items.length });
 		});
 
 		test('the digest fingerprint ignores the window and observation time', () => {

@@ -25,6 +25,7 @@ export class CloudProjectOverviewEditorInput extends CloudProjectPageEditorInput
 	static readonly ID = 'sessions.input.cloudProjectOverview';
 
 	override get typeId(): string { return CloudProjectOverviewEditorInput.ID; }
+	override get sectionId(): string { return 'cloudProjects.overview'; }
 	protected override get pageName(): string { return localize('cloudProjects.overview.editor.name', "Overview"); }
 	override getIcon() { return Codicon.info; }
 }

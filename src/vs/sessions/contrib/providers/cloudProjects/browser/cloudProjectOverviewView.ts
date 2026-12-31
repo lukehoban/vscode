@@ -326,7 +326,7 @@ export class CloudProjectOverviewView extends Disposable {
 				this._renderLink(item, `pr:${pullRequest.url}`, singleLine(pullRequest.label), pullRequest.url);
 			}
 		}
-		dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.openPullRequestsNote', "From this project's outputs. Some may have been merged or closed since.")));
+		dom.append(section, dom.$('.cloud-project-note', undefined, localize('cloudProjects.overview.openPullRequestsNote', "From this project's outputs. Some may have been merged or closed since.")));
 		if (notice) {
 			dom.append(section, dom.$('.cloud-project-empty', { role: 'status' }, notice));
 		}

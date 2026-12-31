@@ -15,6 +15,7 @@ import { IInstantiationService } from '../../../../../../platform/instantiation/
 import { InMemoryStorageService } from '../../../../../../platform/storage/common/storage.js';
 import { NullTelemetryService } from '../../../../../../platform/telemetry/common/telemetryUtils.js';
 import { TestThemeService } from '../../../../../../platform/theme/test/common/testThemeService.js';
+import { GroupModelChangeKind } from '../../../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../../../workbench/common/editor/editorInput.js';
 import { IChatWidgetService } from '../../../../../../workbench/contrib/chat/browser/chat.js';
 import { ISessionsService } from '../../../../../../workbench/contrib/sessions/browser/sessionsService.js';
@@ -25,14 +26,16 @@ import { getCloudProjectsCoordinatorResource } from '../../../../../../workbench
 import { ICloudProjectsManagement } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { CloudProjectsModel } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { IEditorGroup, IEditorGroupsService, IEditorPart } from '../../../../../../workbench/services/editor/common/editorGroupsService.js';
-import { IEditorService } from '../../../../../../workbench/services/editor/common/editorService.js';
+import { IEditorsChangeEvent, IEditorService } from '../../../../../../workbench/services/editor/common/editorService.js';
 import { IWorkbenchLayoutService } from '../../../../../../workbench/services/layout/browser/layoutService.js';
 import { ISession } from '../../../../../../workbench/services/sessions/common/session.js';
 import { ISessionEditorWorkingSetRestoreState, ISessionEditorWorkingSetService } from '../../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectChatNotice } from '../../browser/cloudProjectChatNotice.js';
 import { CloudProjectOverviewEditor, CloudProjectOverviewEditorInput } from '../../browser/cloudProjectOverviewEditor.js';
 import { ICloudProjectsPagesService } from '../../browser/cloudProjectsPages.js';
-import { CloudProjectsPagesService } from '../../browser/cloudProjectsPagesService.js';
+import { ICloudProjectsDraftsService } from '../../browser/cloudProjectsDraftsService.js';
+import { CloudProjectSettingsEditorInput } from '../../browser/cloudProjectSettingsEditorInput.js';
+import { CloudProjectsPagesContribution, CloudProjectsPagesService } from '../../browser/cloudProjectsPagesService.js';
 import { CloudProjectWorkersEditorInput } from '../../browser/cloudProjectWorkersEditor.js';
 
 suite('Cloud Projects pages', () => {
@@ -54,6 +57,45 @@ suite('Cloud Projects pages', () => {
 		}, {
 			names: ['Overview', 'Overview - Project a', 'Overview - Project a'],
 			samePage: true, otherProject: false, otherPage: false,
+		});
+	});
+
+	test('tabs name their project only when pages of several projects are open, settings included', () => {
+		const editorsChanged = store.add(new Emitter<IEditorsChangeEvent>());
+		const change: IEditorsChangeEvent = { groupId: 0, event: { kind: GroupModelChangeKind.EDITOR_OPEN } };
+		const settings = (id: string) => store.add(new CloudProjectSettingsEditorInput({ kind: 'project', project: project(id), shared: false }));
+		const account = store.add(new CloudProjectSettingsEditorInput({ kind: 'account' }));
+		let editors: EditorInput[] = [store.add(new CloudProjectOverviewEditorInput(project('a'))), settings('a'), account];
+		store.add(new CloudProjectsPagesContribution(
+			new class extends mock<CloudProjectsPagesService>() { },
+			new class extends mock<ICloudProjectsService>() {
+				override readonly onDidRequestOpenSession = Event.None;
+				override readonly onDidChangeEnabled = Event.None;
+				override readonly model = new class extends mock<ICloudProjectsService['model']>() {
+					override readonly onDidChange = Event.None;
+					override get state(): ICloudProjectsService['model']['state'] { return { kind: 'ready', writable: true, projects: [{ ...project('a'), name: 'Renamed' }], shared: [], sharedUnavailable: false, sharedTruncated: false }; }
+				} as ICloudProjectsService['model'];
+			},
+			new class extends mock<IEditorService>() {
+				override readonly onDidEditorsChange = editorsChanged.event;
+				override get editors() { return editors; }
+			},
+			new class extends mock<ICloudProjectsDraftsService>() {
+				override retainProjects(): void { }
+			},
+		));
+		const names = () => editors.map(editor => editor.getName());
+		const one = names();
+		editors = [...editors, settings('b')];
+		editorsChanged.fire(change);
+		const two = names();
+		editors = editors.slice(0, 3);
+		editorsChanged.fire(change);
+		assert.deepStrictEqual({ one, two, oneAgain: names(), tooltips: editors.map(editor => editor.getTitle()) }, {
+			one: ['Overview', 'Settings', 'Account Settings'],
+			two: ['Overview - Renamed', 'Settings - Renamed', 'Account Settings', 'Settings - Project b'],
+			oneAgain: ['Overview', 'Settings', 'Account Settings'],
+			tooltips: ['Overview - Renamed', 'Settings - Renamed', 'Cloud Projects Account Settings'],
 		});
 	});
 
