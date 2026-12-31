@@ -17,6 +17,7 @@ import { CloudProjectAutomationsModel, CloudProjectCredentialWriteStatus, MAX_AU
 import { CloudProjectAutomationCredentialInput, ICloudProjectAutomation, ICloudProjectAutomationCredential } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsWriteStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
+import { appendSelect } from './cloudProjectViewUtils.js';
 
 /**
  * Manages the credentials of one automation: identity (OIDC) audiences and write-only secrets. The panel keeps its inputs
@@ -66,7 +67,7 @@ export class CloudProjectAutomationCredentialsPanel extends Disposable {
 			placeholder: localize('cloudProjects.automations.credentials.namePlaceholder', "Name, for example deploy_token"),
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
-		this._kind = dom.append(add, dom.$<HTMLSelectElement>('select', { 'aria-label': localize('cloudProjects.automations.credentials.kind', "Credential type") }));
+		this._kind = appendSelect(add, localize('cloudProjects.automations.credentials.kind', "Credential type")).select;
 		dom.append(this._kind, dom.$<HTMLOptionElement>('option', { value: 'oidc' }, localize('cloudProjects.automations.credentials.kind.oidc', "Identity token (OIDC)")));
 		dom.append(this._kind, dom.$<HTMLOptionElement>('option', { value: 'secret' }, localize('cloudProjects.automations.credentials.kind.secret', "Secret")));
 		this._audienceField = dom.append(add, dom.$('.form-field'));

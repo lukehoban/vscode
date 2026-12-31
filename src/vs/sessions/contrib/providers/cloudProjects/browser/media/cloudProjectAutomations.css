@@ -211,6 +211,31 @@
 	border: 1px solid var(--vscode-dropdown-border, transparent);
 }
 
+.cloud-project-automation-form .cloud-project-select {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+}
+
+.cloud-project-automation-form .cloud-project-select select {
+	min-width: 0;
+	padding-right: 22px;
+	text-overflow: ellipsis;
+}
+
+/* The arrow only shows that the field opens a list, so it does not take the pointer. */
+.cloud-project-automation-form .cloud-project-select .codicon {
+	position: absolute;
+	right: 4px;
+	color: var(--vscode-dropdown-foreground);
+	pointer-events: none;
+}
+
+.cloud-project-automation-form .cloud-project-select select:disabled + .codicon {
+	opacity: 0.7;
+}
+
 /* Badges rely on a background that high contrast themes and forced colors drop, so they keep an edge. */
 .monaco-workbench.hc-black .cloud-project-automations .automation-badge,
 .monaco-workbench.hc-light .cloud-project-automations .automation-badge {

@@ -16,6 +16,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { CloudProjectAutomationTrigger, ICloudProjectAutomation, ICloudProjectAutomationInput, ICloudProjectAutomationModelOption, ICloudProjectAutomationOriginal, ICloudProjectTriggerCatalogEntry, ICloudProjectTriggerValidation, withCloudProjectScheduleCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsTypes.js';
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { buildCloudProjectConclusionsFilter, formatCloudProjectItemLabelGroups, parseCloudProjectItemLabelsText, readCloudProjectItemLabelGroups, supportsCloudProjectItemLabels, withCloudProjectItemLabels, describeCloudProjectCron, describeCloudProjectTrigger, validateCloudProjectAutomationInput, validateCloudProjectCron } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAutomationsModel.js';
+import { appendSelect } from './cloudProjectViewUtils.js';
 
 const keepModel = '\u0000keep';
 
@@ -161,7 +162,7 @@ export class CloudProjectAutomationForm extends Disposable {
 		const repositories = project.repositories.repositories;
 		const repositorySection = dom.append(this.element, dom.$('.form-section'));
 		const repositoryLabel = dom.append(repositorySection, dom.$('label.form-label', undefined, localize('cloudProjects.automations.form.repository', "Repository")));
-		const repository = dom.append(repositorySection, dom.$<HTMLSelectElement>('select.form-select'));
+		const { select: repository } = appendSelect(repositorySection);
 		repositoryLabel.setAttribute('for', 'cloud-project-automation-repository'); repository.id = 'cloud-project-automation-repository';
 		for (const entry of repositories) {
 			dom.append(repository, dom.$<HTMLOptionElement>('option', { value: entry.repositoryId }, entry.fullName));
@@ -333,9 +334,9 @@ export class CloudProjectAutomationForm extends Disposable {
 
 	private _addEventPicker(parent: HTMLElement, catalog: readonly ICloudProjectTriggerCatalogEntry[]): void {
 		const picker = dom.append(parent, dom.$('.event-picker'));
-		const eventSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.event', "Event") }));
-		const actionSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.action', "Action") }));
-		const mergedSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.merged', "Merged") }));
+		const { select: eventSelect } = appendSelect(picker, localize('cloudProjects.automations.form.event', "Event"));
+		const { select: actionSelect, field: actionField } = appendSelect(picker, localize('cloudProjects.automations.form.action', "Action"));
+		const { select: mergedSelect, field: mergedField } = appendSelect(picker, localize('cloudProjects.automations.form.merged', "Merged"));
 		dom.append(mergedSelect, dom.$<HTMLOptionElement>('option', { value: 'true' }, localize('cloudProjects.automations.form.mergedYes', "Merged")));
 		dom.append(mergedSelect, dom.$<HTMLOptionElement>('option', { value: 'false' }, localize('cloudProjects.automations.form.mergedNo', "Closed without merging")));
 		const conclusions = this._register(new InputBox(picker, this._contextViewService, {
@@ -356,7 +357,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
 		const itemLabelsError = dom.append(picker, dom.$('.form-error', { role: 'alert' }));
-		const draftSelect = dom.append(picker, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.draft', "Draft pull requests") }));
+		const { select: draftSelect, field: draftField } = appendSelect(picker, localize('cloudProjects.automations.form.draft', "Draft pull requests"));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: '' }, localize('cloudProjects.automations.form.draftAny', "Drafts and ready for review")));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: 'true' }, localize('cloudProjects.automations.form.draftOnly', "Drafts only")));
 		dom.append(draftSelect, dom.$<HTMLOptionElement>('option', { value: 'false' }, localize('cloudProjects.automations.form.draftNo', "Ready for review only")));
@@ -373,9 +374,9 @@ export class CloudProjectAutomationForm extends Disposable {
 			for (const action of entry.actions) {
 				dom.append(actionSelect, dom.$<HTMLOptionElement>('option', { value: action }, action));
 			}
-			actionSelect.style.display = entry.actions.length ? '' : 'none';
+			actionField.style.display = entry.actions.length ? '' : 'none';
 			const joined = entry.actions.length ? `${entry.event}.${actionSelect.value}` : entry.event;
-			mergedSelect.style.display = joined === 'pull_request.closed' ? '' : 'none';
+			mergedField.style.display = joined === 'pull_request.closed' ? '' : 'none';
 			const choices = entry.conclusions.get(joined) ?? [];
 			const hasChoices = choices.length > 0;
 			// workflow_run.completed needs conclusions even when the catalog gives no choices.
@@ -395,7 +396,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			conclusions.setAriaLabel(conclusionsText);
 			conclusionChoices.setAttribute('aria-label', conclusionsText);
 			labels.element.style.display = entry.event === 'issues' || entry.event === 'pull_request' ? (['labeled', 'unlabeled'].includes(actionSelect.value) ? '' : 'none') : 'none';
-			draftSelect.style.display = entry.event === 'pull_request' ? '' : 'none';
+			draftField.style.display = entry.event === 'pull_request' ? '' : 'none';
 			const itemLabelsOffered = supportsCloudProjectItemLabels(joined);
 			itemLabels.element.style.display = itemLabelsOffered ? '' : 'none';
 			itemLabelsError.textContent = '';
@@ -437,7 +438,7 @@ export class CloudProjectAutomationForm extends Disposable {
 				}
 				Object.assign(filters, withCloudProjectItemLabels(filters, parsed.groups));
 			}
-			if (draftSelect.style.display !== 'none' && draftSelect.value) {
+			if (draftField.style.display !== 'none' && draftSelect.value) {
 				filters.draft = draftSelect.value === 'true';
 			}
 			this._eventTriggers = [...this._eventTriggers, { kind: 'event', event, filters }];
@@ -449,7 +450,7 @@ export class CloudProjectAutomationForm extends Disposable {
 	private _renderModels(models: readonly ICloudProjectAutomationModelOption[], isEdit: boolean): void {
 		this._modelSection.style.display = '';
 		const label = dom.append(this._modelSection, dom.$('label.form-label', undefined, localize('cloudProjects.automations.form.model', "Model")));
-		const select = dom.append(this._modelSection, dom.$<HTMLSelectElement>('select.form-select'));
+		const { select } = appendSelect(this._modelSection);
 		select.id = 'cloud-project-automation-model';
 		label.setAttribute('for', select.id);
 		dom.append(select, dom.$<HTMLOptionElement>('option', { value: keepModel }, isEdit ? localize('cloudProjects.automations.form.modelKeep', "Keep current") : localize('cloudProjects.automations.form.modelDefault', "Default")));
@@ -463,7 +464,7 @@ export class CloudProjectAutomationForm extends Disposable {
 		select.value = draftModel !== undefined && (draftModel === '' && isEdit || models.some(model => model.id === draftModel))
 			? draftModel
 			: this._currentModelId && models.some(model => model.id === this._currentModelId) ? this._currentModelId : keepModel;
-		const effort = dom.append(this._modelSection, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.effort', "Reasoning effort") }));
+		const { select: effort, field: effortField } = appendSelect(this._modelSection, localize('cloudProjects.automations.form.effort', "Reasoning effort"));
 		const currentEffort = this._currentEffort;
 		const refreshEfforts = () => {
 			const efforts = models.find(model => model.id === select.value)?.reasoningEfforts ?? [];
@@ -472,7 +473,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			for (const value of efforts) {
 				dom.append(effort, dom.$<HTMLOptionElement>('option', { value }, value));
 			}
-			effort.style.display = efforts.length ? '' : 'none';
+			effortField.style.display = efforts.length ? '' : 'none';
 			// The current effort is kept while the model supports it; otherwise it goes back to the default.
 			const draftEffort = this._draft?.modelId === select.value ? this._draft.reasoningEffort : undefined;
 			effort.value = draftEffort !== undefined && efforts.includes(draftEffort) ? draftEffort

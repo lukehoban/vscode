@@ -37,6 +37,12 @@
 	color: var(--vscode-descriptionForeground);
 }
 
+/* The description color is too faint on the selection. */
+.cloud-projects-view .monaco-list-row.selected .cloud-projects-row .label.dimmed,
+.cloud-projects-view .monaco-list-row.selected .cloud-projects-row .description {
+	color: inherit;
+}
+
 .cloud-projects-view .cloud-projects-row .description {
 	flex: 1;
 	min-width: 0;
