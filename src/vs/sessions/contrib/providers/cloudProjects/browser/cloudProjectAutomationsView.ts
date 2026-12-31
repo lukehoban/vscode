@@ -178,10 +178,11 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._model = this._register(new CloudProjectAutomationsModel(_project.projectId, () => this._currentProject.repositories.repositories.map(repository => repository.repositoryId), this._cloudProjectsService.automations, ui));
 
 		const root = dom.append(container, dom.$('.cloud-project-automations'));
-		const header = dom.append(root, dom.$('.automations-header'));
-		dom.append(header, dom.$('h1.automations-title', undefined, localize('cloudProjects.automations.title', "Automations")));
-		dom.append(header, dom.$('.automations-project', undefined, _project.name));
-		const headerActions = dom.append(header, dom.$('.automations-header-actions'));
+		const header = dom.append(root, dom.$('.cp-header'));
+		const headerMain = dom.append(header, dom.$('.cp-header-main'));
+		dom.append(headerMain, dom.$('h1.cp-title', undefined, localize('cloudProjects.automations.title', "Automations")));
+		dom.append(headerMain, dom.$('.cp-project', undefined, _project.name));
+		const headerActions = dom.append(headerMain, dom.$('.cp-header-actions'));
 		if (this._model.canAuthor) {
 			this._newButton = this._register(new Button(headerActions, { ...defaultButtonStyles }));
 			this._newButton.label = localize('cloudProjects.automations.new', "New Automation");
@@ -192,7 +193,7 @@ export class CloudProjectAutomationsView extends Disposable {
 			this._templateButton.label = localize('cloudProjects.templates.add', "Add from Template");
 			this._register(this._templateButton.onDidClick(() => void this._addFromTemplate()));
 		}
-		appendRefreshButton(headerActions, this._store, () => void this._model.refresh({ showLoading: true }));
+		appendRefreshButton(header, this._store, () => void this._model.refresh({ showLoading: true }));
 
 		this._list = dom.append(root, dom.$('.automations-list-container'));
 		this._formContainer = dom.append(root, dom.$('.automations-form-container'));
