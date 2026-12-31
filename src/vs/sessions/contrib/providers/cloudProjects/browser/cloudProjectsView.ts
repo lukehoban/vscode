@@ -9,6 +9,7 @@ import { IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.j
 import { IAsyncDataSource, ITreeContextMenuEvent, ITreeNode, ITreeRenderer } from '../../../../../base/browser/ui/tree/tree.js';
 import { IAction, toAction, Separator } from '../../../../../base/common/actions.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
+import { guardModalBackdropAfterOpen } from './cloudProjectViewUtils.js';
 import { FuzzyScore } from '../../../../../base/common/filters.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
@@ -298,6 +299,7 @@ export class CloudProjectsViewPane extends ViewPane {
 
 	private _tree: WorkbenchAsyncDataTree<Root, CloudProjectsTreeElement, FuzzyScore> | undefined;
 	private readonly _poll = this._register(new MutableDisposable());
+	private readonly _backdropGuard = this._register(new MutableDisposable());
 	private _loaded = false;
 
 	constructor(
@@ -395,9 +397,11 @@ export class CloudProjectsViewPane extends ViewPane {
 				this.cloudProjectsService.requestOpenSession({ project: element.project, sessionId: element.worker.sessionId, title: element.worker.title });
 				break;
 			case 'inbox':
+				this._backdropGuard.value = guardModalBackdropAfterOpen(dom.getWindow(this.element));
 				this.cloudProjectsService.sections.find(section => section.id === CLOUD_PROJECTS_INBOX_SECTION_ID)?.open(element.project);
 				break;
 			case 'section':
+				this._backdropGuard.value = guardModalBackdropAfterOpen(dom.getWindow(this.element));
 				this.cloudProjectsService.sections.find(section => section.id === element.sectionId)?.open(element.project);
 				break;
 		}

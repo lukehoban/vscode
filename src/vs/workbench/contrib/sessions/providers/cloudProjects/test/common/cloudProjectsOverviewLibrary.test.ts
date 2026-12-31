@@ -27,7 +27,7 @@ import {
 	parseCloudProjectDigest,
 	parseCloudProjectOutputsPage,
 } from '../../common/cloudProjectsOverviewTypes.js';
-import { shouldOpenCloudProjectsTreeElement } from '../../common/cloudProjectsModel.js';
+import { shouldOpenCloudProjectsTreeElement, shouldSwallowCloudProjectsBackdropPress } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsListStatus } from '../../common/cloudProjectsPagedModel.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
 
@@ -202,6 +202,14 @@ suite('Cloud Projects overview and library', () => {
 				shouldOpenCloudProjectsTreeElement('project', 'dblclick'),
 				shouldOpenCloudProjectsTreeElement('section', undefined),
 			], [true, false, false, true, true]);
+		});
+
+		test('a press on the modal backdrop right after a section opened is swallowed, later or elsewhere it is not', () => {
+			assert.deepStrictEqual([
+				shouldSwallowCloudProjectsBackdropPress(true, 150),
+				shouldSwallowCloudProjectsBackdropPress(true, 5000),
+				shouldSwallowCloudProjectsBackdropPress(false, 150),
+			], [true, false, false]);
 		});
 
 		test('versions compare by etag ignoring quotes and weak markers', () => {
