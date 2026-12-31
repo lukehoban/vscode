@@ -120,13 +120,17 @@
 	gap: 8px;
 }
 
-.cloud-project-view .cloud-project-summary-line .cloud-project-link-button {
-	padding-left: 0;
-}
-
 .cloud-project-view .cloud-project-link-button {
 	line-height: inherit;
 	white-space: nowrap;
+}
+
+/* The only content of its line, so it wraps in a narrow page rather than being cut off. */
+.cloud-project-view .cloud-project-summary-line .cloud-project-link-button {
+	min-width: 0;
+	padding-left: 0;
+	text-align: left;
+	white-space: normal;
 }
 
 /* A row without a button (an output) takes the same box, so its text and links line up with the rows of the Activity. */
