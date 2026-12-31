@@ -89,6 +89,17 @@ export function appendIcon(parent: HTMLElement, icon: ThemeIcon): HTMLElement {
 	return element;
 }
 
+/** Appends a native dropdown with the arrow that the workbench styles hide. Hide `field`, not `select`, so the arrow goes with it. */
+export function appendSelect(parent: HTMLElement, ariaLabel?: string): { readonly field: HTMLElement; readonly select: HTMLSelectElement } {
+	const field = dom.append(parent, dom.$('.cloud-project-select'));
+	const select = dom.append(field, dom.$<HTMLSelectElement>('select'));
+	if (ariaLabel) {
+		select.setAttribute('aria-label', ariaLabel);
+	}
+	appendIcon(field, Codicon.chevronDown);
+	return { field, select };
+}
+
 /** Appends the Refresh button that ends the header of every page. It is an icon, which leaves the room to the project name. */
 export function appendRefreshButton(parent: HTMLElement, store: DisposableStore, run: () => void): Button {
 	const label = localize('cloudProjects.view.refresh', "Refresh");
