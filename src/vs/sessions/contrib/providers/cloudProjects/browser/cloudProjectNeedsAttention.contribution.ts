@@ -5,7 +5,7 @@
 
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
-import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
+import { ContextKeyExpr, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
@@ -15,6 +15,7 @@ import { buildCloudProjectsNeedsAttention } from '../../../../../workbench/contr
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
 import { singleLine } from './cloudProjectInboxWorkersUtils.js';
+import { CloudProjectsNeedsAttentionOpenContext } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
 
 interface INeedsAttentionPick extends IQuickPickItem {
 	readonly project: ICloudProject;
@@ -32,6 +33,17 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 	}
 
 	async run(accessor: ServicesAccessor): Promise<void> {
+		// Lets the accessibility help of this list answer while the quick pick is open.
+		const open = CloudProjectsNeedsAttentionOpenContext.bindTo(accessor.get(IContextKeyService));
+		open.set(true);
+		try {
+			await this._show(accessor);
+		} finally {
+			open.reset();
+		}
+	}
+
+	private async _show(accessor: ServicesAccessor): Promise<void> {
 		const service = accessor.get(ICloudProjectsService);
 		const quickInput = accessor.get(IQuickInputService);
 		const editorService = accessor.get(IEditorService);

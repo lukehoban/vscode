@@ -39,6 +39,8 @@ import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../
 import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
 import { relativeTime } from './cloudProjectViewUtils.js';
+import { buildCloudProjectAccessibleText, describeCloudProjectProposalChangesText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
 
 /** What started a run, in plain words. A value this client does not know is shown as the service sent it. */
@@ -533,6 +535,7 @@ export class CloudProjectAutomationsView extends Disposable {
 			dom.append(parent, dom.$('.automation-note', undefined, localize('cloudProjects.automations.changes.incomplete', "The current automation could not be compared with this proposal, so only the proposed values may be shown.")));
 		}
 		const unavailable = localize('cloudProjects.automations.changes.unavailable', "(unavailable)");
+		setCloudProjectAccessibleText(parent, () => buildCloudProjectAccessibleText(detail.proposal.name ?? detail.proposal.automationId, describeCloudProjectProposalChangesText(detail.changes)));
 		const none = localize('cloudProjects.automations.changes.empty', "(none)");
 		const table = dom.append(parent, dom.$('table.automation-changes'));
 		const head = dom.append(dom.append(table, dom.$('thead')), dom.$('tr'));
@@ -874,6 +877,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		for (const run of shown) {
 			const row = dom.append(list, dom.$('li.run-row', { role: 'listitem' }));
 			dom.append(row, dom.$('span.run-status', undefined, describeRunStatus(run.state, run.outcome)));
+			setCloudProjectAccessibleText(row, () => buildCloudProjectAccessibleText(automation.name, describeRunStatus(run.state, run.outcome), describeCloudProjectRunProblem(run)));
 			const started = formatTime(run.createdAt);
 			if (started) {
 				dom.append(row, dom.$('span', undefined, started));

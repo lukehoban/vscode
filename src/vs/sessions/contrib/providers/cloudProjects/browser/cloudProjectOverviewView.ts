@@ -28,6 +28,8 @@ import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/ses
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProjectOutputAction, describeCloudProjectOutputSource, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
+import { buildCloudProjectAccessibleText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
+import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { appendIcon, capitalizeFirst, findCloudProjectElements, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
 /** The overview re-reads on this interval while it is visible. Reads never resume a sandbox. */
@@ -269,6 +271,7 @@ export class CloudProjectOverviewView extends Disposable {
 		const content = session ? dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' })) : dom.append(item, dom.$('div'));
 		content.className = 'cloud-project-row-button';
 		content.dataset.key = row.key;
+		setCloudProjectAccessibleText(content, () => buildCloudProjectAccessibleText(label, description.join(' · '), session?.error));
 		// The state is in the label and the text, not only in the icon or its colour.
 		if (session) {
 			content.setAttribute('aria-label', [label, ...description].join(', '));
@@ -342,6 +345,7 @@ export class CloudProjectOverviewView extends Disposable {
 		const text = dom.append(item, dom.$('span.cloud-project-row-text'));
 		dom.append(text, dom.$('span.cloud-project-row-title', undefined, capitalizeFirst(singleLine(output.text))));
 		const detail = [describeCloudProjectOutputSource(output), relativeTime(output.createdAt)].filter((part): part is string => !!part).join(' · ');
+		setCloudProjectAccessibleText(item, () => buildCloudProjectAccessibleText(localize('cloudProjects.overview.outputs', "Recent Outputs"), output.text, detail));
 		if (detail) {
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, singleLine(detail)));
 		}
