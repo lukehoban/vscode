@@ -235,3 +235,19 @@
 	gap: 6px;
 	align-items: center;
 }
+
+/* Badges rely on a background that high contrast themes and forced colors drop, so they keep an edge. */
+.monaco-workbench.hc-black .cloud-project-automations .automation-badge,
+.monaco-workbench.hc-light .cloud-project-automations .automation-badge {
+	border: 1px solid var(--vscode-contrastBorder);
+}
+
+@media (forced-colors: active) {
+	.cloud-project-automations .automation-badge {
+		border: 1px solid CanvasText;
+	}
+}
+
+.monaco-reduce-motion .cloud-project-automations .codicon-modifier-spin {
+	animation: none;
+}
