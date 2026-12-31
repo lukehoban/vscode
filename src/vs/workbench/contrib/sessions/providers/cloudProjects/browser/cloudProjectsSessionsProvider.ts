@@ -155,7 +155,9 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 		return this._sessions.get(resource.toString())?.session;
 	}
 
-	// The chat surface reads these for the active session. The service picks the model, so there is nothing to choose or write.
+	// The Sessions model picker is only rendered in the new-chat composers, which a coordinator never appears in, and it stays hidden
+	// for an empty catalog with Auto offered. A coordinator chat has its own model and reasoning-effort picker, driven by the chat
+	// session's options, so this provider reports no models and ignores writes rather than showing a second, inaccurate picker.
 	getModelsSnapshot(): ISessionModelsSnapshot {
 		return { models: [], desiredModelResolution: { kind: 'notRequested' }, modelTarget: undefined };
 	}

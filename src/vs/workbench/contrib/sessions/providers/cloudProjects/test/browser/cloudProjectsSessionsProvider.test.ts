@@ -28,7 +28,7 @@ suite('Cloud Projects sessions provider', () => {
 				coordinator: { sessionId: 'coordinator-1' },
 			};
 			let projects: readonly ICloudProject[] = [project, { ...project, projectId: 'orchestrator', orchestrator: true }];
-			const management = { listProjects: async () => ({ projects, writable: true }), listSharedProjects: async () => [], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+			const management = { listProjects: async () => ({ projects, writable: true }), listSharedProjects: async () => ({ projects: [], truncated: false }), getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
 			const model = store.add(new CloudProjectsModel(() => management));
 			const provider = store.add(new CloudProjectsSessionsProvider(model));
 			const changes: number[] = [];
@@ -59,7 +59,7 @@ suite('Cloud Projects sessions provider', () => {
 	});
 
 	function setup(store: DisposableStore, read: () => Promise<{ projects: readonly ICloudProject[]; writable: boolean }>) {
-		const management = { listProjects: read, listSharedProjects: async () => [], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+		const management = { listProjects: read, listSharedProjects: async () => ({ projects: [], truncated: false }), getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
 		const model = store.add(new CloudProjectsModel(() => management));
 		const provider = store.add(new CloudProjectsSessionsProvider(model));
 		return { model, provider };
@@ -98,20 +98,21 @@ suite('Cloud Projects sessions provider', () => {
 		const store = new DisposableStore();
 		try {
 			const project: ICloudProject = { projectId: 'p', name: 'P', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', repositories: { mode: 'selected', repositories: [] }, coordinator: { sessionId: 'c' } };
-			const management = { listProjects: async () => ({ projects: [], writable: true }), listSharedProjects: async () => [project], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+			const management = { listProjects: async () => ({ projects: [], writable: true }), listSharedProjects: async () => ({ projects: [project], truncated: false }), getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
 			const model = store.add(new CloudProjectsModel(() => management));
 			const provider = store.add(new CloudProjectsSessionsProvider(model));
 			await model.refresh();
-			assert.deepStrictEqual({ state: model.state.kind, sessions: provider.getSessions().length }, { state: 'ready', sessions: 0 });
+			const shared = model.state.kind === 'ready' ? model.state.shared.map(entry => entry.projectId) : undefined;
+			assert.deepStrictEqual({ state: model.state.kind, shared, sessions: provider.getSessions().length }, { state: 'ready', shared: ['p'], sessions: 0 });
 		} finally {
 			store.dispose();
 		}
 	});
 
-	test('the chat surface can read and write model state without reaching an unsupported operation', () => {
+	test('reports no models and offers Auto, so the Sessions model picker stays hidden beside the coordinator chat picker', () => {
 		const store = new DisposableStore();
 		try {
-			const management = { listProjects: async () => ({ projects: [], writable: true }), listSharedProjects: async () => [], getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
+			const management = { listProjects: async () => ({ projects: [], writable: true }), listSharedProjects: async () => ({ projects: [], truncated: false }), getGrantState: async () => 'granted' } as unknown as ICloudProjectsManagement;
 			const provider = store.add(new CloudProjectsSessionsProvider(store.add(new CloudProjectsModel(() => management))));
 			provider.setModel();
 			assert.deepStrictEqual(
