@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IChatWidgetService } from '../../../../chat/browser/chat.js';
+import { createCloudProjectsTabVisibility } from './cloudProjectsChatTabVisibility.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../../../base/common/lifecycle.js';
@@ -55,6 +57,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsRequestService private readonly _requestService: ICloudProjectsRequestService,
 		@IEditorService private readonly _editorService: IEditorService,
+		@IChatWidgetService private readonly _chatWidgetService: IChatWidgetService,
 	) {
 		super();
 		this._update();
@@ -121,6 +124,7 @@ class CloudProjectsSharedChatContribution extends Disposable implements IWorkben
 					pickRecovery: async () => undefined,
 					logService: this._logService,
 					pollIntervalsMs: { active: CLOUD_PROJECTS_SHARED_BUSY_POLL_MS, idle: CLOUD_PROJECTS_SHARED_IDLE_POLL_MS },
+					tabVisibility: createCloudProjectsTabVisibility(this._chatWidgetService, sessionResource),
 				});
 				this._sessions.set(sessionResource, session);
 				session.onWillDispose(() => {
