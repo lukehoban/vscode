@@ -206,5 +206,27 @@ suite('Cloud Projects drafts', () => {
 
 			assert.strictEqual(drafts.get('project-aster', 'automationForm', 'form'), undefined);
 		});
+		test('a form that is brought back does not take the focus from where the person is typing', async () => {
+			const results: boolean[] = [];
+			for (const edit of [false, true]) {
+				const drafts = new CloudProjectsDraftsService();
+				const firstContainer = createContainer();
+				const first = createView(drafts, firstContainer);
+				const opener = await waitFor(() => findCloudProjectElements(firstContainer, element => element.textContent === (edit ? 'Edit' : 'New Automation'))[0]);
+				opener.click();
+				type(await waitFor(() => findInput(firstContainer, 'Name')), 'Nightly review');
+				first.dispose();
+
+				const outside = document.createElement('input');
+				document.body.appendChild(outside);
+				store.add({ dispose: () => outside.remove() });
+				outside.focus();
+				const secondContainer = createContainer();
+				createView(drafts, secondContainer);
+				await waitFor(() => findInput(secondContainer, 'Name'));
+				results.push(mainWindow.document.activeElement === outside);
+			}
+			assert.deepStrictEqual(results, [true, true]);
+		});
 	});
 });

@@ -126,8 +126,8 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 		const pages = this._editorService.editors.filter(editor => editor instanceof CloudProjectPageEditorInput);
 		const state = this._cloudProjectsService.model.state;
 		const listed = state.kind === 'ready' ? [...state.projects, ...state.shared] : [];
-		if (state.kind === 'ready') {
-			// What was typed for a project that is gone is not kept.
+		if (state.kind === 'ready' && !state.sharedUnavailable && !state.sharedTruncated) {
+			// What was typed for a project that is gone is not kept. A partial shared list can't tell gone from unlisted.
 			this._drafts.retainProjects(new Set(listed.map(project => project.projectId)));
 		}
 		// The project is only named in the tabs when they would be ambiguous without it; the page itself always names it.

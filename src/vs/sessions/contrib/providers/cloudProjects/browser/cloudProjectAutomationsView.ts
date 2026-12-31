@@ -268,7 +268,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		const key = stored.value.automationKey;
 		if (key === undefined) {
 			this._draftHandled = true;
-			void this._openForm(undefined, stored.value.draft);
+			void this._openForm(undefined, stored.value.draft, false);
 			return;
 		}
 		const state = this._model.state;
@@ -278,13 +278,13 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._draftHandled = true;
 		const automation = state.automations.find(candidate => getAutomationKey(candidate) === key);
 		if (automation && automation.revisionId === stored.version) {
-			void this._openForm(automation, stored.value.draft);
+			void this._openForm(automation, stored.value.draft, false);
 		} else {
 			this._drafts.delete(this._project.projectId, 'automationForm', 'form');
 		}
 	}
 
-	private async _openForm(automation: ICloudProjectAutomation | undefined, draft?: ICloudProjectAutomationFormDraft): Promise<void> {
+	private async _openForm(automation: ICloudProjectAutomation | undefined, draft?: ICloudProjectAutomationFormDraft, focus = true): Promise<void> {
 		if (this._readOnly || !this._model.canAuthor) {
 			return;
 		}
@@ -321,7 +321,9 @@ export class CloudProjectAutomationsView extends Disposable {
 			getTriggerCatalog: () => this._model.getTriggerCatalog(),
 			cancel: () => this._closeForm(),
 		}, draft);
-		this._form.value.focus();
+		if (focus) {
+			this._form.value.focus();
+		}
 		this._render();
 	}
 

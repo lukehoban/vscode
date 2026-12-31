@@ -170,15 +170,13 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	}
 
 	/** The unsaved text kept for the project while this editor was closed, if the saved text it was typed over is unchanged. */
-	private _restoreText(item: string, baseline: string): string | undefined {
-		const projectId = this._projectId();
+	private _restoreText(projectId: string | undefined, item: string, baseline: string): string | undefined {
 		const draft = projectId ? this.draftsService.get<string>(projectId, 'settings', item) : undefined;
 		return draft && draft.version === baseline ? draft.value : undefined;
 	}
 
 	/** Keeps or drops the unsaved text so it survives this editor being closed. Only free text for projects is kept, never secrets. */
-	private _keepText(item: string, baseline: string, text: string | undefined): void {
-		const projectId = this._projectId();
+	private _keepText(projectId: string | undefined, item: string, baseline: string, text: string | undefined): void {
 		if (!projectId) {
 			return;
 		}
@@ -550,7 +548,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			flexibleMaxHeight: 320,
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
-		this._memoryDraft ??= this._restoreText('memory', baseline);
+		const projectId = this._projectId();
+		this._memoryDraft ??= this._restoreText(projectId, 'memory', baseline);
 		box.value = this._memoryDraft ?? baseline;
 		const footer = dom.append(section, dom.$('.row'));
 		const counter = dom.append(footer, dom.$('.muted'));
@@ -560,21 +559,23 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			return this._run(model.saveMemory(draft, () => this._confirmClearMemory())).then(outcome => {
 				// Whatever was typed stays unless the service now has it, so an unknown outcome never loses the text.
 				if (outcome === 'succeeded') {
-					this._memoryDraft = undefined;
-					this._keepText('memory', baseline, undefined);
-					this._render();
+					this._keepText(projectId, 'memory', baseline, undefined);
+					if (this._projectId() === projectId) {
+						this._memoryDraft = undefined;
+						this._render();
+					}
 				}
 			});
 		}, { enabled: false });
 		const revert = this._button(footer, localize('cloudProjects.settings.memory.revert', "Revert"), () => {
 			this._memoryDraft = undefined;
-			this._keepText('memory', baseline, undefined);
+			this._keepText(projectId, 'memory', baseline, undefined);
 			this._render();
 		}, { secondary: true, enabled: false });
 		const update = () => {
 			const draft = box.value;
 			this._memoryDraft = draft === baseline ? undefined : draft;
-			this._keepText('memory', baseline, this._memoryDraft);
+			this._keepText(projectId, 'memory', baseline, this._memoryDraft);
 			const message = model.validateMemory(draft);
 			counter.textContent = localize('cloudProjects.settings.memory.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft).toLocaleString(), model.getMemoryMaxBytes().toLocaleString());
 			error.setAttribute('role', 'alert');
@@ -608,6 +609,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.agents.none', "No built-in agents are available.");
 		}
 		const editable = model.editable && !model.busy;
+		const projectId = this._projectId();
 		for (const agent of state.data.agents) {
 			const agentName = agent.name ?? agent.role;
 			const card = dom.append(section, dom.$('.section'));
@@ -639,7 +641,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				flexibleMaxHeight: 240,
 				inputBoxStyles: defaultInputBoxStyles,
 			}));
-			const restored = this._agentDrafts.has(agent.role) ? undefined : this._restoreText(`agent:${agent.role}`, baseline);
+			const restored = this._agentDrafts.has(agent.role) ? undefined : this._restoreText(projectId, `agent:${agent.role}`, baseline);
 			if (restored !== undefined) {
 				this._agentDrafts.set(agent.role, restored);
 			}
@@ -650,9 +652,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			const save = this._button(footer, localize('cloudProjects.settings.agents.save', "Save Instructions"), async () => {
 				const outcome = await this._runAgent(model.savePrompt(agent.role, box.value));
 				if (outcome === 'succeeded') {
-					this._agentDrafts.delete(agent.role);
-					this._keepText(`agent:${agent.role}`, baseline, undefined);
-					this._render();
+					this._keepText(projectId, `agent:${agent.role}`, baseline, undefined);
+					if (this._projectId() === projectId) {
+						this._agentDrafts.delete(agent.role);
+						this._render();
+					}
 				}
 			}, { enabled: false });
 			this._button(footer, localize('cloudProjects.settings.agents.restore', "Restore Default"), async () => {
@@ -663,8 +667,10 @@ export class CloudProjectSettingsEditor extends EditorPane {
 					primaryButton: localize({ key: 'cloudProjects.settings.agents.restore.confirm', comment: ['&& denotes a mnemonic'] }, "&&Restore"),
 				});
 				if (confirmed) {
-					this._agentDrafts.delete(agent.role);
-					this._keepText(`agent:${agent.role}`, baseline, undefined);
+					if (this._projectId() === projectId) {
+						this._agentDrafts.delete(agent.role);
+					}
+					this._keepText(projectId, `agent:${agent.role}`, baseline, undefined);
 					await this._runAgent(model.restoreDefault(agent.role));
 				}
 			}, { secondary: true, enabled: editable && agent.customized !== false });
@@ -675,7 +681,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				} else {
 					this._agentDrafts.set(agent.role, draft);
 				}
-				this._keepText(`agent:${agent.role}`, baseline, draft === baseline ? undefined : draft);
+				this._keepText(projectId, `agent:${agent.role}`, baseline, draft === baseline ? undefined : draft);
 				const message = model.validatePrompt(draft);
 				counter.textContent = localize('cloudProjects.settings.agents.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft).toLocaleString(), model.maxPromptBytes.toLocaleString());
 				error.setAttribute('role', 'alert');
