@@ -18,6 +18,11 @@ export function singleLine(value: string): string {
 	return collapsed.length > maxLabelLength ? `${collapsed.slice(0, maxLabelLength)}…` : collapsed;
 }
 
+/** The first letter in upper case, for service text shown as a sentence. */
+export function capitalizeFirst(value: string): string {
+	return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 export function relativeTime(value: string | undefined): string | undefined {
 	const time = value ? Date.parse(value) : NaN;
 	return Number.isNaN(time) ? undefined : fromNow(time, true);

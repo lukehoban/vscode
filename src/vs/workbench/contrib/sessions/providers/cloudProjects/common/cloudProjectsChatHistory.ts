@@ -27,6 +27,12 @@ export interface ICloudProjectsQuestionConfirmationData {
 const inlineImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/u;
 
+/** A tool name as plain words, such as "Delegate review" for `delegate_review` or `delegateReview`. */
+export function describeCloudProjectsToolName(name: string): string {
+	const words = name.replace(/([a-z\d])([A-Z])/gu, '$1 $2').replace(/[_\-.\s]+/gu, ' ').trim().toLowerCase();
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : name;
+}
+
 function toolStatusIsDone(status: string): boolean {
 	const normalized = status.toLowerCase();
 	return normalized !== 'running' && normalized !== 'pending' && normalized !== 'in_progress' && normalized !== 'started';
@@ -58,13 +64,13 @@ export function createCloudProjectsToolInvocation(tool: ICloudProjectMessage['to
 	const isComplete = toolStatusIsDone(tool.status);
 	const isError = toolStatusIsError(tool);
 	const outputText = tool.error ?? tool.output;
-	const invocationMessage = tool.progressMessage && !isComplete ? tool.progressMessage : tool.name;
+	const invocationMessage = tool.progressMessage && !isComplete ? tool.progressMessage : describeCloudProjectsToolName(tool.name);
 	return {
 		kind: 'toolInvocationSerialized',
 		presentation: undefined,
 		invocationMessage: new MarkdownString().appendText(invocationMessage),
 		originMessage: undefined,
-		pastTenseMessage: new MarkdownString().appendText(tool.name),
+		pastTenseMessage: new MarkdownString().appendText(describeCloudProjectsToolName(tool.name)),
 		resultDetails: tool.input !== undefined || outputText !== undefined ? {
 			input: tool.input ?? '',
 			output: outputText !== undefined ? [{ type: 'embed', isText: true, value: outputText }] : [],
@@ -271,7 +277,7 @@ export function getCloudProjectsToolProgress(shown: Map<string, string>, tool: I
 		const card = createCloudProjectsToolPart(tool, context);
 		return previous === undefined ? [card] : [{ kind: 'progressMessage', id, remove: true, content: new MarkdownString() }, card];
 	}
-	const text = tool.progressMessage ?? tool.name;
+	const text = tool.progressMessage ?? describeCloudProjectsToolName(tool.name);
 	if (previous === text) {
 		return [];
 	}

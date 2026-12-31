@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import { ThemeIcon } from '../../../../../base/common/themables.js';
+import { Codicon } from '../../../../../base/common/codicons.js';
 import { findCloudProjectElements } from './cloudProjectViewUtils.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
@@ -94,7 +96,10 @@ export class CloudProjectInboxView extends Disposable {
 	private _createSelect<T extends string>(parent: HTMLElement, label: string, values: readonly T[], describe: (value: T) => string, get: () => T, set: (value: T) => void): void {
 		const wrapper = dom.append(parent, dom.$('label.cp-select'));
 		dom.append(wrapper, dom.$('span', undefined, label));
-		const select = dom.append(wrapper, dom.$('select')) as HTMLSelectElement;
+		const field = dom.append(wrapper, dom.$('span.cp-select-field'));
+		const select = dom.append(field, dom.$('select')) as HTMLSelectElement;
+		// The arrow shows the field opens a menu; it does not take the pointer.
+		dom.append(field, dom.$('span.cp-select-arrow' + ThemeIcon.asCSSSelector(Codicon.chevronDown)));
 		for (const value of values) {
 			const option = dom.append(select, dom.$('option', { value }, describe(value))) as HTMLOptionElement;
 			option.selected = value === get();

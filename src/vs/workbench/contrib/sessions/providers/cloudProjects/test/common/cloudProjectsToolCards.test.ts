@@ -7,7 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { ICloudProjectMessage, ICloudProjectToolCall } from '../../common/cloudProjects.js';
 import { groupCloudProjectMessagesIntoTurns, neutralizeExternalCloudProjectImages } from '../../common/cloudProjectsChat.js';
-import { createCloudProjectsToolPart } from '../../common/cloudProjectsChatHistory.js';
+import { createCloudProjectsToolPart, describeCloudProjectsToolName } from '../../common/cloudProjectsChatHistory.js';
 import { CloudProjectsRefusalAutonomy } from '../../common/cloudProjectsAutonomy.js';
 import { classifyCloudProjectsTool, parseCloudProjectsRefusal } from '../../common/cloudProjectsToolCards.js';
 
@@ -18,6 +18,15 @@ function tool(name: string, output: string | undefined, extra: Partial<ICloudPro
 suite('Cloud Projects tool cards', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('an unknown tool reads as plain words', () => {
+		const part = createCloudProjectsToolPart(tool('delegate_review', undefined));
+		assert.deepStrictEqual({
+			names: ['delegate_review', 'delegateReview', 'read-file', 'x'].map(describeCloudProjectsToolName),
+			message: part.kind === 'toolInvocationSerialized' && typeof part.pastTenseMessage !== 'string' ? part.pastTenseMessage?.value.replace(/&nbsp;/gu, ' ') : undefined,
+			toolId: part.kind === 'toolInvocationSerialized' ? part.toolId : undefined,
+		}, { names: ['Delegate review', 'Delegate review', 'Read file', 'X'], message: 'Delegate review', toolId: 'delegate_review' });
+	});
 
 	test('each lane of a team card has a Review link and the card has no Apply or Apply all', () => {
 		const part = createCloudProjectsToolPart(tool('factory_kit_propose', JSON.stringify({ kit: 'Web', lanes: [{ name: 'a', title: 'A', proposalId: 'p1' }, { name: 'b', proposalId: 'p2' }] })), { coordinatorSessionId: 'coord' });

@@ -8,7 +8,7 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../ba
 import { ICloudProjectInboxEntry, ICloudProjectSessionSummary, parseCloudProjectInboxEntry } from '../../common/cloudProjectsDataModels.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectInboxNewItemTracker, describeCloudProjectInboxSource, getCloudProjectSnoozePresets, groupCloudProjectInboxItems } from '../../common/cloudProjectsInboxPresentation.js';
-import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../common/cloudProjectsWorkersPresentation.js';
+import { describeCloudProjectWorkerStatus, groupCloudProjectWorkers, isCloudProjectWorkerSectionCollapsed } from '../../common/cloudProjectsWorkersPresentation.js';
 
 function entry(itemId: string, fields: Partial<ICloudProjectInboxEntry> = {}): ICloudProjectInboxEntry {
 	return { itemId, kind: 'question', state: 'open', title: itemId, questions: [], choices: [], requestTextComplete: false, answerable: true, actions: [], ...fields };
@@ -88,7 +88,7 @@ suite('Cloud Projects inbox and workers presentation', () => {
 			['Starting', 'Running', 'Waiting for an Answer', 'Needs Sign-in', 'Completed', 'Failed', 'Stopped', 'Idle', 'novel']);
 	});
 
-	test('workers go to sections; quiet, old or superseded ones go to Ended and Older', () => {
+	test('workers go to sections; quiet, old or superseded ones go to Older', () => {
 		const now = Date.parse('2025-01-20T12:00:00Z');
 		const hoursAgo = (hours: number) => new Date(now - hours * 3600 * 1000).toISOString();
 		const worker = (sessionId: string, status: string, updatedAt: string): ICloudProjectSessionSummary => ({ sessionId, status, updatedAt });
@@ -108,5 +108,20 @@ suite('Cloud Projects inbox and workers presentation', () => {
 			'done=done',
 			'older*=quiet,superseded,stale-fail',
 		]);
+	});
+
+	test('the Older section opens when it is the only one, and the person\'s fold wins', () => {
+		const now = Date.parse('2025-01-20T12:00:00Z');
+		const idle = (id: string): ICloudProjectSessionSummary => ({ sessionId: id, status: 'idle', updatedAt: new Date(now - 5 * 3600 * 1000).toISOString() });
+		const onlyOlder = groupCloudProjectWorkers([idle('a')], now);
+		const withRunning = groupCloudProjectWorkers([idle('a'), { sessionId: 'r', status: 'running', updatedAt: new Date(now).toISOString() }], now);
+		const older = (sections: typeof onlyOlder) => sections.find(section => section.id === 'older')!;
+		assert.deepStrictEqual({
+			only: isCloudProjectWorkerSectionCollapsed(older(onlyOlder), onlyOlder, undefined),
+			others: isCloudProjectWorkerSectionCollapsed(older(withRunning), withRunning, undefined),
+			foldedByUser: isCloudProjectWorkerSectionCollapsed(older(onlyOlder), onlyOlder, true),
+			openedByUser: isCloudProjectWorkerSectionCollapsed(older(withRunning), withRunning, false),
+			label: older(onlyOlder).label,
+		}, { only: false, others: true, foldedByUser: true, openedByUser: false, label: 'Older' });
 	});
 });

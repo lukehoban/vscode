@@ -26,9 +26,9 @@ import { getCloudProjectOpenPullRequests, getCloudProjectsPartialNotice } from '
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
-import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProjectOutputSource, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
+import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProjectOutputAction, describeCloudProjectOutputSource, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
-import { appendIcon, findCloudProjectElements, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
+import { appendIcon, capitalizeFirst, findCloudProjectElements, appendSection, canRetryListStatus, getListStatusMessage, loadingIcon, relativeTime, singleLine } from './cloudProjectViewUtils.js';
 
 /** The overview re-reads on this interval while it is visible. Reads never resume a sandbox. */
 const pollIntervalMs = 30_000;
@@ -263,7 +263,7 @@ export class CloudProjectOverviewView extends Disposable {
 		const when = session ? relativeTime(session.lastActivityAt ?? session.startedAt) : undefined;
 		const details = [repository, step, when].filter((part): part is string => !!part);
 		// A folded row already says its automation and the number of runs.
-		const description = row.runs !== undefined ? [row.detail] : [row.detail, ...details];
+		const description = row.runs !== undefined ? [capitalizeFirst(row.detail)] : [capitalizeFirst(row.detail), ...details];
 
 		const item = dom.append(list, dom.$('li.cloud-project-row'));
 		const content = session ? dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' })) : dom.append(item, dom.$('div'));
@@ -305,7 +305,9 @@ export class CloudProjectOverviewView extends Disposable {
 				const item = dom.append(list, dom.$('li.cloud-project-row'));
 				const text = dom.append(item, dom.$('span.cloud-project-row-text'));
 				dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(pullRequest.label)));
-				const detail = [pullRequest.lastAction ? singleLine(pullRequest.lastAction) : undefined, relativeTime(pullRequest.createdAt)].filter((part): part is string => !!part).join(' · ');
+				// An untitled pull request already reads "Pull request #N", so only the repository is added.
+				const place = pullRequest.repository ? (pullRequest.title && pullRequest.number !== undefined ? `${pullRequest.repository}#${pullRequest.number}` : pullRequest.repository) : undefined;
+				const detail = [place ? singleLine(place) : undefined, pullRequest.lastAction ? singleLine(describeCloudProjectOutputAction(pullRequest.lastAction)) : undefined, relativeTime(pullRequest.createdAt)].filter((part): part is string => !!part).join(' · ');
 				if (detail) {
 					dom.append(text, dom.$('span.cloud-project-row-detail', undefined, detail));
 				}
@@ -338,7 +340,7 @@ export class CloudProjectOverviewView extends Disposable {
 	private _renderOutput(list: HTMLElement, output: ICloudProjectOutput): void {
 		const item = dom.append(list, dom.$('li.cloud-project-row'));
 		const text = dom.append(item, dom.$('span.cloud-project-row-text'));
-		dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(output.text)));
+		dom.append(text, dom.$('span.cloud-project-row-title', undefined, capitalizeFirst(singleLine(output.text))));
 		const detail = [describeCloudProjectOutputSource(output), relativeTime(output.createdAt)].filter((part): part is string => !!part).join(' · ');
 		if (detail) {
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, singleLine(detail)));
@@ -353,7 +355,8 @@ export class CloudProjectOverviewView extends Disposable {
 	}
 
 	private _renderLink(parent: HTMLElement, key: string, label: string, url: string): void {
-		this._button(parent, key, label, () => {
+		// The row already shows the title, so the button names its action and the accessible name carries the title.
+		this._button(parent, key, localize('cloudProjects.overview.openOnGitHub', "Open on GitHub"), () => {
 			// The address was checked when it was read; it is checked again so only GitHub is ever opened.
 			const checked = sanitizeGitHubUrl(url);
 			if (checked) {

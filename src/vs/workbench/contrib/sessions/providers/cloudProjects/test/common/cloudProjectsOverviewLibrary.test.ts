@@ -25,8 +25,10 @@ import {
 	parseCloudProjectState,
 	isSameArtifactVersion,
 	parseCloudProjectDigest,
+	parseCloudProjectOutput,
 	parseCloudProjectOutputsPage,
 } from '../../common/cloudProjectsOverviewTypes.js';
+import { getCloudProjectOpenPullRequests } from '../../common/cloudProjectsNeedsAttention.js';
 import { shouldOpenCloudProjectsTreeElement } from '../../common/cloudProjectsModel.js';
 import { CloudProjectsListStatus } from '../../common/cloudProjectsPagedModel.js';
 import { cloudProjectsPaths } from '../../common/cloudProjectsPaths.js';
@@ -79,7 +81,7 @@ suite('Cloud Projects overview and library', () => {
 				mixed: {
 					items: [
 						{ id: 'a', kind: 'unknown', action: undefined, text: 'One', createdAt: undefined, sessionId: undefined, repositoryId: undefined, repository: undefined, artifact: undefined, automation: undefined, links: [] },
-						{ id: 'b', kind: 'pullRequest', action: undefined, text: 'Pull request #1', createdAt: undefined, sessionId: undefined, repositoryId: undefined, repository: undefined, artifact: undefined, automation: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: 1, repository: undefined }] },
+						{ id: 'b', kind: 'pullRequest', action: undefined, text: 'Pull request #1', createdAt: undefined, sessionId: undefined, repositoryId: undefined, repository: 'octo/r', artifact: undefined, automation: undefined, links: [{ kind: 'pullRequest', url: 'https://github.com/octo/r/pull/1', title: undefined, number: 1, repository: 'octo/r' }] },
 					],
 					nextCursor: 'n',
 					partial: true,
@@ -202,6 +204,14 @@ suite('Cloud Projects overview and library', () => {
 				shouldOpenCloudProjectsTreeElement('project', 'dblclick'),
 				shouldOpenCloudProjectsTreeElement('section', undefined),
 			], [true, false, false, true, true]);
+		});
+
+		test('an open pull request row carries its title, number and repository from the address', () => {
+			const outputs = [parseCloudProjectOutput({ id: 'o1', kind: 'pullRequest', action: 'opened', title: 'Improve navigation', url: 'https://github.com/octo/aster/pull/42', reportedAt: '2025-01-18T10:00:00Z' }), parseCloudProjectOutput({ id: 'o2', kind: 'pullRequest', url: 'https://github.com/octo/aster/pull/43' })].filter((o): o is NonNullable<typeof o> => !!o);
+			assert.deepStrictEqual(getCloudProjectOpenPullRequests(outputs).map(({ label, title, repository, number }) => ({ label, title, repository, number })), [
+				{ label: 'Improve navigation', title: 'Improve navigation', repository: 'octo/aster', number: 42 },
+				{ label: 'Pull request #43', title: undefined, repository: 'octo/aster', number: 43 },
+			]);
 		});
 
 		test('versions compare by etag ignoring quotes and weak markers', () => {
