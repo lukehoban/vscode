@@ -42,6 +42,8 @@ suite('Cloud Projects sessions provider', () => {
 			assert.strictEqual(provider.getSession(getCloudProjectsCoordinatorResource('coordinator-1')), session);
 			assert.strictEqual(provider.getSessions().some(candidate => candidate.resource.path.includes('orchestrator')), false);
 			assert.strictEqual(changes[0], 1);
+			// Named in the Sessions list and title bar without claiming a workspace.
+			assert.deepStrictEqual({ groupLabel: session.groupLabel, workspace: session.workspace.get() }, { groupLabel: 'Cloud Projects', workspace: undefined });
 			// Any other application id is hidden by the Sessions list's default filters.
 			assert.strictEqual(session.application.get().id, 'vscode');
 			// The new-chat composer asks every provider; it must get "no support", not an exception.

@@ -1144,6 +1144,11 @@ export interface ISession {
 	readonly createdAt: Date;
 	/** Workspace this session operates on. */
 	readonly workspace: IObservable<ISessionWorkspace | undefined>;
+	/**
+	 * Localized name to list a session under that never has a {@link workspace}, instead of "Unknown". The title bar then
+	 * shows the session's title. Presentation only: the session still has no workspace. Absent for other sessions.
+	 */
+	readonly groupLabel?: string;
 	/** Whether the session has a usable Git repository. Providers may refine this beyond workspace metadata. */
 	readonly hasGitRepository?: IObservable<boolean>;
 	/**
