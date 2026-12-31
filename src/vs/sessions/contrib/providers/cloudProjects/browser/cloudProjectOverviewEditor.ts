@@ -4,92 +4,83 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/cloudProjectViews.css';
-import * as dom from '../../../../../base/browser/dom.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
-import { MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { localize } from '../../../../../nls.js';
-import { IEditorOptions, IModalEditorOptions, IModalEditorOptionsProvider } from '../../../../../platform/editor/common/editor.js';
-import { SyncDescriptor } from '../../../../../platform/instantiation/common/descriptors.js';
+import { IEditorOptions } from '../../../../../platform/editor/common/editor.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
-import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
-import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../../workbench/browser/editor.js';
-import { EditorPane } from '../../../../../workbench/browser/parts/editor/editorPane.js';
-import { EditorExtensions, EditorInputCapabilities, IEditorOpenContext, IUntypedEditorInput } from '../../../../../workbench/common/editor.js';
-import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
+import { IEditorOpenContext } from '../../../../../workbench/common/editor.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
+import { IWorkbenchLayoutService } from '../../../../../workbench/services/layout/browser/layoutService.js';
+import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectOverviewView } from './cloudProjectOverviewView.js';
+import { CloudProjectPageEditor, CloudProjectPageEditorInput, registerCloudProjectPage } from './cloudProjectPageEditor.js';
 
-/** The Overview of one Cloud Project, shown in a modal editor. */
-export class CloudProjectOverviewEditorInput extends EditorInput implements IModalEditorOptionsProvider {
+/** The Overview of one Cloud Project. */
+export class CloudProjectOverviewEditorInput extends CloudProjectPageEditorInput {
 	static readonly ID = 'sessions.input.cloudProjectOverview';
-	readonly resource = undefined;
-
-	constructor(readonly project: ICloudProject) {
-		super();
-	}
 
 	override get typeId(): string { return CloudProjectOverviewEditorInput.ID; }
-	override get capabilities(): EditorInputCapabilities {
-		return super.capabilities | EditorInputCapabilities.RequiresModal;
-	}
-	override getName(): string { return localize('cloudProjects.overview.editor.name', "Overview"); }
-	override getDescription(): string { return this.project.name; }
+	override get sectionId(): string { return 'cloudProjects.overview'; }
+	protected override get pageName(): string { return localize('cloudProjects.overview.editor.name', "Overview"); }
 	override getIcon() { return Codicon.info; }
-	override matches(other: EditorInput | IUntypedEditorInput): boolean {
-		return super.matches(other) || (other instanceof CloudProjectOverviewEditorInput && other.project.projectId === this.project.projectId);
-	}
-	getModalEditorOptions(): IModalEditorOptions {
-		return { compactHeader: true, canMoveToEditorArea: false };
-	}
 }
 
-export class CloudProjectOverviewEditor extends EditorPane {
+/** Shows a {@link CloudProjectOverviewEditorInput}. */
+export class CloudProjectOverviewEditor extends CloudProjectPageEditor {
 	static readonly ID = 'sessions.editor.cloudProjectOverview';
-	private _container: HTMLElement | undefined;
-	private readonly _view = this._register(new MutableDisposable<CloudProjectOverviewView>());
+
+	private _view: CloudProjectOverviewView | undefined;
+	private _looking = false;
 
 	constructor(
 		group: IEditorGroup,
 		@ITelemetryService telemetryService: ITelemetryService,
 		@IThemeService themeService: IThemeService,
 		@IStorageService storageService: IStorageService,
-		@IInstantiationService private readonly _instantiationService: IInstantiationService,
+		@IInstantiationService instantiationService: IInstantiationService,
+		@IWorkbenchLayoutService private readonly _layoutService: IWorkbenchLayoutService,
+		@ISessionEditorWorkingSetService private readonly _editorWorkingSetService: ISessionEditorWorkingSetService,
 	) {
-		super(CloudProjectOverviewEditor.ID, group, telemetryService, themeService, storageService);
+		super(CloudProjectOverviewEditor.ID, 'cloud-project-view-editor', group, telemetryService, themeService, storageService, instantiationService);
 	}
 
-	protected override createEditor(parent: HTMLElement): void {
-		this._container = dom.append(parent, dom.$('.cloud-project-view-editor'));
-	}
-
-	override async setInput(input: CloudProjectOverviewEditorInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
-		await super.setInput(input, options, context, token);
-		if (token.isCancellationRequested || !this._container) {
-			return;
+	protected override createView(instantiationService: IInstantiationService, container: HTMLElement, project: ICloudProject): CloudProjectOverviewView {
+		this._view = instantiationService.createInstance(CloudProjectOverviewView, container, project);
+		if (this._looking) {
+			this._view.look();
 		}
-		dom.clearNode(this._container);
-		this._view.value = this._instantiationService.createInstance(CloudProjectOverviewView, this._container, input.project);
+		return this._view;
+	}
+
+	override setInput(input: CloudProjectOverviewEditorInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
+		this._looking = !this._isRestoring();
+		return super.setInput(input, options, context, token);
+	}
+
+	/** Called instead of {@link setInput} when the page is opened again while it is already in front. */
+	override setOptions(options: IEditorOptions | undefined): void {
+		super.setOptions(options);
+		if (this.input && !this._isRestoring()) {
+			this._looking = true;
+			this._view?.look();
+		}
 	}
 
 	override clearInput(): void {
-		this._view.clear();
+		this._looking = false;
+		this._view = undefined;
 		super.clearInput();
 	}
 
-	override focus(): void {
-		super.focus();
-		this._view.value?.focus();
+	/** Tabs come back after a reload and when another chat is shown, without the user having opened them. */
+	private _isRestoring(): boolean {
+		return !this._layoutService.isRestored() || this._editorWorkingSetService.restoreState.get().restoring;
 	}
-
-	layout(): void { }
 }
 
-Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane(
-	EditorPaneDescriptor.create(CloudProjectOverviewEditor, CloudProjectOverviewEditor.ID, localize('cloudProjects.overview.editor.name', "Overview")),
-	[new SyncDescriptor(CloudProjectOverviewEditorInput)]
-);
+registerCloudProjectPage(CloudProjectOverviewEditor, CloudProjectOverviewEditor.ID, localize('cloudProjects.overview.editor.name', "Overview"), CloudProjectOverviewEditorInput);

@@ -81,6 +81,11 @@ export class CloudProjectOverviewView extends Disposable {
 		void this._refresh();
 	}
 
+	/** The user opened or selected the page, as opposed to its tab being restored. */
+	look(): void {
+		this._model.look();
+	}
+
 	focus(): void {
 		(findCloudProjectElements(this._root, element => element.tagName === 'BUTTON' || element.tagName === 'A' && element.hasAttribute('href') || element.getAttribute('tabindex') === '0')[0] ?? this._root).focus();
 	}
@@ -267,7 +272,7 @@ export class CloudProjectOverviewView extends Disposable {
 		// A folded row already says its automation and the number of runs.
 		const description = row.runs !== undefined ? [capitalizeFirst(row.detail)] : [capitalizeFirst(row.detail), ...details];
 
-		const item = dom.append(list, dom.$('li.cloud-project-row'));
+		const item = dom.append(list, dom.$('li.cloud-project-row.with-icon'));
 		const content = session ? dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' })) : dom.append(item, dom.$('div'));
 		content.className = 'cloud-project-row-button';
 		content.dataset.key = row.key;
@@ -321,7 +326,7 @@ export class CloudProjectOverviewView extends Disposable {
 				this._renderLink(item, `pr:${pullRequest.url}`, singleLine(pullRequest.label), pullRequest.url);
 			}
 		}
-		dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.openPullRequestsNote', "From this project's outputs. Some may have been merged or closed since.")));
+		dom.append(section, dom.$('.cloud-project-note', undefined, localize('cloudProjects.overview.openPullRequestsNote', "From this project's outputs. Some may have been merged or closed since.")));
 		if (notice) {
 			dom.append(section, dom.$('.cloud-project-empty', { role: 'status' }, notice));
 		}

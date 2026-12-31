@@ -25,6 +25,7 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | --- | --- |
 | Service, section registry, sessions provider | `browser/cloudProjectsService.ts`, `browser/cloudProjectsSessionsProvider.ts`, `browser/cloudProjectsProvider.contribution.ts` |
 | Project tree, create/refresh actions | `cloudProjectsView.ts`, `cloudProjects.contribution.ts` (views folder) |
+| Page tabs beside the coordinator chat | `cloudProjectsPagesService.ts`, `cloudProjectPageEditor.ts` (views folder); `common/cloudProjectsPages.ts` |
 | Overview and Library | `cloudProjectOverview*.ts`, `cloudProjectLibrary*.ts`; `common/cloudProjectsOverview*.ts` |
 | Inbox and Workers | `cloudProjectInbox*.ts`, `cloudProjectWorkers*.ts`; `common/cloudProjectsInboxModel.ts`, `cloudProjectsWorkersModel.ts` |
 | Automations | `cloudProjectAutomation*.ts`; `common/cloudProjectsAutomations*.ts` |
@@ -32,6 +33,16 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | Coordinator chat (own and shared) | `browser/cloudProjectsChat*.ts`, `browser/cloudProjectsSharedChat.contribution.ts`; `common/cloudProjectsChat*.ts` |
 
 Each section registers itself with `ICloudProjectsService.registerSection`; the tree and the open-session requests go through the same service.
+
+## Pages beside the chat
+
+A section opens as a tab in the side pane, and the project's coordinator chat shows next to it. There is one tab per section and project. A worker conversation opens as another tab, so the coordinator stays visible. Both use the same chat session type: `cloudProjectsChatIdentity.ts` names each chat after the agent it talks to, and each open chat publishes its own model and effort pickers.
+
+- Showing a chat follows up its undelivered messages, which can send them again. So opening a section leaves the current chat alone while `ICloudProjectsService.mayOpeningSend` says that could happen, and the page then says so and offers **Open Chat** (`cloudProjectChatNotice.ts`). Nothing is shown while `wouldOpeningSend` is still unknown.
+- The tabs belong to the chat they were opened beside: they come back when that chat is shown again and after a reload. Settings is not restored.
+- Opening or selecting Overview records that the user looked at the project. A tab that is restored does not.
+- The project tree selects the page in front, without taking focus or expanding a collapsed project. Tabs name the project only when pages of more than one project are open; the tooltip always does.
+- The Inbox and Automations views are kept while another tab is in front, so typed text is not lost. They implement `reveal`. Switching to another chat closes the tabs, but what was typed into an Inbox reply or answer and into the automation form stays in memory (`ICloudProjectsDraftsService`, never written to storage) and comes back when the page is shown again. It is dropped when it is sent, saved or cancelled, when the item was answered or changed in the meantime, when the project is no longer listed, and when the window closes. Unsaved project memory and built-in agent instructions in Settings are kept the same way and come back when Settings is opened again, only if the saved text they were based on is unchanged. A tab closed by hand also keeps its draft. Credentials and secrets are never kept, and neither are short fields such as the worker limit, caps and environments.
 
 ## How requests reach the service
 
@@ -58,6 +69,6 @@ The `common` tests have no DOM or Electron dependency, so they also run bundled 
 
 - Desktop only; the web build reports Cloud Projects as unavailable.
 - Views have no DOM tests; only the logic in `common/` is tested.
-- The chat option groups (model and effort) are registered per session type, so with several coordinator chats open they reflect the most recently read one; the selected values are per chat.
 - A session opened from the Inbox has no worker name, so its tab uses the project name.
-- Sample data answers a sent message with a fixed, labelled reply and does not model long-running work.
+- While a worker conversation is empty, the chat input's session target button still reads "Project Coordinator". The shared chat code names it after the session type, which coordinators and workers share.
+- Sample data answers a sent message with a fixed, labelled reply and does not model long-running work or a changed model. Of the sample workers only the running one can be read; the others show that a conversation is unavailable.

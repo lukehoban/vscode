@@ -11,6 +11,7 @@ import { buildCloudProjectAccessibleText, describeCloudProjectQuestionText } fro
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
+import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { getCloudProjectsPartialNotice } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { localize } from '../../../../../nls.js';
@@ -45,7 +46,6 @@ export class CloudProjectInboxView extends Disposable {
 	private readonly _content: HTMLElement;
 	private readonly _tabs: HTMLElement;
 	private readonly _itemStore = this._register(new DisposableStore());
-	private readonly _drafts = new Map<string, IItemDraft>();
 	private readonly _messages = new Map<string, string>();
 	private readonly _busy = new Set<string>();
 	private readonly _snoozeOpen = new Set<string>();
@@ -63,6 +63,7 @@ export class CloudProjectInboxView extends Disposable {
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@IOpenerService private readonly _openerService: IOpenerService,
 		@INotificationService private readonly _notificationService: INotificationService,
+		@ICloudProjectsDraftsService private readonly _drafts: ICloudProjectsDraftsService,
 	) {
 		super();
 		const provider = this._cloudProjectsService.data;
@@ -93,6 +94,11 @@ export class CloudProjectInboxView extends Disposable {
 
 	focus(): void {
 		findCloudProjectElements(this._tabs, element => element.getAttribute('role') === 'tab' && element.getAttribute('aria-selected') === 'true')[0]?.focus();
+	}
+
+	/** Catches up when the tab is shown again; the replies being typed stay. */
+	reveal(): void {
+		void this._refreshIfChanged();
 	}
 
 	private _createSelect<T extends string>(parent: HTMLElement, label: string, values: readonly T[], describe: (value: T) => string, get: () => T, set: (value: T) => void): void {
@@ -240,12 +246,16 @@ export class CloudProjectInboxView extends Disposable {
 	}
 
 	private _getDraft(item: ICloudProjectInboxEntry): IItemDraft {
-		const itemId = item.itemId;
-		let draft = this._drafts.get(itemId);
-		if (!draft) {
-			draft = { inputs: getCloudProjectInboxDefaultInputs(item.questions), freeform: {}, reply: '' };
-			this._drafts.set(itemId, draft);
+		const projectId = this._project.projectId;
+		// The drafts outlive this view, so that they come back when another chat was shown in between. One written for
+		// a request that was since answered or replaced is not brought back.
+		const version = JSON.stringify([item.state === 'resolved', item.requestId, item.questions]);
+		const stored = this._drafts.get<IItemDraft>(projectId, 'inbox', item.itemId);
+		if (stored?.version === version) {
+			return stored.value;
 		}
+		const draft: IItemDraft = { inputs: getCloudProjectInboxDefaultInputs(item.questions), freeform: {}, reply: '' };
+		this._drafts.set(projectId, 'inbox', item.itemId, { version, value: draft });
 		return draft;
 	}
 
@@ -501,14 +511,14 @@ export class CloudProjectInboxView extends Disposable {
 				status(message);
 			} else {
 				const clearing = getCloudProjectInboxDraftClearing(kind);
-				const draft = this._drafts.get(item.itemId);
-				if (draft && clearing.answers) {
+				const draft = this._getDraft(item);
+				if (clearing.answers) {
 					draft.inputs = {};
 					for (const key of Object.keys(draft.freeform)) {
 						delete draft.freeform[key];
 					}
 				}
-				if (draft && clearing.reply) {
+				if (clearing.reply) {
 					draft.reply = '';
 				}
 				status(localize('cloudProjects.inbox.done', "Done."));

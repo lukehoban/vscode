@@ -90,6 +90,8 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly sessionResource: URI;
 	readonly sessionId: string;
 	readonly participant: string;
+	/** The participant of a worker's conversation, when it differs. */
+	readonly workerParticipant?: string;
 	readonly backend: ICloudProjectsChatBackend;
 	readonly outbox: CloudProjectsOutbox;
 	/** Called when the service replaced the coordinator, so the project should be read again for the new one. */
@@ -237,6 +239,10 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private readonly _onDidChangeModels = this._register(new Emitter<void>());
 	/** Fires when a read changed the models on offer, the current model or its settings. */
 	readonly onDidChangeModels: Event<void> = this._onDidChangeModels.event;
+
+	private readonly _onDidChangeIsWorker = this._register(new Emitter<void>());
+	/** Fires when a read showed that this is a worker's conversation, or a coordinator's, contrary to what was assumed before. */
+	readonly onDidChangeIsWorker: Event<void> = this._onDidChangeIsWorker.event;
 
 	get modelSelection(): ICloudProjectModelSelection | undefined { return this._snapshot?.modelSelection; }
 	get modelConfig(): ICloudProjectModelConfig | undefined { return this._snapshot?.modelConfig; }
@@ -424,9 +430,13 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		}
 		this._historyInfo = snapshot.history;
 		const modelsChanged = JSON.stringify([this._snapshot?.modelSelection, this._snapshot?.modelConfig]) !== JSON.stringify([snapshot.modelSelection, snapshot.modelConfig]);
+		const wasWorker = this.isWorker;
 		this._snapshot = snapshot;
 		if (modelsChanged) {
 			this._onDidChangeModels.fire();
+		}
+		if (wasWorker !== this.isWorker) {
+			this._onDidChangeIsWorker.fire();
 		}
 		this._title = snapshot.session.title;
 		this._recent = await this._restoreMessages(snapshot.session.messages);
@@ -488,7 +498,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 
 		const turns = groupCloudProjectMessagesIntoTurns(this._messages(), !!this._snapshot?.session.activeTurnId);
 		const history = createCloudProjectsHistory(turns, {
-			participant: this._options.participant,
+			participant: this.isWorker ? this._options.workerParticipant ?? this._options.participant : this._options.participant,
 			context: { projectName: info?.projectName, coordinatorSessionId: this._options.sessionId },
 			pendingInput: this._snapshot?.pendingInput,
 			pendingPermission: this._snapshot?.pendingPermission,

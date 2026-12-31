@@ -5964,6 +5964,24 @@ suite('Sessions - SessionsList', () => {
 			assert.deepStrictEqual(groups.map(g => g.label), ['Alpha', 'Beta', 'Unknown']);
 		});
 
+		test('sessions without workspace whose provider names their group are grouped under it, by workspace and by repository', () => {
+			const sessions = [
+				createSession('unknown', {}),
+				{ ...createSession('named', {}), groupLabel: 'Projects' },
+				{ ...createSession('named with workspace', { workspaceLabel: 'Zulu' }), groupLabel: 'Projects' },
+			];
+
+			const expected = [
+				{ id: 'workspace:Projects', sessions: ['named'] },
+				{ id: 'workspace:Zulu', sessions: ['named with workspace'] },
+				{ id: 'workspace:Unknown', sessions: ['unknown'] },
+			];
+			assert.deepStrictEqual(
+				[groupByWorkspace(sessions), groupByRepository(sessions)].map(groups => groups.map(({ id, sessions }) => ({ id, sessions: sessions.map(session => session.sessionId) }))),
+				[expected, expected]
+			);
+		});
+
 		test('multiple sessions in same workspace are grouped together', () => {
 			const sessions = [
 				createSession('1', { workspaceLabel: 'Repo-B' }),

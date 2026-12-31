@@ -19,6 +19,7 @@ import { IContextViewService } from '../../../../../platform/contextview/browser
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IEditorOptions } from '../../../../../platform/editor/common/editor.js';
+import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
@@ -27,6 +28,7 @@ import { IThemeService } from '../../../../../platform/theme/common/themeService
 import { EditorPane } from '../../../../../workbench/browser/parts/editor/editorPane.js';
 import { IEditorOpenContext } from '../../../../../workbench/common/editor.js';
 import { CloudProjectConnectorsModel, CloudProjectSystemAgentsModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAgentsConnectors.js';
+import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { getCloudProjectSettingsSignature, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CLOUD_PROJECT_MAX_REPOSITORIES } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
@@ -37,6 +39,7 @@ import { ICloudProjectMemory, ICloudProjectsEnvironments, ICloudProjectsAccountS
 import { IEditorGroup } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
+import { CloudProjectChatNotice } from './cloudProjectChatNotice.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
 import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
 
@@ -71,6 +74,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 
 	static readonly ID = 'sessions.editor.cloudProjectSettings';
 
+	private _host: HTMLElement | undefined;
+	private _chatNotice: CloudProjectChatNotice | undefined;
 	private _root: HTMLElement | undefined;
 	private readonly _inputStore = this._register(new DisposableStore());
 	private readonly _content = this._register(new DisposableStore());
@@ -101,12 +106,26 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		@IEditorService private readonly editorService: IEditorService,
 		@ICloudProjectsService private readonly cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsActionsService private readonly actionsService: ICloudProjectsActionsService,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
+		@ICloudProjectsDraftsService private readonly draftsService: ICloudProjectsDraftsService,
 	) {
 		super(CloudProjectSettingsEditor.ID, group, telemetryService, themeService, storageService);
 	}
 
 	protected override createEditor(parent: HTMLElement): void {
-		this._root = dom.append(parent, dom.$('.cloud-project-settings'));
+		this._host = dom.append(parent, dom.$('.cloud-project-settings-host'));
+		this._chatNotice = this._register(this.instantiationService.createInstance(CloudProjectChatNotice, this._host, () => this.focus()));
+		this._root = dom.append(this._host, dom.$('.cloud-project-settings'));
+		this._root.tabIndex = -1;
+		this._root.setAttribute('role', 'region');
+	}
+
+	override focus(): void {
+		super.focus();
+		// The root outlives every re-render, unlike the controls, so focus isn't lost when the settings finish loading.
+		if (this._root && !dom.isAncestorOfActiveElement(this._root)) {
+			this._root.focus();
+		}
 	}
 
 	override async setInput(input: CloudProjectSettingsEditorInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
@@ -114,6 +133,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		if (token.isCancellationRequested) {
 			return;
 		}
+		this._chatNotice?.setPage(input.target.kind === 'project' ? { input, project: input.target.project } : undefined);
 		this._inputStore.clear();
 		this._status = undefined;
 		this._memoryDraft = undefined;
@@ -149,7 +169,31 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		void this._reload(true);
 	}
 
+	/** The unsaved text kept for the project while this editor was closed, if the saved text it was typed over is unchanged. */
+	private _restoreText(projectId: string | undefined, item: string, baseline: string): string | undefined {
+		const draft = projectId ? this.draftsService.get<string>(projectId, 'settings', item) : undefined;
+		return draft && draft.version === baseline ? draft.value : undefined;
+	}
+
+	/** Keeps or drops the unsaved text so it survives this editor being closed. Only free text for projects is kept, never secrets. */
+	private _keepText(projectId: string | undefined, item: string, baseline: string, text: string | undefined): void {
+		if (!projectId) {
+			return;
+		}
+		if (text === undefined) {
+			this.draftsService.delete(projectId, 'settings', item);
+		} else {
+			this.draftsService.set(projectId, 'settings', item, { version: baseline, value: text });
+		}
+	}
+
+	private _projectId(): string | undefined {
+		const target = this.input instanceof CloudProjectSettingsEditorInput ? this.input.target : undefined;
+		return target?.kind === 'project' && !target.shared ? target.project.projectId : undefined;
+	}
+
 	override clearInput(): void {
+		this._chatNotice?.setPage(undefined);
 		this._inputStore.clear();
 		this._content.clear();
 		this._projectModel = this._accountModel = this._agentsModel = this._connectorsModel = undefined;
@@ -157,8 +201,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 	}
 
 	override layout(dimension: dom.Dimension): void {
-		if (this._root) {
-			this._root.style.height = `${dimension.height}px`;
+		if (this._host) {
+			this._host.style.height = `${dimension.height}px`;
 		}
 	}
 
@@ -190,13 +234,17 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		const title = dom.append(header, dom.$('h1'));
 		const project = this._currentProject();
 		title.textContent = project
+			? localize('cloudProjects.settings.shortTitle', "Settings")
+			: localize('cloudProjects.settings.accountShortTitle', "Account Settings");
+		dom.append(header, dom.$('.project', undefined, project?.name ?? localize('cloudProjects.settings.allProjects', "Cloud Projects")));
+		this._root.setAttribute('aria-label', project
 			? localize('cloudProjects.settings.projectTitle', "{0} Settings", project.name)
-			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings");
+			: localize('cloudProjects.settings.accountTitle', "Cloud Projects Account Settings"));
 		const refresh = this._button(header, localize('cloudProjects.settings.refresh', "Refresh"), async () => {
 			await Promise.all([this._reload(false), this.cloudProjectsService.model.refresh()]);
 			this._status = localize('cloudProjects.settings.refreshed', "Settings refreshed.");
 			this._render();
-		}, { secondary: true, icon: Codicon.refresh });
+		}, { secondary: true });
 		refresh.enabled = !(this._projectModel?.busy || this._accountModel?.busy);
 
 		const status = dom.append(page, dom.$('.status'));
@@ -503,6 +551,8 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			flexibleMaxHeight: 320,
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
+		const projectId = this._projectId();
+		this._memoryDraft ??= this._restoreText(projectId, 'memory', baseline);
 		box.value = this._memoryDraft ?? baseline;
 		const footer = dom.append(section, dom.$('.row'));
 		const counter = dom.append(footer, dom.$('.muted'));
@@ -512,18 +562,23 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			return this._run(model.saveMemory(draft, () => this._confirmClearMemory())).then(outcome => {
 				// Whatever was typed stays unless the service now has it, so an unknown outcome never loses the text.
 				if (outcome === 'succeeded') {
-					this._memoryDraft = undefined;
-					this._render();
+					this._keepText(projectId, 'memory', baseline, undefined);
+					if (this._projectId() === projectId) {
+						this._memoryDraft = undefined;
+						this._render();
+					}
 				}
 			});
 		}, { enabled: false });
 		const revert = this._button(footer, localize('cloudProjects.settings.memory.revert', "Revert"), () => {
 			this._memoryDraft = undefined;
+			this._keepText(projectId, 'memory', baseline, undefined);
 			this._render();
 		}, { secondary: true, enabled: false });
 		const update = () => {
 			const draft = box.value;
 			this._memoryDraft = draft === baseline ? undefined : draft;
+			this._keepText(projectId, 'memory', baseline, this._memoryDraft);
 			const message = model.validateMemory(draft);
 			counter.textContent = localize('cloudProjects.settings.memory.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft).toLocaleString(), model.getMemoryMaxBytes().toLocaleString());
 			error.setAttribute('role', 'alert');
@@ -557,6 +612,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			dom.append(section, dom.$('p.muted')).textContent = localize('cloudProjects.settings.agents.none', "No built-in agents are available.");
 		}
 		const editable = model.editable && !model.busy;
+		const projectId = this._projectId();
 		for (const agent of state.data.agents) {
 			const agentName = agent.name ?? agent.role;
 			const card = dom.append(section, dom.$('.section'));
@@ -588,6 +644,10 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				flexibleMaxHeight: 240,
 				inputBoxStyles: defaultInputBoxStyles,
 			}));
+			const restored = this._agentDrafts.has(agent.role) ? undefined : this._restoreText(projectId, `agent:${agent.role}`, baseline);
+			if (restored !== undefined) {
+				this._agentDrafts.set(agent.role, restored);
+			}
 			box.value = this._agentDrafts.get(agent.role) ?? baseline;
 			const footer = dom.append(card, dom.$('.row'));
 			const counter = dom.append(footer, dom.$('.muted'));
@@ -595,8 +655,11 @@ export class CloudProjectSettingsEditor extends EditorPane {
 			const save = this._button(footer, localize('cloudProjects.settings.agents.save', "Save Instructions"), async () => {
 				const outcome = await this._runAgent(model.savePrompt(agent.role, box.value));
 				if (outcome === 'succeeded') {
-					this._agentDrafts.delete(agent.role);
-					this._render();
+					this._keepText(projectId, `agent:${agent.role}`, baseline, undefined);
+					if (this._projectId() === projectId) {
+						this._agentDrafts.delete(agent.role);
+						this._render();
+					}
 				}
 			}, { enabled: false });
 			this._button(footer, localize('cloudProjects.settings.agents.restore', "Restore Default"), async () => {
@@ -607,7 +670,10 @@ export class CloudProjectSettingsEditor extends EditorPane {
 					primaryButton: localize({ key: 'cloudProjects.settings.agents.restore.confirm', comment: ['&& denotes a mnemonic'] }, "&&Restore"),
 				});
 				if (confirmed) {
-					this._agentDrafts.delete(agent.role);
+					if (this._projectId() === projectId) {
+						this._agentDrafts.delete(agent.role);
+					}
+					this._keepText(projectId, `agent:${agent.role}`, baseline, undefined);
 					await this._runAgent(model.restoreDefault(agent.role));
 				}
 			}, { secondary: true, enabled: editable && agent.customized !== false });
@@ -618,6 +684,7 @@ export class CloudProjectSettingsEditor extends EditorPane {
 				} else {
 					this._agentDrafts.set(agent.role, draft);
 				}
+				this._keepText(projectId, `agent:${agent.role}`, baseline, draft === baseline ? undefined : draft);
 				const message = model.validatePrompt(draft);
 				counter.textContent = localize('cloudProjects.settings.agents.count', "{0} of {1} bytes", getCloudProjectsUtf8ByteLength(draft).toLocaleString(), model.maxPromptBytes.toLocaleString());
 				error.setAttribute('role', 'alert');
@@ -910,10 +977,9 @@ export class CloudProjectSettingsEditor extends EditorPane {
 		dom.append(notice, dom.$('span')).textContent = text;
 	}
 
-	private _button(parent: HTMLElement, label: string, run: () => unknown, options: { readonly secondary?: boolean; readonly enabled?: boolean; readonly icon?: ThemeIcon } = {}): Button {
-		const button = this._content.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary, supportIcons: !!options.icon }));
-		// The icon is a separate element inside the label, so the label text keeps the UI font.
-		button.label = options.icon ? `$(${options.icon.id}) ${label}` : label;
+	private _button(parent: HTMLElement, label: string, run: () => unknown, options: { readonly secondary?: boolean; readonly enabled?: boolean } = {}): Button {
+		const button = this._content.add(new Button(parent, { ...defaultButtonStyles, secondary: options.secondary }));
+		button.label = label;
 		button.enabled = options.enabled ?? true;
 		this._content.add(button.onDidClick(() => void run()));
 		return button;

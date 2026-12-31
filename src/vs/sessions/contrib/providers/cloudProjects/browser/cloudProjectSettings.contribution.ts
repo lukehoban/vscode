@@ -19,6 +19,7 @@ import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectSettingsEditor } from './cloudProjectSettingsEditor.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { CLOUD_PROJECTS_VIEW_ID } from './cloudProjectsView.js';
 
 Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane(
@@ -33,7 +34,7 @@ class CloudProjectSettingsContribution extends Disposable {
 
 	constructor(
 		@ICloudProjectsService cloudProjectsService: ICloudProjectsService,
-		@IEditorService editorService: IEditorService,
+		@ICloudProjectsPagesService pagesService: ICloudProjectsPagesService,
 	) {
 		super();
 		this._register(cloudProjectsService.registerSection({
@@ -44,7 +45,7 @@ class CloudProjectSettingsContribution extends Disposable {
 			open: project => {
 				const state = cloudProjectsService.model.state;
 				const shared = state.kind === 'ready' && state.shared.some(candidate => candidate.projectId === project.projectId);
-				void editorService.openEditor(new CloudProjectSettingsEditorInput({ kind: 'project', project, shared }), { pinned: true });
+				void pagesService.openPage(project, new CloudProjectSettingsEditorInput({ kind: 'project', project, shared }));
 			},
 		}));
 	}

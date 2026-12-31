@@ -5,6 +5,8 @@
 
 import './media/cloudProjects.css';
 import * as dom from '../../../../../base/browser/dom.js';
+import { RunOnceScheduler } from '../../../../../base/common/async.js';
+import { Event } from '../../../../../base/common/event.js';
 import { IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
 import { IAsyncDataSource, ITreeContextMenuEvent, ITreeNode, ITreeRenderer } from '../../../../../base/browser/ui/tree/tree.js';
 import { IAction, toAction, Separator } from '../../../../../base/common/actions.js';
@@ -33,6 +35,11 @@ import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerS
 import { CloudProjectRowActionId, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { describeCloudProjectWorkerStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition, describeCloudProjectsRefusal, shouldOpenCloudProjectsTreeElement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
+import { getCloudProjectsTreeSelection, ICloudProjectPage } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPages.js';
+import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
+import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
+import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
+import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 
 export const CLOUD_PROJECTS_VIEW_ID = 'sessions.cloudProjects.view';
@@ -294,6 +301,10 @@ class CloudProjectsDataSource implements IAsyncDataSource<Root, CloudProjectsTre
 	}
 }
 
+function getPage(editor: EditorInput | undefined): ICloudProjectPage | undefined {
+	return editor instanceof CloudProjectPageEditorInput || editor instanceof CloudProjectSettingsEditorInput ? editor : undefined;
+}
+
 /** Lists the user's projects, the projects shared with them, and for each project its inbox and worker sessions. */
 export class CloudProjectsViewPane extends ViewPane {
 
@@ -301,6 +312,8 @@ export class CloudProjectsViewPane extends ViewPane {
 	private readonly _poll = this._register(new MutableDisposable());
 	private readonly _backdropGuard = this._register(new MutableDisposable());
 	private _loaded = false;
+	/** Whether the row of the page in front was selected; a later selection by the user is then kept. */
+	private _activePageRevealed = false;
 
 	constructor(
 		options: IViewPaneOptions,
@@ -315,6 +328,7 @@ export class CloudProjectsViewPane extends ViewPane {
 		@IHoverService hoverService: IHoverService,
 		@ICloudProjectsService private readonly cloudProjectsService: ICloudProjectsService,
 		@ICloudProjectsActionsService private readonly actionsService: ICloudProjectsActionsService,
+		@IEditorService private readonly editorService: IEditorService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 	}
@@ -344,6 +358,13 @@ export class CloudProjectsViewPane extends ViewPane {
 		this._register(tree.onDidOpen(e => e.element && shouldOpenCloudProjectsTreeElement(e.element.type, e.browserEvent?.type) && this._open(e.element)));
 		this._register(tree.onContextMenu(e => this._showContextMenu(e)));
 		void tree.setInput(ROOT);
+		// Rows come and go as projects load, expand and collapse, so the row of the page may only show up later.
+		const followRows = this._register(new RunOnceScheduler(() => this._revealActivePage(true), 0));
+		this._register(Event.any<unknown>(tree.onDidChangeModel, tree.onDidChangeCollapseState)(() => followRows.schedule()));
+		this._register(this.editorService.onDidActiveEditorChange(() => {
+			this._activePageRevealed = false;
+			this._revealActivePage(false);
+		}));
 		this._register(this.cloudProjectsService.model.onDidChange(() => void this._update()));
 		this._register(this.cloudProjectsService.onDidChangeSections(() => void this._update()));
 		this._register(this.actionsService.onDidChangePins(() => void this._update()));
@@ -368,6 +389,49 @@ export class CloudProjectsViewPane extends ViewPane {
 	private async _update(): Promise<void> {
 		await this._tree?.updateChildren(undefined, true);
 		this._tree?.layout();
+	}
+
+	/** Selects the row of the page in front. It only uses rows that are visible: nothing expands, opens or takes focus. */
+	private _revealActivePage(rowsChanged: boolean): void {
+		const tree = this._tree;
+		if (!tree) {
+			return;
+		}
+		const elements: CloudProjectsTreeElement[] = [];
+		const collect = (node: ITreeNode<Root | CloudProjectsTreeElement, FuzzyScore>) => {
+			for (const child of node.collapsed ? [] : node.children) {
+				if (child.visible && child.element !== ROOT) {
+					elements.push(child.element);
+					collect(child);
+				}
+			}
+		};
+		collect(tree.getNode());
+		const rows = elements.map(element => ({
+			id: element.id,
+			projectId: element.type === 'group' || element.type === 'message' ? undefined : element.project.projectId,
+			sectionId: element.type === 'inbox' ? CLOUD_PROJECTS_INBOX_SECTION_ID : element.type === 'section' ? element.sectionId : undefined,
+			isProject: element.type === 'project',
+		}));
+		const { selection, found } = getCloudProjectsTreeSelection(rows, tree.getSelection()[0]?.id, getPage(this.editorService.activeEditor), rowsChanged);
+		if (found && this._activePageRevealed) {
+			return;
+		}
+		this._activePageRevealed = found;
+		if (!selection) {
+			return;
+		}
+		const selected = elements.filter(element => selection.includes(element.id));
+		tree.setSelection(selected);
+		if (selected.length) {
+			// Keyboard navigation goes on from here, unless it is in use right now.
+			if (!tree.isDOMFocused()) {
+				tree.setFocus(selected);
+			}
+			if (tree.getRelativeTop(selected[0]) === null) {
+				tree.reveal(selected[0]);
+			}
+		}
 	}
 
 	protected override layoutBody(height: number, width: number): void {

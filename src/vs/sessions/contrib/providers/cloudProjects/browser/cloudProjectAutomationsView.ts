@@ -37,7 +37,8 @@ import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sess
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
-import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
+import { CloudProjectAutomationForm, ICloudProjectAutomationFormDraft } from './cloudProjectAutomationForm.js';
+import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 import { findCloudProjectElements, relativeTime } from './cloudProjectViewUtils.js';
 import { buildCloudProjectAccessibleText, describeCloudProjectProposalChangesText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
@@ -147,6 +148,7 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _expandedRuns = new Set<string>();
 	private _currentUserId: string | undefined;
 	private _editing: { readonly automation: ICloudProjectAutomation | undefined } | undefined;
+	private _draftHandled = false;
 
 	constructor(
 		container: HTMLElement,
@@ -159,6 +161,7 @@ export class CloudProjectAutomationsView extends Disposable {
 		@IContextMenuService private readonly _contextMenuService: IContextMenuService,
 		@IDefaultAccountService private readonly _defaultAccountService: IDefaultAccountService,
 		@IQuickInputService private readonly _quickInputService: IQuickInputService,
+		@ICloudProjectsDraftsService private readonly _drafts: ICloudProjectsDraftsService,
 	) {
 		super();
 
@@ -197,10 +200,14 @@ export class CloudProjectAutomationsView extends Disposable {
 		this._formContainer = dom.append(root, dom.$('.automations-form-container'));
 		this._formContainer.style.display = 'none';
 
-		this._register(this._model.onDidChange(() => this._render()));
+		this._register(this._model.onDidChange(() => {
+			this._render();
+			this._restoreDraft();
+		}));
 		this._register(this._cloudProjectsService.model.onDidChange(() => this._render()));
 		this._render();
 		void this._model.refresh({ showLoading: true });
+		this._restoreDraft();
 		void this._defaultAccountService.getDefaultAccount().then(account => {
 			if (!this._store.isDisposed && account?.accountId !== this._currentUserId) {
 				this._currentUserId = account?.accountId;
@@ -217,6 +224,13 @@ export class CloudProjectAutomationsView extends Disposable {
 		}
 	}
 
+	/** Catches up when the tab is shown again; the form being filled in stays. */
+	reveal(): void {
+		if (!this._form.value) {
+			void this._model.refresh();
+		}
+	}
+
 	/** Whether the service allows this account to change the project. Reading stays available either way. */
 	private get _readOnly(): boolean {
 		return !this._cloudProjectsService.model.writable;
@@ -230,7 +244,47 @@ export class CloudProjectAutomationsView extends Disposable {
 		return this._project;
 	}
 
-	private async _openForm(automation: ICloudProjectAutomation | undefined): Promise<void> {
+	override dispose(): void {
+		// The form is kept in memory for when this page is shown again, for example after another chat was shown. Credentials never are.
+		const form = this._form.value;
+		if (form && !this._store.isDisposed) {
+			const automation = this._editing?.automation;
+			const draft: ICloudProjectAutomationFormDraft = form.getDraft();
+			this._drafts.set(this._project.projectId, 'automationForm', 'form', { version: automation?.revisionId ?? 'new', value: { automationKey: automation && getAutomationKey(automation), draft } });
+		}
+		super.dispose();
+	}
+
+	/** Opens the form that was being filled in when this page was last closed, unless what it edits was changed or removed since. */
+	private _restoreDraft(): void {
+		if (this._draftHandled) {
+			return;
+		}
+		const stored = this._drafts.get<{ readonly automationKey: string | undefined; readonly draft: ICloudProjectAutomationFormDraft }>(this._project.projectId, 'automationForm', 'form');
+		if (!stored) {
+			this._draftHandled = true;
+			return;
+		}
+		const key = stored.value.automationKey;
+		if (key === undefined) {
+			this._draftHandled = true;
+			void this._openForm(undefined, stored.value.draft, false);
+			return;
+		}
+		const state = this._model.state;
+		if (state.kind !== 'ready') {
+			return;
+		}
+		this._draftHandled = true;
+		const automation = state.automations.find(candidate => getAutomationKey(candidate) === key);
+		if (automation && automation.revisionId === stored.version) {
+			void this._openForm(automation, stored.value.draft, false);
+		} else {
+			this._drafts.delete(this._project.projectId, 'automationForm', 'form');
+		}
+	}
+
+	private async _openForm(automation: ICloudProjectAutomation | undefined, draft?: ICloudProjectAutomationFormDraft, focus = true): Promise<void> {
 		if (this._readOnly || !this._model.canAuthor) {
 			return;
 		}
@@ -266,8 +320,10 @@ export class CloudProjectAutomationsView extends Disposable {
 			getModels: () => this._model.listModels(),
 			getTriggerCatalog: () => this._model.getTriggerCatalog(),
 			cancel: () => this._closeForm(),
-		});
-		this._form.value.focus();
+		}, draft);
+		if (focus) {
+			this._form.value.focus();
+		}
 		this._render();
 	}
 
@@ -368,6 +424,9 @@ export class CloudProjectAutomationsView extends Disposable {
 	}
 
 	private _closeForm(): void {
+		if (this._form.value) {
+			this._drafts.delete(this._project.projectId, 'automationForm', 'form');
+		}
 		this._editing = undefined;
 		this._form.clear();
 		this._credentialsPanel.clear();
@@ -493,7 +552,10 @@ export class CloudProjectAutomationsView extends Disposable {
 			if (proposal.gate) {
 				dom.append(line, dom.$('span.automation-badge', undefined, describeGate(proposal.gate.outcome ?? proposal.gate.state)));
 			}
-			const actions = dom.append(line, dom.$('.automation-actions'));
+			if (proposal.reason) {
+				dom.append(item, dom.$('.automation-note', undefined, proposal.reason));
+			}
+			const actions = dom.append(item, dom.$('.automation-actions'));
 			const busy = this._model.isBusy(proposal.proposalId);
 			const expanded = this._expandedChanges.has(proposal.proposalId);
 			this._button(actions, expanded ? localize('cloudProjects.automations.proposal.hideChanges', "Hide Changes") : localize('cloudProjects.automations.proposal.viewChanges', "View Changes"), `changes:${proposal.proposalId}`, () => {
@@ -509,9 +571,6 @@ export class CloudProjectAutomationsView extends Disposable {
 				this._button(actions, localize('cloudProjects.automations.proposal.openRepository', "Open on GitHub"), `open:${proposal.proposalId}`, () => void this._openerService.open(`https://github.com/${repository.fullName.split('/').map(encodeURIComponent).join('/')}`));
 			}
 			this._button(actions, localize('cloudProjects.automations.proposal.dismiss', "Dismiss"), `dismiss:${proposal.proposalId}`, () => void this._dismiss(proposal), { disabled: busy || this._readOnly });
-			if (proposal.reason) {
-				dom.append(item, dom.$('.automation-note', undefined, proposal.reason));
-			}
 			if (expanded) {
 				this._renderChanges(item, this._model.getProposalDetail(proposal));
 			}

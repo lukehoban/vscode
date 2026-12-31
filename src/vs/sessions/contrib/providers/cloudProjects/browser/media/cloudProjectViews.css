@@ -18,7 +18,7 @@
 .cloud-project-view .cloud-project-header {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 8px;
 	flex-wrap: wrap;
 }
 
@@ -34,8 +34,17 @@
 	color: var(--vscode-descriptionForeground);
 }
 
-.cloud-project-view .cloud-project-header-actions {
-	margin-left: auto;
+/* Takes the free space, so a long name is shortened before the buttons wrap, and wrapped buttons start at the left. */
+.cloud-project-view .cloud-project-header > .cloud-project-subtitle {
+	flex: 1 1 0;
+	min-width: 48px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cloud-project-view .cloud-project-list + .cloud-project-note {
+	margin-top: 8px;
 }
 
 .cloud-project-view .cloud-project-section h2 {
@@ -80,13 +89,15 @@
 }
 
 .cloud-project-view .cloud-project-button {
+	font-size: 12px;
+	border-radius: var(--vscode-cornerRadius-small);
 	padding: 3px 10px;
 	box-sizing: border-box;
 	height: 26px;
 	line-height: 18px;
 	color: var(--vscode-button-secondaryForeground);
 	background: var(--vscode-button-secondaryBackground);
-	border: 1px solid var(--vscode-button-border, transparent);
+	border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-button-border, transparent));
 	align-self: flex-start;
 }
 
@@ -109,13 +120,17 @@
 	gap: 8px;
 }
 
-.cloud-project-view .cloud-project-summary-line .cloud-project-link-button {
-	padding-left: 0;
-}
-
 .cloud-project-view .cloud-project-link-button {
 	line-height: inherit;
 	white-space: nowrap;
+}
+
+/* The only content of its line, so it wraps in a narrow page rather than being cut off. */
+.cloud-project-view .cloud-project-summary-line .cloud-project-link-button {
+	min-width: 0;
+	padding-left: 0;
+	text-align: left;
+	white-space: normal;
 }
 
 /* A row without a button (an output) takes the same box, so its text and links line up with the rows of the Activity. */
@@ -165,6 +180,11 @@
 .cloud-project-view [tabindex]:focus-visible {
 	outline: 1px solid var(--vscode-focusBorder);
 	outline-offset: -1px;
+}
+
+/* Outside the border, so that focus is told apart from it. */
+.cloud-project-view .cloud-project-button:focus-visible {
+	outline-offset: 1px;
 }
 
 .cloud-project-view .cloud-project-search {

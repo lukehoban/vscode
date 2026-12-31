@@ -19,6 +19,7 @@ import {
 	describeCloudProjectArtifactNotSaved,
 	CloudProjectArtifactPresentation,
 	createCloudProjectArtifactContent,
+	getCloudProjectCountLines,
 	ICloudProjectOutput,
 	parseCloudProjectArtifactPage,
 	parseCloudProjectCapacity,
@@ -179,6 +180,12 @@ suite('Cloud Projects overview and library', () => {
 			const { items } = await mock.listOutputs('p');
 			const files = await mock.listArtifacts('p');
 			assert.deepStrictEqual({ repositories: items.map(item => item.repositoryId), reporters: files.items.map(file => file.sessionId) }, { repositories: ['981234', '981234', '981234', '981235'], reporters: ['session-review', undefined, undefined, undefined] });
+		});
+
+		test('the sample counts cover the outputs the sample lists', async () => {
+			const mock = new CloudProjectOverviewMock();
+			const [{ items }, counts] = await Promise.all([mock.listOutputs('p'), mock.getOutputCounts()]);
+			assert.deepStrictEqual({ total: counts.total, lines: getCloudProjectCountLines(counts).length }, { total: items.length, lines: items.length });
 		});
 
 		test('the digest fingerprint ignores the window and observation time', () => {
@@ -372,17 +379,26 @@ suite('Cloud Projects overview and library', () => {
 			assert.strictEqual(changes, 0);
 		});
 
-		test('opening the overview marks it as looked at once it is shown', async () => {
+		test('the overview is marked as looked at only when the user opened it, once it was read', async () => {
 			const looked: string[] = [];
 			const model = store.add(new CloudProjectsOverviewModel(provider({ async markLooked(projectId) { looked.push(projectId); } }), project()));
 			await model.refresh();
-			assert.deepStrictEqual(looked, ['project-1']);
+			const restored = [...looked];
+			model.look();
+			const selected = [...looked];
+			const opened = store.add(new CloudProjectsOverviewModel(provider({ async markLooked(projectId) { looked.push(projectId); } }), project()));
+			opened.look();
+			const beforeRead = looked.length;
+			await opened.refresh();
+			assert.deepStrictEqual({ restored, selected, beforeRead, afterRead: looked.length }, { restored: [], selected: ['project-1'], beforeRead: 1, afterRead: 2 });
 		});
 
 		test('looking is sent once per open, even when the list is refreshed or retried, and a failure is silent', async () => {
 			let looked = 0;
 			const model = store.add(new CloudProjectsOverviewModel(provider({ async markLooked() { looked++; throw new Error('boom'); } }), project()));
+			model.look();
 			await model.refresh();
+			model.look();
 			await model.refresh();
 			await model.retryAutomations();
 			assert.deepStrictEqual({ looked, status: model.status }, { looked: 1, status: CloudProjectsListStatus.Ready });

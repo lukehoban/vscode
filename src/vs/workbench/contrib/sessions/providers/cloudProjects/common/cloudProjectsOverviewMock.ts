@@ -84,7 +84,8 @@ export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 	}
 
 	async getOutputCounts(): Promise<ICloudProjectOutputCounts> {
-		return { total: 2, byKindAction: [{ kind: 'pullRequest', action: 'opened', outputs: 1 }], buckets: [], partial: false };
+		// Counted from the sample outputs, which are all recent, so the numbers agree with the list.
+		return { total: this._outputs.length, byKindAction: this._outputs.map(({ kind, action }) => ({ kind, action: action ?? 'unknown', outputs: 1 })), buckets: [], partial: false };
 	}
 
 	async listOutputs(_projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectOutputsPage> {

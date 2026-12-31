@@ -21,7 +21,7 @@
 .cloud-project-workers .cp-header {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 8px;
 	flex-wrap: wrap;
 }
 
@@ -39,9 +39,18 @@
 	color: var(--vscode-descriptionForeground);
 }
 
+/* Takes the free space, so a long name is shortened before the buttons wrap, and wrapped buttons start at the left. */
+.cloud-project-inbox .cp-header > .cp-project,
+.cloud-project-workers .cp-header > .cp-project {
+	flex: 1 1 0;
+	min-width: 48px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .cloud-project-inbox .cp-header-actions,
 .cloud-project-workers .cp-header-actions {
-	margin-left: auto;
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -89,7 +98,6 @@
 
 .cloud-project-inbox .cp-header-actions {
 	flex-wrap: wrap;
-	justify-content: flex-end;
 }
 
 .cloud-project-inbox input[type="radio"],

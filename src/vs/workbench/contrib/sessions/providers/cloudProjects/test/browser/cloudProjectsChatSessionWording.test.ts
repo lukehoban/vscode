@@ -62,6 +62,34 @@ suite('Cloud Projects chat wording', () => {
 		});
 	});
 
+	test('a conversation first taken for a coordinator is named a worker once it is read', async () => {
+		let hasSnapshot = false;
+		const backend = new class extends CloudProjectsMockChatBackend {
+			override async getSnapshot(sessionId: string): Promise<ICloudProjectChatSnapshot | undefined> {
+				return hasSnapshot ? { session: { sessionId, status: 'idle', parentSessionId: 'coordinator-a', messages: [{ id: 'message-a', role: 'assistant', text: 'Done.', tools: [], parts: [{ kind: 'text', text: 'Done.' }], images: [] }] }, history: {} } : undefined;
+			}
+		};
+		const session = store.add(new CloudProjectsCoordinatorChatSession({
+			sessionResource: URI.parse('cloud-projects:/session-a'),
+			sessionId: 'session-a',
+			participant: 'coordinator',
+			workerParticipant: 'worker',
+			backend,
+			outbox: store.add(new CloudProjectsOutbox(backend, { load: () => [], save: () => { } })),
+			pickRecovery: async () => undefined,
+			logService: new NullLogService(),
+		}));
+		const changes: boolean[] = [];
+		store.add(session.onDidChangeIsWorker(() => changes.push(session.isWorker)));
+		await session.load();
+		const before = session.isWorker;
+		hasSnapshot = true;
+		await session.refresh();
+		await session.refresh();
+
+		assert.deepStrictEqual({ before, changes, participants: [...new Set(session.history.map(item => item.participant))] }, { before: false, changes: [true], participants: ['worker'] });
+	});
+
 	test('send failures name the worker or the coordinator', () => {
 		const kinds = [{ kind: 'turnActive' }, { kind: 'sessionNotReady' }, { kind: 'sessionStopped' }] as const;
 		assert.deepStrictEqual({

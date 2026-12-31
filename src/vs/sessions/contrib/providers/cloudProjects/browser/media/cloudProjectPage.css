@@ -1,0 +1,61 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-page-editor {
+	height: 100%;
+	overflow: auto;
+	container: cloud-project-page / inline-size;
+	outline: none;
+}
+
+/* Pages share the window with the coordinator chat, so they have to fit a side pane of about 400px. */
+@container cloud-project-page (max-width: 600px) {
+	.cloud-project-page .cloud-project-view,
+	.cloud-project-page .cloud-project-inbox,
+	.cloud-project-page .cloud-project-workers,
+	.cloud-project-page .cloud-project-automations {
+		padding: 12px 16px;
+	}
+
+	/* The links of a row go under its text instead of squeezing it. */
+	.cloud-project-page .cloud-project-view .cloud-project-row {
+		gap: 0 8px;
+	}
+
+	.cloud-project-page .cloud-project-view .cloud-project-row > .cloud-project-row-text,
+	.cloud-project-page .cloud-project-view .cloud-project-row-button {
+		flex: 1 1 100%;
+	}
+
+	.cloud-project-page .cloud-project-view .cloud-project-row > .cloud-project-link-button {
+		margin-left: 5px;
+		text-align: left;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	/* Lines up with the text after the icon. */
+	.cloud-project-page .cloud-project-view .cloud-project-row.with-icon > .cloud-project-link-button {
+		margin-left: 29px;
+	}
+
+	.cloud-project-page .cp-header-actions,
+	.cloud-project-page .automations-header-actions {
+		flex-wrap: wrap;
+	}
+
+	.cloud-project-page .cp-item-head {
+		flex-wrap: wrap;
+	}
+
+	.cloud-project-page .cp-reply .cp-input {
+		min-width: 0;
+	}
+
+	.cloud-project-page .cloud-project-automation-form .schedule-line,
+	.cloud-project-page .cloud-project-automation-form .form-actions {
+		flex-wrap: wrap;
+	}
+}

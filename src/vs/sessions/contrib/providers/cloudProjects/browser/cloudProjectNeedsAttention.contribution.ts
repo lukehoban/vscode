@@ -14,8 +14,8 @@ import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { buildCloudProjectsNeedsAttention } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
-import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { singleLine } from './cloudProjectInboxWorkersUtils.js';
 import { CloudProjectsNeedsAttentionOpenContext, setCloudProjectsNeedsAttentionReturnFocus } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
 
@@ -41,7 +41,7 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 	private async _show(accessor: ServicesAccessor): Promise<void> {
 		const service = accessor.get(ICloudProjectsService);
 		const quickInput = accessor.get(IQuickInputService);
-		const editorService = accessor.get(IEditorService);
+		const pagesService = accessor.get(ICloudProjectsPagesService);
 		// Set only while a list is showing, so its help answers there and nowhere else.
 		const accessibilityService = accessor.get(IAccessibilityService);
 		const open = CloudProjectsNeedsAttentionOpenContext.bindTo(accessor.get(IContextKeyService));
@@ -86,7 +86,7 @@ registerAction2(class ShowCloudProjectsNeedsAttentionAction extends Action2 {
 			: picks.length ? localize('cloudProjects.needsAttention.select', "Select a project to open its Inbox") : localize('cloudProjects.needsAttention.none', "Nothing is waiting for you in any project.");
 		const picked = await pick(picks, placeHolder);
 		if (picked) {
-			await editorService.openEditor(new CloudProjectInboxEditorInput(picked.project), { pinned: true });
+			await pagesService.openPage(picked.project, new CloudProjectInboxEditorInput(picked.project));
 		}
 	}
 });
