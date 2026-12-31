@@ -58,6 +58,7 @@ import {
 	isCloudProjectsPermissionConfirmationData,
 	isCloudProjectsQuestionConfirmationData,
 } from '../common/cloudProjectsChatHistory.js';
+import type { ICloudProjectsTabVisibility } from './cloudProjectsChatTabVisibility.js';
 import { CloudProjectsMessageRestorer, getCloudProjectsPollDelay } from '../common/cloudProjectsChatPolling.js';
 import { CloudProjectsNeedsYou } from '../common/cloudProjectsNeedsYou.js';
 import { CloudProjectsOutbox, ICloudProjectsOutboxEntry } from '../common/cloudProjectsOutbox.js';
@@ -114,7 +115,7 @@ export interface ICloudProjectsChatSessionOptions {
 	/** How often to read while a turn runs and while idle; a conversation with its own cadence sets both. */
 	readonly pollIntervalsMs?: { readonly active: number; readonly idle: number };
 	/** Whether this conversation's tab is showing. Without it the conversation counts as visible. */
-	readonly tabVisibility?: { isVisible(): boolean; readonly onDidChange: Event<void> };
+	readonly tabVisibility?: ICloudProjectsTabVisibility;
 }
 
 function describeImageProblem(problem: CloudProjectsImageProblem): string {
@@ -259,7 +260,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private _autoLoadedPages = 0;
 	private _predecessor: string | undefined;
 	private readonly _visitedPredecessors = new Set<string>();
-	private readonly _restorer = new CloudProjectsMessageRestorer(message => this._options.backend.restoreMessage(this._options.sessionId, message));
+	private readonly _restorer = new CloudProjectsMessageRestorer(message => this._options.backend.restoreMessage(this._options.sessionId, message), Date.now, error => this._options.logService.warn(`[CloudProjects] Could not restore a shortened message of ${this._options.sessionId}`, error));
 	private _streamingSends = 0;
 	private _refreshing: Promise<void> | undefined;
 	private _isDisposed = false;
@@ -290,8 +291,11 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			}
 		}));
 		if (this._options.tabVisibility) {
+			this._register(this._options.tabVisibility);
 			this._register(this._options.tabVisibility.onDidChange(() => {
 				if (this._isTabVisible()) {
+					// A slow timer of a hidden chat must not hold up the normal cadence.
+					this._poller.cancel();
 					void this._refresh();
 				} else if (!this._isWorking()) {
 					this._poller.cancel();

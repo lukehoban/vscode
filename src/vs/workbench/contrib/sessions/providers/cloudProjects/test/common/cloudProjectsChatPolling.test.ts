@@ -85,4 +85,17 @@ suite('Cloud Projects chat polling', () => {
 		const first = await shared.read().then(() => 'ok', () => 'failed');
 		assert.deepStrictEqual([first, await shared.read()], ['failed', 2]);
 	});
+
+	test('a restored message is not read again when only its cursor changes, and a failure is logged', async () => {
+		let reads = 0;
+		const errors: unknown[] = [];
+		const restorer = new CloudProjectsMessageRestorer(async m => { reads++; return m; }, () => 0, e => errors.push(e));
+		const base = message('m1', 'd1');
+		await restorer.restore(base);
+		await restorer.restore({ ...base, content: { ...base.content!, cursor: 'other' } });
+		const failing = new CloudProjectsMessageRestorer(async () => { throw new Error('x'); }, () => 0, e => errors.push(e));
+		await failing.restore(base);
+		await failing.restore(base);
+		assert.deepStrictEqual({ reads, errors: errors.length }, { reads: 1, errors: 1 });
+	});
 });

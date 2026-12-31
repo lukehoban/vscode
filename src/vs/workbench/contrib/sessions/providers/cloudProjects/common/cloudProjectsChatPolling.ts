@@ -75,6 +75,7 @@ export class CloudProjectsMessageRestorer {
 	constructor(
 		private readonly _restore: (message: ICloudProjectMessage) => Promise<ICloudProjectMessage | undefined>,
 		private readonly _now: () => number = Date.now,
+		private readonly _onFailure?: (error: unknown) => void,
 	) { }
 
 	/** The whole message, or `undefined` when it could not be restored (now or within the last retry interval). */
@@ -82,8 +83,9 @@ export class CloudProjectsMessageRestorer {
 		if (!message.content) {
 			return message;
 		}
-		const { cursor, bytes, digest } = message.content;
-		const key = `${message.id}:${cursor}:${bytes}:${digest}`;
+		// The cursor is left out: it may be issued again on every read, so it does not identify the content.
+		const { bytes, digest } = message.content;
+		const key = `${message.id}:${bytes}:${digest}`;
 		const cached = this._restored.get(key);
 		if (cached) {
 			return cached;
@@ -99,8 +101,8 @@ export class CloudProjectsMessageRestorer {
 				this._failedAt.delete(key);
 				return restored;
 			}
-		} catch {
-			// Kept as a failure below.
+		} catch (error) {
+			this._onFailure?.(error);
 		}
 		this._failedAt.set(key, this._now());
 		return undefined;
