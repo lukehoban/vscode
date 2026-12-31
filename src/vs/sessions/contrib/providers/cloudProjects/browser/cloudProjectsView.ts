@@ -387,8 +387,8 @@ export class CloudProjectsViewPane extends ViewPane {
 	}
 
 	private async _update(): Promise<void> {
+		// The view lays the tree out. Measuring it here instead would use the height of a body that is still expanding or is collapsed.
 		await this._tree?.updateChildren(undefined, true);
-		this._tree?.layout();
 	}
 
 	/** Selects the row of the page in front. It only uses rows that are visible: nothing expands, opens or takes focus. */

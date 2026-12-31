@@ -73,12 +73,13 @@ export class CloudProjectInboxView extends Disposable {
 
 		const root = this._root = dom.append(container, dom.$('.cloud-project-inbox'));
 		const header = dom.append(root, dom.$('.cp-header'));
-		dom.append(header, dom.$('h1.cp-title', undefined, localize('cloudProjects.inbox.title', "Inbox")));
-		dom.append(header, dom.$('.cp-project', undefined, _project.name));
-		const actions = dom.append(header, dom.$('.cp-header-actions'));
+		const main = dom.append(header, dom.$('.cp-header-main'));
+		dom.append(main, dom.$('h1.cp-title', undefined, localize('cloudProjects.inbox.title', "Inbox")));
+		dom.append(main, dom.$('.cp-project', undefined, _project.name));
+		const actions = dom.append(main, dom.$('.cp-header-actions'));
 		this._createSelect(actions, localize('cloudProjects.inbox.groupBy', "Group By"), CLOUD_PROJECT_INBOX_GROUPS, describeCloudProjectInboxGroupBy, () => this._groupBy, value => { this._groupBy = value; this._render(); });
 		this._createSelect(actions, localize('cloudProjects.inbox.sortBy', "Sort By"), CLOUD_PROJECT_INBOX_SORTS, describeCloudProjectInboxSortBy, () => this._sortBy, value => { this._sortBy = value; this._render(); });
-		appendRefreshButton(actions, this._store, () => void this._refresh());
+		appendRefreshButton(header, this._store, () => void this._refresh());
 
 		this._tabs = dom.append(root, dom.$('.cp-tabs'));
 		this._tabs.setAttribute('role', 'tablist');

@@ -17,12 +17,30 @@
 	gap: 12px;
 }
 
-.cloud-project-inbox .cp-header,
+.cloud-project-inbox .cp-header-main,
 .cloud-project-workers .cp-header {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	flex-wrap: wrap;
+}
+
+/* Only the content before Refresh wraps, so Refresh stays at the right end of the first row. */
+.cloud-project-inbox .cp-header {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.cloud-project-inbox .cp-header-main {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+/* As tall as Refresh, which keeps the first row centered on it. */
+.cloud-project-inbox .cp-header-main > .cp-title,
+.cloud-project-inbox .cp-header-main > .cp-project {
+	line-height: 26px;
 }
 
 .cloud-project-inbox .cp-title,
@@ -40,7 +58,7 @@
 }
 
 /* Takes the free space: a long name is shortened to about a dozen letters before the buttons wrap, and wrapped buttons start at the left. */
-.cloud-project-inbox .cp-header > .cp-project,
+.cloud-project-inbox .cp-header-main > .cp-project,
 .cloud-project-workers .cp-header > .cp-project {
 	flex: 1 1 0;
 	min-width: 80px;
