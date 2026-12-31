@@ -57,6 +57,13 @@
 	color: var(--vscode-badge-foreground);
 }
 
+/* The badge background matches the page in high contrast, so the badge gets an edge. The padding makes room for it. */
+.monaco-workbench.hc-black .cloud-projects-view .cloud-projects-row .badge,
+.monaco-workbench.hc-light .cloud-projects-view .cloud-projects-row .badge {
+	padding: 0 5px;
+	border: 1px solid var(--vscode-contrastBorder);
+}
+
 .cloud-projects-view .cloud-projects-row .action {
 	margin-left: 8px;
 	flex-shrink: 0;
