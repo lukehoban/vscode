@@ -235,9 +235,7 @@
 }
 
 /* Inside the edge of the selection, so that focus is told apart from it. */
-.monaco-workbench.vs .cloud-project-view .cloud-project-row-button.selected:focus-visible,
-.monaco-workbench.hc-black .cloud-project-view .cloud-project-row-button.selected:focus-visible,
-.monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button.selected:focus-visible {
+.cloud-project-view .cloud-project-row-button.selected:focus-visible {
 	outline-offset: -3px;
 }
 
