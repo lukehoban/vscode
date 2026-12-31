@@ -191,7 +191,9 @@ export class CloudProjectsSessionsProvider implements ISessionsProvider {
 	createNewSession = unsupported;
 	createQuickChat = unsupported;
 	createNewChat = unsupported;
-	getNestedChatWorkspaceSupport = unsupported;
+	getNestedChatWorkspaceSupport(): undefined {
+		return undefined;
+	}
 	resolveNestedChatFolder = unsupported;
 	getNestedChatBranches = unsupported;
 	applyNestedChatWorkspace = unsupported;
