@@ -204,6 +204,14 @@
 	align-items: center;
 }
 
+/* Otherwise these are drawn in the browser's own light colors, on which the focus ring is hard to see. */
+.monaco-workbench.hc-black .cloud-project-automation-form select,
+.monaco-workbench.hc-light .cloud-project-automation-form select {
+	color: var(--vscode-dropdown-foreground);
+	background-color: var(--vscode-dropdown-background);
+	border: 1px solid var(--vscode-dropdown-border);
+}
+
 /* Badges rely on a background that high contrast themes and forced colors drop, so they keep an edge. */
 .monaco-workbench.hc-black .cloud-project-automations .automation-badge,
 .monaco-workbench.hc-light .cloud-project-automations .automation-badge {

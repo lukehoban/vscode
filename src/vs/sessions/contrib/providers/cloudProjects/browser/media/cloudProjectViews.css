@@ -228,6 +228,19 @@
 	border: 1px solid var(--vscode-contrastBorder);
 }
 
+/* The selection has little or no background in high contrast, so it gets the dotted edge of a selected row in a list. */
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-row-button.selected,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button.selected {
+	border: 1px dotted var(--vscode-contrastActiveBorder);
+}
+
+/* Inside the edge of the selection, so that focus is told apart from it. */
+.monaco-workbench.vs .cloud-project-view .cloud-project-row-button.selected:focus-visible,
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-row-button.selected:focus-visible,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button.selected:focus-visible {
+	outline-offset: -3px;
+}
+
 .cloud-project-view .cloud-project-chart {
 	display: flex;
 	align-items: flex-end;
