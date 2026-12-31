@@ -121,10 +121,7 @@ export function isCloudProjectsCancelApplied(result: ICloudProjectCommandResult)
 /** Delays, in milliseconds, between reads of a command receipt while a cancel is only queued. */
 export const CLOUD_PROJECTS_CANCEL_POLL_DELAYS = [500, 1000, 2000, 4000] as const;
 
-export interface ICloudProjectsStopOptions extends ICloudProjectsWriteRequestOptions {
-	/** Sessions with a running turn; stopping a project does not cancel them. */
-	readonly runningSessionIds?: readonly string[];
-}
+export type ICloudProjectsStopOptions = ICloudProjectsWriteRequestOptions;
 
 /** The data surface UI features build on. Implemented by the service client and by the mock. */
 export interface ICloudProjectsDataProvider {
@@ -490,14 +487,11 @@ export class CloudProjectsDataClient implements ICloudProjectsDataProvider {
 	}
 
 	/**
-	 * Stopping holds commands and pauses automations but does not cancel a running turn, so running
-	 * sessions are cancelled first (a cancel could otherwise be held). A 503 `project_stop_incomplete`
-	 * is resent with the identical request.
+	 * Stopping holds every command except `cancel` and pauses automations, but does not cancel a running
+	 * turn: the caller sends the cancels afterwards. A 503 `project_stop_incomplete` is resent with the
+	 * identical request.
 	 */
 	async stopProject(projectId: string, options: ICloudProjectsStopOptions = {}): Promise<void> {
-		for (const sessionId of options.runningSessionIds ?? []) {
-			await this.cancelSession(sessionId);
-		}
 		await this._setStopped(projectId, true, options);
 	}
 

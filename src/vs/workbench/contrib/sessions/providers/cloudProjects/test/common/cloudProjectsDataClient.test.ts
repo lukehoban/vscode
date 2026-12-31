@@ -172,22 +172,13 @@ suite('Cloud Projects data layer', () => {
 		assert.deepStrictEqual(requests.map(request => request.url), ['sessions/s/commands', 'sessions/s/archive', 'sessions/idle/archive']);
 	});
 
-	test('stopping cancels running sessions and resends the identical request after project_stop_incomplete', async () => {
+	test('stopping sends only the stop and resends the identical request after project_stop_incomplete', async () => {
 		let stopAttempts = 0;
-		const { client, requests } = createClient(request => {
-			if (request.url.startsWith('sessions?')) {
-				return json({ sessions: [{ id: 's1', activeTurnId: 't1' }] });
-			}
-			if (request.url.endsWith('/stop') && ++stopAttempts <= 2) {
-				return json({ error: { code: 'project_stop_incomplete', message: 'Still stopping.' } }, 503);
-			}
-			return request.method === 'GET' ? json({ session: { activeTurnId: 't1' } }) : json({ status: 'accepted' });
-		});
-		await client.stopProject('p', { runningSessionIds: ['s1'], commandId: 'stop-1' });
-		const stops = requests.filter(request => request.url.endsWith('/stop'));
-		assert.deepStrictEqual({ first: requests[1].url, cancel: requests[1].body, stops: stops.length, identical: stops.every(stop => JSON.stringify(stop.body) === JSON.stringify(stops[0].body)), body: stops[0].body }, {
-			first: 'sessions/s1/commands', cancel: { commandId: (requests[1].body as { commandId: string }).commandId, kind: 'cancel', payload: { turnId: 't1' } }, stops: 3, identical: true, body: { commandId: 'stop-1', stopped: true },
-		});
+		const { client, requests } = createClient(request => request.url.endsWith('/stop') && ++stopAttempts <= 2
+			? json({ error: { code: 'project_stop_incomplete', message: 'Still stopping.' } }, 503)
+			: json({}));
+		await client.stopProject('p', { commandId: 'stop-1' });
+		assert.deepStrictEqual(requests.map(request => [request.method, request.url, request.body]), Array(3).fill(['PUT', requests[0].url, { commandId: 'stop-1', stopped: true }]));
 	});
 
 	test('resuming resends the identical request after project_resume_incomplete and a stop conflict is surfaced', async () => {
@@ -301,14 +292,14 @@ suite('Cloud Projects data layer', () => {
 			environments: parseCloudProjectsEnvironments({ environments: [{ id: 'e', name: 'Laptop', kind: 'user-local', status: 'online' }] }),
 			unsetLimit: parseCloudProjectWorkerLimit({ default: 3, effective: 3, source: 'default', limit: null, etag: 'w1' }),
 			setLimit: parseCloudProjectWorkerLimit({ default: 3, effective: 5, source: 'project', limit: 5 }),
-			stop: parseCloudProjectStopState({ updatedAt: 'u', etag: 'e1', automationsPaused: true, enforces: true }),
-			notStopped: parseCloudProjectStopState({ updatedAt: 'u', automationsPaused: false, enforces: false }),
+			stop: parseCloudProjectStopState({ updatedAt: 'u', etag: 'e1', automationsPaused: true, enforces: ['tools', 7, 'commands'] }),
+			notStopped: parseCloudProjectStopState({ updatedAt: null, automationsPaused: false, enforces: [] }),
 		}, {
 			environments: { environments: [{ environmentId: 'e', name: 'Laptop', enabled: undefined, kind: 'user-local', status: 'online' }], generation: undefined, statusUnavailable: undefined },
 			unsetLimit: { workerLimit: undefined, maxWorkerLimit: undefined, defaultLimit: 3, effectiveLimit: 3, source: 'default', version: 'w1' },
 			setLimit: { workerLimit: 5, maxWorkerLimit: undefined, defaultLimit: 3, effectiveLimit: 5, source: 'project', version: undefined },
-			stop: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: true, enforces: true, version: 'e1' },
-			notStopped: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: false, enforces: false, version: undefined },
+			stop: { stopped: false, stoppedAt: undefined, updatedAt: 'u', automationsPaused: true, enforces: ['tools', 'commands'], version: 'e1' },
+			notStopped: { stopped: false, stoppedAt: undefined, updatedAt: undefined, automationsPaused: false, enforces: [], version: undefined },
 		});
 	});
 

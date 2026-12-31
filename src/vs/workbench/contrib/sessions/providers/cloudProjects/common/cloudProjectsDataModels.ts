@@ -745,7 +745,7 @@ export interface ICloudProjectStopState {
 	/** Whether the project's automations are paused by the stop. */
 	readonly automationsPaused?: boolean;
 	/** Reported by the service as is; it does not decide `stopped`. */
-	readonly enforces?: boolean;
+	readonly enforces?: readonly string[];
 	readonly version?: string;
 }
 
@@ -882,7 +882,7 @@ export function parseCloudProjectRunning(value: unknown): ICloudProjectRunning {
 
 export function parseCloudProjectStopState(value: unknown): ICloudProjectStopState {
 	const record = asRecord(value);
-	const enforces = bool(record?.enforces);
+	const enforces = Array.isArray(record?.enforces) ? record.enforces.filter((entry): entry is string => typeof entry === 'string') : undefined;
 	return {
 		stopped: bool(record?.stopped) ?? false,
 		stoppedAt: asString(record?.stoppedAt),

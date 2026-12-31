@@ -233,13 +233,10 @@ export class CloudProjectsMockDataClient implements ICloudProjectsDataProvider {
 	}
 
 	async getStopState(): Promise<ICloudProjectStopState> {
-		return { stopped: this._stopped, automationsPaused: this._stopped, enforces: this._stopped };
+		return { stopped: this._stopped, automationsPaused: this._stopped, enforces: this._stopped ? ['commands', 'automations'] : [] };
 	}
 
-	async stopProject(_projectId: string, options: ICloudProjectsStopOptions = {}): Promise<void> {
-		for (const sessionId of options.runningSessionIds ?? []) {
-			await this.cancelSession(sessionId);
-		}
+	async stopProject(_projectId: string, _options: ICloudProjectsStopOptions = {}): Promise<void> {
 		this._stopped = true;
 	}
 

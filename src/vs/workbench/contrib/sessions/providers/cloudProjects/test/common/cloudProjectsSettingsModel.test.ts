@@ -23,6 +23,7 @@ class RecordingDataClient extends CloudProjectsMockDataClient {
 	readonly bodies: unknown[] = [];
 	readonly stopOptions: ICloudProjectsStopOptions[] = [];
 	readonly cancelled: string[] = [];
+	readonly order: string[] = [];
 	listing: { workers: ICloudProjectSessionSummary[]; complete: boolean } | undefined;
 	failCancelFor: string | undefined;
 	failures: Error[] = [];
@@ -44,6 +45,7 @@ class RecordingDataClient extends CloudProjectsMockDataClient {
 
 	override async cancelSession(sessionId: string, options?: Parameters<CloudProjectsMockDataClient['cancelSession']>[1]) {
 		this.cancelled.push(sessionId);
+		this.order.push(`cancel:${sessionId}`);
 		if (sessionId === this.failCancelFor) {
 			throw new Error('unreadable');
 		}
@@ -72,6 +74,7 @@ class RecordingDataClient extends CloudProjectsMockDataClient {
 
 	override async stopProject(project: string, options: ICloudProjectsStopOptions = {}): Promise<void> {
 		this.stopOptions.push(options);
+		this.order.push('stop');
 		this._fail('stop', undefined, options);
 		return super.stopProject(project, options);
 	}
@@ -242,6 +245,31 @@ suite('Cloud Projects project settings', () => {
 
 		assert.strictEqual(await model.resume(), 'succeeded');
 		assert.strictEqual(model.state.kind === 'ready' && model.state.data.stopped, false);
+	});
+
+	test('stops first and then cancels; a refusal cancels nothing; an unknown outcome or incomplete stop still cancels', async () => {
+		const data = new RecordingDataClient();
+		const model = store.add(new CloudProjectSettingsModel({ projectId, writable: true, coordinatorSessionId: 'coordinator' }, data, new TestUi()));
+		await model.load();
+		data.listing = { complete: true, workers: [{ sessionId: 'w1' }] };
+		const incomplete = () => model.state.kind === 'ready' && model.state.data.stopIncomplete;
+		const run = async (failure: Error | undefined) => {
+			data.order.length = 0;
+			data.failures = failure ? [failure] : [];
+			const outcome = await model.stop();
+			return { outcome, order: [...data.order], incomplete: incomplete() };
+		};
+		assert.deepStrictEqual({
+			ordered: await run(undefined),
+			refused: await run(new CloudProjectsApiError('no', 'project_stop_conflict', 409, false)),
+			unknown: await run(unknownOutcome()),
+			stopIncomplete: await run(new CloudProjectsApiError('incomplete', 'project_stop_incomplete', 503, false)),
+		}, {
+			ordered: { outcome: 'succeeded', order: ['stop', 'cancel:coordinator', 'cancel:w1'], incomplete: false },
+			refused: { outcome: 'conflict', order: ['stop'], incomplete: false },
+			unknown: { outcome: 'unknown', order: ['stop', 'cancel:coordinator', 'cancel:w1'], incomplete: true },
+			stopIncomplete: { outcome: 'failed', order: ['stop', 'cancel:coordinator', 'cancel:w1'], incomplete: true },
+		});
 	});
 
 	test('stopping also cancels the coordinator and workers that do not report an active turn, and warns when sessions were not checked', async () => {

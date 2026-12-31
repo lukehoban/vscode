@@ -331,8 +331,9 @@ export class CloudProjectSettingsModel extends Disposable {
 		}
 		const projectId = this._options.projectId;
 		return this._write(localize('cloudProjects.settings.stop.action', "Stopping the project"), async () => {
-			this._stopUnchecked = !await this._cancelRunningTurns(projectId);
+			// A stopped project holds every command except cancel, so nothing restarts between the stop and the cancels.
 			const commandId = this._stopCommandId ??= createCloudProjectsCommandId();
+			let stopError: unknown;
 			try {
 				await this._data.stopProject(projectId, { commandId });
 				this._stopCommandId = undefined;
@@ -340,10 +341,18 @@ export class CloudProjectSettingsModel extends Disposable {
 			} catch (error) {
 				if (error instanceof CloudProjectsApiError && error.code === 'project_stop_incomplete') {
 					this._stopIncomplete = true;
-				} else if (!(error instanceof CloudProjectsApiError && error.outcomeUnknown)) {
+				} else if (error instanceof CloudProjectsApiError && error.outcomeUnknown) {
+					this._stopIncomplete = true;
+				} else {
+					// A definite refusal: nothing is stopped, so nothing is cancelled.
 					this._stopCommandId = undefined;
+					throw error;
 				}
-				throw error;
+				stopError = error;
+			}
+			this._stopUnchecked = !await this._cancelRunningTurns(projectId);
+			if (stopError) {
+				throw stopError;
 			}
 		}, { conflictIsStale: true });
 	}
@@ -351,7 +360,7 @@ export class CloudProjectSettingsModel extends Disposable {
 	/**
 	 * Cancels the running turn of the coordinator and of every listed worker. A session's turn is read by
 	 * session id, so a worker that does not report its active turn is not taken for idle. Returns false when
-	 * the list was partial or a session could not be checked or cancelled; the project is stopped regardless.
+	 * the list was partial or a session could not be checked or cancelled. A running turn's work may continue briefly after its cancel.
 	 */
 	private async _cancelRunningTurns(projectId: string): Promise<boolean> {
 		let checked = true;
