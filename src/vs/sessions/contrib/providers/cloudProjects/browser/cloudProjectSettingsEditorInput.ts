@@ -33,6 +33,10 @@ export class CloudProjectSettingsEditorInput extends EditorInput {
 		return super.capabilities | EditorInputCapabilities.Singleton;
 	}
 
+	override copy(): CloudProjectSettingsEditorInput {
+		return new CloudProjectSettingsEditorInput(this.target);
+	}
+
 	override getName(): string {
 		return this.target.kind === 'project'
 			? localize('cloudProjects.settings.editor.projectName', "{0} Settings", this.target.project.name)

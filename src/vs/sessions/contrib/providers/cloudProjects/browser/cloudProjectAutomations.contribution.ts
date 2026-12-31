@@ -11,7 +11,7 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { CloudProjectAutomationsEditorInput } from './cloudProjectAutomationsEditor.js';
-import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 
 /** Adds the Automations entry to every project while Cloud Projects is turned on. */
 class CloudProjectAutomationsContribution extends Disposable implements IWorkbenchContribution {

@@ -15,7 +15,7 @@ import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
 import { buildCloudProjectsNeedsAttention } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
-import { ICloudProjectsPagesService } from './cloudProjectsPagesService.js';
+import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { singleLine } from './cloudProjectInboxWorkersUtils.js';
 import { CloudProjectsNeedsAttentionOpenContext, setCloudProjectsNeedsAttentionReturnFocus } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
 

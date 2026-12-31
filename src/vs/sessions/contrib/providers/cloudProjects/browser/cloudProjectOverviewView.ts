@@ -81,6 +81,11 @@ export class CloudProjectOverviewView extends Disposable {
 		void this._refresh();
 	}
 
+	/** The user opened or selected the page, as opposed to its tab being restored. */
+	look(): void {
+		this._model.look();
+	}
+
 	focus(): void {
 		(findCloudProjectElements(this._root, element => element.tagName === 'BUTTON' || element.tagName === 'A' && element.hasAttribute('href') || element.getAttribute('tabindex') === '0')[0] ?? this._root).focus();
 	}

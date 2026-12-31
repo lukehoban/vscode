@@ -80,8 +80,12 @@ export interface ICloudProjectsService {
 	 * Views must not show such a conversation on their own. While nobody can tell, the answer is yes.
 	 */
 	mayOpeningSend(sessionId: string): boolean;
+	/** Like {@link mayOpeningSend}, but `undefined` while nobody can tell. */
+	wouldOpeningSend(sessionId: string): boolean | undefined;
+	/** Fires when the answers of {@link mayOpeningSend} and {@link wouldOpeningSend} may have changed. */
+	readonly onDidChangeSendCheck: Event<void>;
 	/** The chat owns the undelivered messages, so it answers {@link mayOpeningSend}. */
-	registerSendCheck(check: (sessionId: string) => boolean): IDisposable;
+	registerSendCheck(check: (sessionId: string) => boolean, onDidChange: Event<unknown>): IDisposable;
 }
 
 class CloudProjectsService extends Disposable implements ICloudProjectsService {
@@ -96,6 +100,9 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 
 	private readonly _onDidRequestOpenSession = this._register(new Emitter<ICloudProjectSessionOpenRequest>());
 	readonly onDidRequestOpenSession = this._onDidRequestOpenSession.event;
+
+	private readonly _onDidChangeSendCheck = this._register(new Emitter<void>());
+	readonly onDidChangeSendCheck = this._onDidChangeSendCheck.event;
 
 	readonly model: CloudProjectsModel;
 
@@ -199,14 +206,22 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 	}
 
 	mayOpeningSend(sessionId: string): boolean {
-		return this._sendCheck?.(sessionId) ?? true;
+		return this.wouldOpeningSend(sessionId) ?? true;
 	}
 
-	registerSendCheck(check: (sessionId: string) => boolean): IDisposable {
+	wouldOpeningSend(sessionId: string): boolean | undefined {
+		return this._sendCheck?.(sessionId);
+	}
+
+	registerSendCheck(check: (sessionId: string) => boolean, onDidChange: Event<unknown>): IDisposable {
 		this._sendCheck = check;
+		const listener = onDidChange(() => this._onDidChangeSendCheck.fire());
+		this._onDidChangeSendCheck.fire();
 		return toDisposable(() => {
+			listener.dispose();
 			if (this._sendCheck === check) {
 				this._sendCheck = undefined;
+				this._onDidChangeSendCheck.fire();
 			}
 		});
 	}
