@@ -166,6 +166,8 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 					acceptsImages: true,
 					restoreDraft: request => this._restoreDraft(request),
 					openProjectSettings: async () => this._openProjectSettings(sessionId),
+					// A conversation no project lists as its coordinator belongs to a worker; unknown until the projects are read.
+					isWorker: () => this._cloudProjectsService.model.state.kind === 'ready' && !this._findProject(sessionId),
 					getCoordinatorInfo: () => this._cloudProjectsService.model.getCoordinatorInfo(sessionId),
 					checkProjectGone: async () => {
 						const model = this._cloudProjectsService.model;

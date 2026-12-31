@@ -102,6 +102,8 @@ export interface ICloudProjectsChatSessionOptions {
 	readonly readEffectiveAutonomy?: () => Promise<string | undefined>;
 	/** Opens the project's settings, where its autonomy can be raised. */
 	readonly openProjectSettings?: () => Promise<void>;
+	/** Whether this conversation is a worker's rather than a coordinator's, for sessions whose own record isn't read yet. */
+	readonly isWorker?: () => boolean;
 	readonly getCoordinatorInfo?: () => ICloudProjectsCoordinatorInfo | undefined;
 	/** Says why the project of an unavailable conversation is gone, or `undefined` when that isn't known. A failed read must answer `undefined`. */
 	readonly checkProjectGone?: () => Promise<CloudProjectsProjectGoneReason | undefined>;
@@ -132,20 +134,26 @@ function describeImageProblem(problem: CloudProjectsImageProblem): string {
 }
 
 /** What a refusal code means for the user; codes not listed fall back to the service's own text. */
-function rejectionReason(code: string): string | undefined {
+function rejectionReason(code: string, isWorker: boolean): string | undefined {
 	switch (code) {
 		case 'no_active_turn':
 			return localize('cloudProjects.chat.noActiveTurn', "There is no turn running to stop.");
 		case 'command_conflict':
 			return localize('cloudProjects.chat.commandConflict', "That request conflicts with an earlier one. Reload the conversation and try again.");
 		case 'session_superseded':
-			return localize('cloudProjects.chat.sessionSuperseded', "This coordinator was replaced by a new one. Reopen the project to continue.");
+			return isWorker
+				? localize('cloudProjects.chat.worker.sessionSuperseded', "This worker was replaced by a new one. Reopen the project to continue.")
+				: localize('cloudProjects.chat.sessionSuperseded', "This coordinator was replaced by a new one. Reopen the project to continue.");
 		case 'agent_stopped':
-			return localize('cloudProjects.chat.agentStopped', "The coordinator has stopped. Recover it to continue.");
+			return isWorker
+				? localize('cloudProjects.chat.worker.agentStopped', "This worker has stopped. Recover it to continue.")
+				: localize('cloudProjects.chat.agentStopped', "The coordinator has stopped. Recover it to continue.");
 		case 'project_stopped':
 			return localize('cloudProjects.chat.projectStoppedFailure', "This project is stopped. Resume it to send messages.");
 		case 'queue_full':
-			return localize('cloudProjects.chat.queueFull', "Too many messages are waiting for the coordinator. Try again once it has caught up.");
+			return isWorker
+				? localize('cloudProjects.chat.worker.queueFull', "Too many messages are waiting for this worker. Try again once it has caught up.")
+				: localize('cloudProjects.chat.queueFull', "Too many messages are waiting for the coordinator. Try again once it has caught up.");
 		case 'rate_limited':
 			return localize('cloudProjects.chat.rateLimited', "You are sending too fast. Try again in a moment.");
 		case 'chat_starting':
@@ -175,14 +183,18 @@ function rejectionReason(code: string): string | undefined {
 	}
 }
 
-export function describeFailure(failure: CloudProjectsSendFailure): string {
+export function describeFailure(failure: CloudProjectsSendFailure, isWorker = false): string {
 	switch (failure.kind) {
 		case 'unknownOutcome':
 			return localize('cloudProjects.chat.unknownOutcome', "It is not known whether your message was sent. Check the conversation, then retry to send it again.");
 		case 'turnActive':
-			return localize('cloudProjects.chat.turnActive', "The coordinator is busy with a turn. Try again in a moment.");
+			return isWorker
+				? localize('cloudProjects.chat.worker.turnActive', "This worker is busy with a turn. Try again in a moment.")
+				: localize('cloudProjects.chat.turnActive', "The coordinator is busy with a turn. Try again in a moment.");
 		case 'sessionNotReady':
-			return localize('cloudProjects.chat.sessionNotReady', "The coordinator isn't ready yet, so your message has not been sent. It is sent again automatically for a few minutes; after that you can retry or edit it.");
+			return isWorker
+				? localize('cloudProjects.chat.worker.sessionNotReady', "This worker isn't ready yet, so your message has not been sent. It is sent again automatically for a few minutes; after that you can retry or edit it.")
+				: localize('cloudProjects.chat.sessionNotReady', "The coordinator isn't ready yet, so your message has not been sent. It is sent again automatically for a few minutes; after that you can retry or edit it.");
 		case 'notAuthorized':
 			return localize('cloudProjects.chat.notAuthorized', "Your GitHub account is not authorized to use this conversation.");
 		case 'signedOut':
@@ -194,9 +206,11 @@ export function describeFailure(failure: CloudProjectsSendFailure): string {
 		case 'archived':
 			return localize('cloudProjects.chat.archivedFailure', "This conversation is archived. Restore it to continue.");
 		case 'sessionStopped':
-			return localize('cloudProjects.chat.sessionStopped', "The coordinator has stopped. It needs a new worker before it can continue.");
+			return isWorker
+				? localize('cloudProjects.chat.worker.sessionStopped', "This worker has stopped, so it can't continue.")
+				: localize('cloudProjects.chat.sessionStopped', "The coordinator has stopped. It needs a new worker before it can continue.");
 		case 'rejected':
-			return rejectionReason(failure.code) ?? (failure.message || localize('cloudProjects.chat.rejected', "The message was not accepted."));
+			return rejectionReason(failure.code, isWorker) ?? (failure.message || localize('cloudProjects.chat.rejected', "The message was not accepted."));
 	}
 }
 
@@ -543,7 +557,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		if (failed?.failure) {
 			this._setStatus({
 				kind: 'live',
-				message: localize('cloudProjects.chat.status.sendFailed', "Your message was not sent. {0}", describeFailure(failed.failure)),
+				message: localize('cloudProjects.chat.status.sendFailed', "Your message was not sent. {0}", describeFailure(failed.failure, this._isWorker)),
 				action: { label: localize('cloudProjects.chat.retry', "Retry"), run: () => this._retry(failed) },
 			});
 			return;
@@ -615,8 +629,14 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 		});
 	}
 
+	/** A worker's conversation has a parent session; a coordinator's has none. */
+	private get _isWorker(): boolean {
+		return !!this._snapshot?.session.parentSessionId || !!this._options.isWorker?.();
+	}
+
 	private _describeState(): IChatSessionHistoryStatus | undefined {
 		const state = this._state;
+		const worker = this._isWorker;
 		switch (state.kind) {
 			case 'signedOut':
 				return { kind: 'live', message: localize('cloudProjects.chat.status.signedOut', "Sign in to GitHub in VS Code to see this conversation.") };
@@ -643,30 +663,48 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			case 'closed':
 				return { kind: 'live', message: getClosedMessage(state.reason) };
 			case 'connecting':
-				return { kind: 'live', isLoading: true, message: localize('cloudProjects.chat.status.connecting', "The coordinator is starting. Messages are held until it is ready.") };
+				return { kind: 'live', isLoading: true, message: worker
+					? localize('cloudProjects.chat.worker.status.connecting', "This worker is starting. Messages are held until it is ready.")
+					: localize('cloudProjects.chat.status.connecting', "The coordinator is starting. Messages are held until it is ready.") };
 			case 'notStarted':
-				return { kind: 'live', message: localize('cloudProjects.chat.status.notStarted', "The coordinator hasn't started yet. Sending a message starts it.") };
+				return { kind: 'live', message: worker
+					? localize('cloudProjects.chat.worker.status.notStarted', "This worker hasn't started yet. Sending a message starts it.")
+					: localize('cloudProjects.chat.status.notStarted', "The coordinator hasn't started yet. Sending a message starts it.") };
 			case 'held':
 				return {
 					kind: 'live',
 					message: state.resetAt
-						? localize('cloudProjects.chat.status.heldUntil', "The coordinator is paused until your GitHub limit resets at {0}.", new Date(state.resetAt).toLocaleString())
-						: localize('cloudProjects.chat.status.held', "The coordinator is paused until your GitHub limit resets."),
+						? (worker
+							? localize('cloudProjects.chat.worker.status.heldUntil', "This worker is paused until your GitHub limit resets at {0}.", new Date(state.resetAt).toLocaleString())
+							: localize('cloudProjects.chat.status.heldUntil', "The coordinator is paused until your GitHub limit resets at {0}.", new Date(state.resetAt).toLocaleString()))
+						: (worker
+							? localize('cloudProjects.chat.worker.status.held', "This worker is paused until your GitHub limit resets.")
+							: localize('cloudProjects.chat.status.held', "The coordinator is paused until your GitHub limit resets.")),
 				};
 			case 'failed':
 				return {
 					kind: 'live',
 					message: state.error
-						? localize('cloudProjects.chat.status.failedWithError', "The coordinator stopped working: {0}", state.error)
-						: localize('cloudProjects.chat.status.failed', "The coordinator stopped working."),
+						? (worker
+							? localize('cloudProjects.chat.worker.status.failedWithError', "This worker stopped working: {0}", state.error)
+							: localize('cloudProjects.chat.status.failedWithError', "The coordinator stopped working: {0}", state.error))
+						: (worker
+							? localize('cloudProjects.chat.worker.status.failed', "This worker stopped working.")
+							: localize('cloudProjects.chat.status.failed', "The coordinator stopped working.")),
 					action: { label: localize('cloudProjects.chat.recover', "Recover…"), run: () => this._recover() },
 				};
 			case 'waitingForAnswer':
-				return { kind: 'live', message: localize('cloudProjects.chat.status.waitingForAnswer', "The coordinator is waiting for your answer.") };
+				return { kind: 'live', message: worker
+					? localize('cloudProjects.chat.worker.status.waitingForAnswer', "This worker is waiting for your answer.")
+					: localize('cloudProjects.chat.status.waitingForAnswer', "The coordinator is waiting for your answer.") };
 			case 'waitingForPermission':
-				return { kind: 'live', message: localize('cloudProjects.chat.status.waitingForPermission', "The coordinator is waiting for your permission.") };
+				return { kind: 'live', message: worker
+					? localize('cloudProjects.chat.worker.status.waitingForPermission', "This worker is waiting for your permission.")
+					: localize('cloudProjects.chat.status.waitingForPermission', "The coordinator is waiting for your permission.") };
 			case 'working':
-				return { kind: 'live', isLoading: true, message: localize('cloudProjects.chat.status.working', "The coordinator is working…") };
+				return { kind: 'live', isLoading: true, message: worker
+					? localize('cloudProjects.chat.worker.status.working', "This worker is working…")
+					: localize('cloudProjects.chat.status.working', "The coordinator is working…") };
 			case 'ready':
 				return undefined;
 		}
@@ -796,7 +834,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			if (!mayHaveBeenSent) {
 				this._options.outbox.discard(entry.commandId);
 			}
-			return { result: { errorDetails: { message: describeFailure(entry.failure), isExpectedError: true } }, mayHaveBeenSent };
+			return { result: { errorDetails: { message: describeFailure(entry.failure, this._isWorker), isExpectedError: true } }, mayHaveBeenSent };
 		}
 		// The command was accepted: from here on, an error while following must not put the draft back.
 		return { result: await this._follow(baseline, progress, token), mayHaveBeenSent: true };
@@ -846,7 +884,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 			if (error instanceof CloudProjectsImageError) {
 				return describeImageProblem(error.problem);
 			}
-			return localize('cloudProjects.chat.imageUploadFailed', "An image could not be uploaded. {0}", describeFailure(classifyCloudProjectsSendFailure(error)));
+			return localize('cloudProjects.chat.imageUploadFailed', "An image could not be uploaded. {0}", describeFailure(classifyCloudProjectsSendFailure(error), this._isWorker));
 		}
 	}
 
