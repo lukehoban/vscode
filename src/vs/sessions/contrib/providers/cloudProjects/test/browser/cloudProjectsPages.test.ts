@@ -8,7 +8,7 @@ import { mainWindow } from '../../../../../../base/browser/window.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { toDisposable } from '../../../../../../base/common/lifecycle.js';
-import { observableValue } from '../../../../../../base/common/observable.js';
+import { constObservable, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
@@ -28,8 +28,10 @@ import { ICloudProjectsManagement } from '../../../../../../workbench/contrib/se
 import { CloudProjectsModel } from '../../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { IEditorGroup, IEditorGroupsService, IEditorPart } from '../../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorsChangeEvent, IEditorService } from '../../../../../../workbench/services/editor/common/editorService.js';
-import { IWorkbenchLayoutService } from '../../../../../../workbench/services/layout/browser/layoutService.js';
+import { IPartVisibilityChangeEvent, IWorkbenchLayoutService, Parts } from '../../../../../../workbench/services/layout/browser/layoutService.js';
 import { ISession } from '../../../../../../workbench/services/sessions/common/session.js';
+import { ISessionGridPane } from '../../../../../../workbench/services/sessions/browser/sessionGridPane.js';
+import { IAgentWorkbenchLayoutService } from '../../../../../browser/workbench.js';
 import { ISessionEditorWorkingSetRestoreState, ISessionEditorWorkingSetService } from '../../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectChatNotice } from '../../browser/cloudProjectChatNotice.js';
 import { CloudProjectOverviewEditor, CloudProjectOverviewEditorInput } from '../../browser/cloudProjectOverviewEditor.js';
@@ -84,6 +86,10 @@ suite('Cloud Projects pages', () => {
 			new class extends mock<ICloudProjectsDraftsService>() {
 				override retainProjects(): void { }
 			},
+			new class extends mock<ISessionsService>() { },
+			new class extends mock<ISessionEditorWorkingSetService>() { },
+			new class extends mock<IEditorGroupsService>() { },
+			new class extends mock<IAgentWorkbenchLayoutService>() { },
 		));
 		const names = () => editors.map(editor => editor.getName());
 		const one = names();
@@ -100,8 +106,71 @@ suite('Cloud Projects pages', () => {
 		});
 	});
 
-	function createService(options: { mayOpeningSend: boolean; shown?: string }) {
+	function sidePaneAfterClosingTab(options: { enabled?: boolean; tabsLeft?: number; auxiliaryBar?: boolean; switchingChats?: boolean; suppressed?: boolean; sessions?: number } = {}): string {
+		const editorsChanged = store.add(new Emitter<IEditorsChangeEvent>());
+		let sidePane = 'open';
+		store.add(new CloudProjectsPagesContribution(
+			new class extends mock<CloudProjectsPagesService>() { },
+			new class extends mock<ICloudProjectsService>() {
+				override readonly enabled = options.enabled ?? true;
+				override readonly onDidRequestOpenSession = Event.None;
+				override readonly onDidChangeEnabled = Event.None;
+				override readonly model = store.add(new CloudProjectsModel(() => new class extends mock<ICloudProjectsManagement>() { }));
+			},
+			new class extends mock<IEditorService>() {
+				override readonly onDidEditorsChange = editorsChanged.event;
+				override readonly editors = [];
+			},
+			new class extends mock<ICloudProjectsDraftsService>() { },
+			new class extends mock<ISessionsService>() {
+				override readonly slotPanes = constObservable(Array.from({ length: options.sessions ?? 1 }, () => new class extends mock<ISessionGridPane>() { }));
+			},
+			new class extends mock<ISessionEditorWorkingSetService>() {
+				override readonly restoreState = constObservable({ owner: undefined, restoring: !!options.switchingChats, applying: false });
+			},
+			new class extends mock<IEditorGroupsService>() {
+				override readonly mainPart = new class extends mock<IEditorPart>() {
+					override readonly groups = [new class extends mock<IEditorGroup>() { override readonly isEmpty = !options.tabsLeft; }];
+				} as IEditorGroupsService['mainPart'];
+			},
+			new class extends mock<IAgentWorkbenchLayoutService>() {
+				override isEditorPartAutoVisibilitySuppressed() { return !!options.suppressed; }
+				override isVisible(part: Parts) { return part === Parts.AUXILIARYBAR_PART && !!options.auxiliaryBar; }
+				override hideSidePane() { sidePane = 'closed'; }
+			},
+		));
+		editorsChanged.fire({ groupId: 0, event: { kind: GroupModelChangeKind.EDITOR_OPEN } });
+		assert.strictEqual(sidePane, 'open');
+		editorsChanged.fire({ groupId: 0, event: { kind: GroupModelChangeKind.EDITOR_CLOSE } });
+		return sidePane;
+	}
+
+	test('closing the last tab closes the side pane', () => {
+		assert.deepStrictEqual({
+			lastTab: sidePaneAfterClosingTab(),
+			anotherTabLeft: sidePaneAfterClosingTab({ tabsLeft: 1 }),
+			cloudProjectsOff: sidePaneAfterClosingTab({ enabled: false }),
+		}, { lastTab: 'closed', anotherTabLeft: 'open', cloudProjectsOff: 'open' });
+	});
+
+	test('the side pane stays open while it shows other content or is shared by several sessions', () => {
+		assert.deepStrictEqual({
+			auxiliaryBar: sidePaneAfterClosingTab({ auxiliaryBar: true }),
+			severalSessions: sidePaneAfterClosingTab({ sessions: 2 }),
+		}, { auxiliaryBar: 'open', severalSessions: 'open' });
+	});
+
+	test('the side pane stays open when a chat switch or code replaces the tabs', () => {
+		assert.deepStrictEqual({
+			switchingChats: sidePaneAfterClosingTab({ switchingChats: true }),
+			suppressed: sidePaneAfterClosingTab({ suppressed: true }),
+		}, { switchingChats: 'open', suppressed: 'open' });
+	});
+
+	function createService(options: { mayOpeningSend: boolean; shown?: string; sidePane?: 'open' | 'closed' }) {
 		const calls: string[] = [];
+		const partVisibility = store.add(new Emitter<IPartVisibilityChangeEvent>());
+		let sidePaneVisible = options.sidePane === 'open';
 		const asSession = (resource: URI) => new class extends mock<ISession>() { override readonly resource = resource; };
 		const shown = observableValue<ISession | undefined>('shown', options.shown ? asSession(getCloudProjectsCoordinatorResource(options.shown)) : undefined);
 		const restoreState = observableValue<ISessionEditorWorkingSetRestoreState>('restore', { owner: undefined, restoring: false, applying: false });
@@ -111,18 +180,33 @@ suite('Cloud Projects pages', () => {
 			},
 			new class extends mock<ISessionsService>() {
 				override readonly gridHost = new class extends mock<ISessionsService['gridHost']>() { override readonly session = shown; };
-				override showSession(_resource: URI, options?: { preserveFocus?: boolean }): void {
-					calls.push(options?.preserveFocus ? 'show chat' : 'show and focus chat');
+				override showSession(_resource: URI, showOptions?: { preserveFocus?: boolean }): void {
+					calls.push(showOptions?.preserveFocus ? 'show chat' : 'show and focus chat');
 					restoreState.set({ owner: undefined, restoring: true, applying: false }, undefined);
+					if (sidePaneVisible) {
+						sidePaneVisible = false;
+						partVisibility.fire({ partId: Parts.EDITOR_PART, visible: false });
+					}
 					setTimeout(() => {
-						calls.push('tabs restored');
+						calls.push(options.sidePane ? `tabs restored, side pane ${sidePaneVisible ? 'open' : 'closed'}` : 'tabs restored');
 						restoreState.set({ owner: undefined, restoring: false, applying: false }, undefined);
 					}, 5);
 				}
 			},
 			new class extends mock<ISessionsManagementService>() { override getSession(resource: URI) { return asSession(resource); } },
 			new class extends mock<ISessionEditorWorkingSetService>() { override readonly restoreState = restoreState; },
-			new class extends mock<IWorkbenchLayoutService>() { override setPartHidden() { } },
+			new class extends mock<IWorkbenchLayoutService>() {
+				override readonly onDidChangePartVisibility = partVisibility.event;
+				override isVisible() { return sidePaneVisible; }
+				override setPartHidden(hidden: boolean) {
+					if (sidePaneVisible === hidden) {
+						sidePaneVisible = !hidden;
+						if (options.sidePane && !restoreState.get().restoring) {
+							calls.push(`remember side pane ${hidden ? 'closed' : 'open'}`);
+						}
+					}
+				}
+			},
 			new class extends mock<IEditorGroupsService>() {
 				override readonly mainPart = new class extends mock<IEditorPart>() { override readonly activeGroup = new class extends mock<IEditorGroup>() { }; } as IEditorGroupsService['mainPart'];
 			},
@@ -134,7 +218,7 @@ suite('Cloud Projects pages', () => {
 		return { service, calls };
 	}
 
-	async function openOverview(options: { mayOpeningSend: boolean; shown?: string }, coordinator?: string): Promise<string[]> {
+	async function openOverview(options: { mayOpeningSend: boolean; shown?: string; sidePane?: 'open' | 'closed' }, coordinator?: string): Promise<string[]> {
 		const { service, calls } = createService(options);
 		const target = project('a', coordinator);
 		await service.openPage(target, store.add(new CloudProjectOverviewEditorInput(target)));
@@ -152,6 +236,16 @@ suite('Cloud Projects pages', () => {
 			alreadyShown: ['open Overview - Project a'],
 			mayOpeningSend: ['open Overview - Project a'],
 			noCoordinator: ['open Overview - Project a'],
+		});
+	});
+
+	test('an open side pane stays on screen while a page opens beside a chat whose side pane was closed', async () => {
+		assert.deepStrictEqual({
+			open: await openOverview({ mayOpeningSend: false, sidePane: 'open' }, 's'),
+			closed: await openOverview({ mayOpeningSend: false, sidePane: 'closed' }, 's'),
+		}, {
+			open: ['show chat', 'tabs restored, side pane open', 'remember side pane closed', 'remember side pane open', 'open Overview - Project a'],
+			closed: ['show chat', 'tabs restored, side pane closed', 'remember side pane open', 'open Overview - Project a'],
 		});
 	});
 
