@@ -108,6 +108,8 @@ export abstract class CloudProjectPageEditor extends EditorPane {
 
 	protected override createEditor(parent: HTMLElement): void {
 		this._container = dom.append(parent, dom.$(`.cloud-project-page-editor.${this._containerClass}`));
+		// Clicking a blank area keeps focus in the page, which its accessibility help depends on.
+		this._container.tabIndex = -1;
 	}
 
 	override async setInput(input: CloudProjectPageEditorInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {

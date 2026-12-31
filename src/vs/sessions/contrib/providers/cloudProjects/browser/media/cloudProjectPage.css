@@ -7,6 +7,7 @@
 	height: 100%;
 	overflow: auto;
 	container: cloud-project-page / inline-size;
+	outline: none;
 }
 
 /* Pages share the window with the coordinator chat, so they have to fit a side pane of about 400px. */
