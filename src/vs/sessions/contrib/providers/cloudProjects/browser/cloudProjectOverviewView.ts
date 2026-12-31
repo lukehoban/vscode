@@ -271,7 +271,10 @@ export class CloudProjectOverviewView extends Disposable {
 		const content = session ? dom.append(item, dom.$<HTMLButtonElement>('button', { type: 'button' })) : dom.append(item, dom.$('div'));
 		content.className = 'cloud-project-row-button';
 		content.dataset.key = row.key;
-		setCloudProjectAccessibleText(content, () => buildCloudProjectAccessibleText(label, description.join(' · '), session?.error));
+		// Only a row with a session is a button that can have focus; the other rows hold nothing beyond what they show.
+		if (session) {
+			setCloudProjectAccessibleText(content, `activity:${row.key}`, () => buildCloudProjectAccessibleText(label, description.join(' · '), session.error));
+		}
 		// The state is in the label and the text, not only in the icon or its colour.
 		if (session) {
 			content.setAttribute('aria-label', [label, ...description].join(', '));
@@ -345,7 +348,7 @@ export class CloudProjectOverviewView extends Disposable {
 		const text = dom.append(item, dom.$('span.cloud-project-row-text'));
 		dom.append(text, dom.$('span.cloud-project-row-title', undefined, capitalizeFirst(singleLine(output.text))));
 		const detail = [describeCloudProjectOutputSource(output), relativeTime(output.createdAt)].filter((part): part is string => !!part).join(' · ');
-		setCloudProjectAccessibleText(item, () => buildCloudProjectAccessibleText(localize('cloudProjects.overview.outputs', "Recent Outputs"), output.text, detail));
+		setCloudProjectAccessibleText(item, `output:${output.id}`, () => buildCloudProjectAccessibleText(localize('cloudProjects.overview.outputs', "Recent Outputs"), output.text, detail));
 		if (detail) {
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, singleLine(detail)));
 		}
@@ -355,6 +358,10 @@ export class CloudProjectOverviewView extends Disposable {
 		if (output.sessionId) {
 			const sessionId = output.sessionId;
 			this._button(item, `output-session:${output.id}`, localize('cloudProjects.overview.openSession', "Open Session"), () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId }), 'cloud-project-link-button');
+		}
+		// A row with more text than its title shows, and nothing inside to focus, can be reached itself.
+		if (output.text !== singleLine(output.text) && !findCloudProjectElements(item, element => element.tabIndex >= 0).length) {
+			item.tabIndex = 0;
 		}
 	}
 

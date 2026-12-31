@@ -258,7 +258,7 @@ export class CloudProjectLibraryView extends Disposable {
 			pre.setAttribute('aria-label', localize('cloudProjects.library.textLabel', "File contents"));
 			pre.textContent = content.text;
 			const fileText = content.text;
-			setCloudProjectAccessibleText(pre, () => buildCloudProjectAccessibleText(this._selectedName() ?? '', fileText));
+			setCloudProjectAccessibleText(pre, `preview:${preview.key}`, () => buildCloudProjectAccessibleText(this._selectedName() ?? '', fileText));
 		} else {
 			dom.append(pane, dom.$('.cloud-project-note', undefined, localize('cloudProjects.library.noPreview', "This type of file can't be previewed. Save it to open it.")));
 		}
@@ -270,7 +270,7 @@ export class CloudProjectLibraryView extends Disposable {
 		const container = dom.append(pane, dom.$('.cloud-project-markdown'));
 		container.tabIndex = 0;
 		container.setAttribute('aria-label', localize('cloudProjects.library.markdownLabel', "Rendered file contents"));
-		setCloudProjectAccessibleText(container, () => buildCloudProjectAccessibleText(this._selectedName() ?? '', text));
+		setCloudProjectAccessibleText(container, 'preview:markdown', () => buildCloudProjectAccessibleText(this._selectedName() ?? '', text));
 		const rendered = this._markdownRendererService.render({ value: text, isTrusted: false, supportHtml: false }, {
 			// An image in the file would be a request to a server the file chose, so none is loaded.
 			transformUri: (href, kind) => kind === 'image' ? '' : href,

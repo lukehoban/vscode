@@ -105,10 +105,22 @@ function getCloudProjectsAreaHelp(area: CloudProjectsHelpArea, common: string): 
 
 const maxAccessibleTextLength = 200_000;
 
-/** The text of an accessible view: a title, then each non-empty part as its own paragraph, bounded in length. */
+/** The text of an accessible view: a title, then each non-empty part as its own paragraph. Text beyond the limit is cut, and a line says so. */
 export function buildCloudProjectAccessibleText(title: string, ...parts: readonly (string | undefined)[]): string {
 	const text = [title, ...parts.map(part => part?.trim()).filter((part): part is string => !!part)].join('\n\n');
-	return text.length > maxAccessibleTextLength ? text.slice(0, maxAccessibleTextLength) : text;
+	if (text.length <= maxAccessibleTextLength) {
+		return text;
+	}
+	return `${text.slice(0, maxAccessibleTextLength)}\n\n${localize('cloudProjects.accessibleText.cut', "The rest of this text is not shown here.")}`;
+}
+
+/** A question with its choices, one per line, so the options can be read before answering. */
+export function describeCloudProjectQuestionText(question: { readonly text: string; readonly multiple?: boolean; readonly choices: readonly { readonly label: string }[] }): string {
+	if (!question.choices.length) {
+		return question.text;
+	}
+	const choices = question.choices.map(choice => `- ${choice.label}`);
+	return [question.text, question.multiple ? localize('cloudProjects.accessibleText.choicesMultiple', "Choices (more than one allowed):") : localize('cloudProjects.accessibleText.choices', "Choices:"), ...choices].join('\n');
 }
 
 /** The accessibility help for the list of projects that need attention. */
@@ -125,12 +137,19 @@ export function getCloudProjectsAccessibleViewHint(): string {
 	return localize('cloudProjects.help.accessibleView', "Where an item has long text, press Alt+F2 on it to read the full text in the accessible view. Escape closes it and returns focus to the item.");
 }
 
-/** One line per changed field of a proposal, so a comparison reads linearly: the field, then its value before and after. */
-export function describeCloudProjectProposalChangesText(changes: readonly { readonly field: string; readonly before: string | undefined; readonly after: string | undefined }[]): string {
-	const unavailable = localize('cloudProjects.accessibleText.unavailable', "unavailable");
-	return changes.map(change => [
-		change.field,
-		localize('cloudProjects.accessibleText.before', "Before: {0}", change.before === undefined ? unavailable : change.before),
-		localize('cloudProjects.accessibleText.after', "After: {0}", change.after === undefined ? unavailable : change.after),
-	].join('\n')).join('\n\n');
+/** The fields of a proposal, one block each: the field, then its value before and after. Says when the comparison is incomplete, as the page does. */
+export function describeCloudProjectProposalChangesText(detail: { readonly comparisonComplete: boolean; readonly truncated?: boolean; readonly changes: readonly { readonly field: string; readonly before: string | undefined; readonly after: string | undefined }[] }): string {
+	const unavailable = localize('cloudProjects.accessibleText.unavailable', "(unavailable)");
+	const none = localize('cloudProjects.accessibleText.none', "(none)");
+	const value = (text: string | undefined) => text === undefined ? unavailable : text || none;
+	return [
+		detail.truncated ? localize('cloudProjects.accessibleText.truncated', "This proposal is larger than can be shown here, so some values are unavailable. Review it on GitHub.") : undefined,
+		detail.comparisonComplete ? undefined : localize('cloudProjects.accessibleText.incomplete', "The current automation could not be compared with this proposal, so only the proposed values may be shown."),
+		detail.changes.length ? undefined : localize('cloudProjects.accessibleText.noChanges', "No changes to show."),
+		...detail.changes.map(change => [
+			change.field,
+			localize('cloudProjects.accessibleText.before', "Before: {0}", value(change.before)),
+			localize('cloudProjects.accessibleText.after', "After: {0}", value(change.after)),
+		].join('\n')),
+	].filter((part): part is string => !!part).join('\n\n');
 }

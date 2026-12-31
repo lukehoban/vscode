@@ -4,10 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { AccessibleContentProvider, AccessibleViewProviderId, AccessibleViewType } from '../../../../../platform/accessibility/browser/accessibleView.js';
 import { IAccessibleViewImplementation } from '../../../../../platform/accessibility/browser/accessibleViewRegistry.js';
 import { AccessibilityVerbositySettingId } from '../../../../../workbench/contrib/accessibility/browser/accessibilityConfiguration.js';
-import { findCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
+import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
+import { findCloudProjectAccessibleText, findCloudProjectFocusTarget } from './cloudProjectsAccessibleText.js';
 
 /** Alt+F2 for long text in the Cloud Projects pages, read from what the page already holds. */
 export class CloudProjectsAccessibleView implements IAccessibleViewImplementation {
@@ -16,17 +18,27 @@ export class CloudProjectsAccessibleView implements IAccessibleViewImplementatio
 	readonly priority = 125;
 	readonly name = 'cloud-projects-view';
 
-	getProvider(): AccessibleContentProvider | undefined {
+	getProvider(accessor: ServicesAccessor): AccessibleContentProvider | undefined {
 		const focused = dom.getActiveElement();
-		const text = dom.isHTMLElement(focused) ? findCloudProjectAccessibleText(focused) : undefined;
-		if (text === undefined) {
+		const found = dom.isHTMLElement(focused) ? findCloudProjectAccessibleText(focused) : undefined;
+		if (!dom.isHTMLElement(focused) || !found) {
 			return undefined;
 		}
+		const editorService = accessor.get(IEditorService);
+		const page = dom.findParentWithClass(focused, 'editor-instance');
 		return new AccessibleContentProvider(
 			AccessibleViewProviderId.CloudProjects,
 			{ type: AccessibleViewType.View },
-			() => text,
-			() => dom.isHTMLElement(focused) && focused.isConnected ? focused.focus() : undefined,
+			() => found.text,
+			() => {
+				// The page redraws on a timer, so the item may have been replaced; if it is gone, the page itself gets focus.
+				const target = findCloudProjectFocusTarget(focused, found.element, page && page.isConnected ? page : undefined);
+				if (target) {
+					target.focus();
+				} else {
+					editorService.activeEditorPane?.focus();
+				}
+			},
 			AccessibilityVerbositySettingId.CloudProjects,
 		);
 	}
