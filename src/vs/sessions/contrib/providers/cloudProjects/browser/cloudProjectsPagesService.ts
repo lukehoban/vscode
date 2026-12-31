@@ -7,12 +7,12 @@ import { addDisposableListener, EventType, onDidRegisterWindow } from '../../../
 import { mainWindow } from '../../../../../base/browser/window.js';
 import { timeout } from '../../../../../base/common/async.js';
 import { Event } from '../../../../../base/common/event.js';
-import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable } from '../../../../../base/common/lifecycle.js';
 import { waitForState } from '../../../../../base/common/observable.js';
 import { isEqual } from '../../../../../base/common/resources.js';
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { IWorkbenchContribution } from '../../../../../workbench/common/contributions.js';
-import { EditorsOrder } from '../../../../../workbench/common/editor.js';
+import { EditorsOrder, GroupModelChangeKind } from '../../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
 import { IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
 import { ISessionsService } from '../../../../../workbench/contrib/sessions/browser/sessionsService.js';
@@ -25,6 +25,7 @@ import { IEditorGroupsService } from '../../../../../workbench/services/editor/c
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { IWorkbenchLayoutService, Parts } from '../../../../../workbench/services/layout/browser/layoutService.js';
 import { ISessionsManagementService } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
+import { IAgentWorkbenchLayoutService } from '../../../../browser/workbench.js';
 import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
@@ -92,28 +93,57 @@ export class CloudProjectsPagesService extends Disposable implements ICloudProje
 		const open = ++this._lastOpen;
 		const sessionId = project.coordinator?.sessionId;
 		const resource = sessionId ? getCloudProjectsCoordinatorResource(sessionId) : undefined;
-		if (sessionId && resource
-			&& !isEqual(this._sessionsService.gridHost.session.get()?.resource, resource)
-			&& this._sessionsManagementService.getSession(resource)
-			&& (requested || !this._cloudProjectsService.mayOpeningSend(sessionId))
-		) {
-			this._sessionsService.showSession(resource, { preserveFocus: !requested });
+		let wasHidden = false;
+		const keepOnScreen = this._keepEditorPartOnScreen(() => {
+			wasHidden = true;
+			return open === this._lastOpen;
+		});
+		try {
+			if (sessionId && resource
+				&& !isEqual(this._sessionsService.gridHost.session.get()?.resource, resource)
+				&& this._sessionsManagementService.getSession(resource)
+				&& (requested || !this._cloudProjectsService.mayOpeningSend(sessionId))
+			) {
+				this._sessionsService.showSession(resource, { preserveFocus: !requested });
+			}
+			// Switching chats restores the tabs that chat had, which replaces every open tab, so the new one has to wait for that.
+			await timeout(0);
+			await waitForState(this._editorWorkingSetService.restoreState, state => !state.restoring);
+		} finally {
+			keepOnScreen.dispose();
 		}
-		// Switching chats restores the tabs that chat had, which replaces every open tab, so the new one has to wait for that.
-		await timeout(0);
-		await waitForState(this._editorWorkingSetService.restoreState, state => !state.restoring);
 		if (open !== this._lastOpen) {
 			return false;
 		}
+		if (wasHidden) {
+			// The chat only remembers changes made after its restore, so what was revealed during it is revealed once more.
+			this._layoutService.setPartHidden(true, Parts.EDITOR_PART);
+		}
 		this._layoutService.setPartHidden(false, Parts.EDITOR_PART);
 		return true;
+	}
+
+	/** Showing a chat whose side pane was closed hides the side pane. A page needs it, so an open one is back before the next frame. */
+	private _keepEditorPartOnScreen(isOpening: () => boolean): IDisposable {
+		if (!this._layoutService.isVisible(Parts.EDITOR_PART, mainWindow)) {
+			return Disposable.None;
+		}
+		return this._layoutService.onDidChangePartVisibility(event => {
+			if (event.partId === Parts.EDITOR_PART && !event.visible) {
+				queueMicrotask(() => {
+					if (isOpening()) {
+						this._layoutService.setPartHidden(false, Parts.EDITOR_PART);
+					}
+				});
+			}
+		});
 	}
 }
 
 // Eager, as it has to see the click that opens the first page.
 registerSingleton(ICloudProjectsPagesService, CloudProjectsPagesService, InstantiationType.Eager);
 
-/** Opens requested conversations, and keeps the page tabs in step with the listed projects. */
+/** Opens requested conversations, keeps the page tabs in step with the listed projects, and closes the side pane with its last tab. */
 export class CloudProjectsPagesContribution extends Disposable implements IWorkbenchContribution {
 	static readonly ID = 'sessions.contrib.cloudProjectsPages';
 
@@ -122,11 +152,20 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@IEditorService private readonly _editorService: IEditorService,
 		@ICloudProjectsDraftsService private readonly _drafts: ICloudProjectsDraftsService,
+		@ISessionsService private readonly _sessionsService: ISessionsService,
+		@ISessionEditorWorkingSetService private readonly _editorWorkingSetService: ISessionEditorWorkingSetService,
+		@IEditorGroupsService private readonly _editorGroupsService: IEditorGroupsService,
+		@IAgentWorkbenchLayoutService private readonly _layoutService: IAgentWorkbenchLayoutService,
 	) {
 		super();
 		this._register(this._cloudProjectsService.onDidRequestOpenSession(request => void pagesService.openConversation(request)));
 		this._register(this._cloudProjectsService.model.onDidChange(() => this._updateTabs()));
-		this._register(this._editorService.onDidEditorsChange(() => this._updateTabs()));
+		this._register(this._editorService.onDidEditorsChange(({ event }) => {
+			this._updateTabs();
+			if (event.kind === GroupModelChangeKind.EDITOR_CLOSE) {
+				this._closeEmptySidePane();
+			}
+		}));
 		this._register(this._cloudProjectsService.onDidChangeEnabled(() => {
 			if (!this._cloudProjectsService.enabled) {
 				this._drafts.clear();
@@ -134,6 +173,23 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 			}
 		}));
 		this._updateTabs();
+	}
+
+	/**
+	 * Closes the side pane once its last tab is closed. The layout strategies do so for sessions with a workspace and for
+	 * quick chats, but a coordinator chat is neither. As there, tabs that are replaced while switching chats don't count,
+	 * and neither does a side pane that several sessions share.
+	 */
+	private _closeEmptySidePane(): void {
+		if (this._cloudProjectsService.enabled
+			&& this._editorGroupsService.mainPart.groups.every(group => group.isEmpty)
+			&& !this._editorWorkingSetService.restoreState.get().restoring
+			&& !this._layoutService.isEditorPartAutoVisibilitySuppressed()
+			&& this._sessionsService.slotPanes.get().length <= 1
+			&& !this._layoutService.isVisible(Parts.AUXILIARYBAR_PART)
+		) {
+			this._layoutService.hideSidePane();
+		}
 	}
 
 	private _updateTabs(): void {
