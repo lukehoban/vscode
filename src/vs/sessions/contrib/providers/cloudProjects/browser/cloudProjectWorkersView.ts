@@ -14,7 +14,7 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { ICloudProjectSessionSummary } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsWriteOutcome } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsViewModelBase.js';
 import { CloudProjectsWorkersModel, CloudProjectsWorkersView } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersModel.js';
-import { describeCloudProjectsArchiveFinishedResult, describeCloudProjectWorkerStatus, groupCloudProjectWorkers } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
+import { describeCloudProjectsArchiveFinishedResult, describeCloudProjectWorkerStatus, groupCloudProjectWorkers, isCloudProjectWorkerSectionCollapsed } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { appendButton, captureFocus, describeWriteOutcome, relativeTime, restoreFocus, singleLine } from './cloudProjectInboxWorkersUtils.js';
 
 type WorkerEdit = { readonly sessionId: string; readonly mode: 'message' | 'rename' };
@@ -29,7 +29,7 @@ export class CloudProjectWorkersView extends Disposable {
 	private readonly _busy = new Set<string>();
 	private readonly _messages = new Map<string, string>();
 	private readonly _drafts = new Map<string, string>();
-	private readonly _collapsed = new Set<string>(['older']);
+	private readonly _collapsed = new Map<string, boolean>();
 	private readonly _root: HTMLElement;
 	private _renderedSignature: string | undefined;
 	private _pendingFocus: string | undefined;
@@ -115,8 +115,9 @@ export class CloudProjectWorkersView extends Disposable {
 			dom.append(this._content, dom.$('.cp-message', { role: 'status' }, localize('cloudProjects.workers.partial', "Only part of the workers could be loaded, so this list and its counts may be incomplete. Refresh to try again.")));
 		}
 		if (model.view === 'active') {
-			for (const section of groupCloudProjectWorkers(model.workers, Date.now())) {
-				const collapsed = this._collapsed.has(section.id);
+			const sections = groupCloudProjectWorkers(model.workers, Date.now());
+			for (const section of sections) {
+				const collapsed = isCloudProjectWorkerSectionCollapsed(section, sections, this._collapsed.get(section.id));
 				const element = dom.append(this._content, dom.$('section.cp-section'));
 				element.setAttribute('aria-label', section.label);
 				const heading = dom.append(element, dom.$('h2'));
@@ -124,9 +125,7 @@ export class CloudProjectWorkersView extends Disposable {
 				toggle.setAttribute('aria-expanded', String(!collapsed));
 				toggle.dataset.focusKey = `section:${section.id}`;
 				this._rowStore.add(dom.addDisposableListener(toggle, dom.EventType.CLICK, () => {
-					if (!this._collapsed.delete(section.id)) {
-						this._collapsed.add(section.id);
-					}
+					this._collapsed.set(section.id, !collapsed);
 					this._render();
 				}));
 				if (!collapsed) {

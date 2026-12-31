@@ -80,7 +80,10 @@
 }
 
 .cloud-project-view .cloud-project-button {
-	padding: 4px 12px;
+	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	line-height: 18px;
 	color: var(--vscode-button-secondaryForeground);
 	background: var(--vscode-button-secondaryBackground);
 	border: 1px solid var(--vscode-button-border, transparent);
@@ -104,6 +107,10 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
+}
+
+.cloud-project-view .cloud-project-summary-line .cloud-project-link-button {
+	padding-left: 0;
 }
 
 .cloud-project-view .cloud-project-link-button {

@@ -17,8 +17,8 @@ import {
 import { CloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock.js';
 import { CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
-import { filterCloudProjectArtifacts, getCloudProjectHeaderLines } from '../../common/cloudProjectsOverviewPresentation.js';
-import { parseCloudProjectCapacity, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
+import { filterCloudProjectArtifacts, getCloudProjectArtifactKind, getCloudProjectHeaderLines } from '../../common/cloudProjectsOverviewPresentation.js';
+import { getCloudProjectRepositoryFromUrl, parseCloudProjectCapacity, parseCloudProjectOutput, parseCloudProjectState } from '../../common/cloudProjectsOverviewTypes.js';
 
 function project(): ICloudProject {
 	return {
@@ -71,6 +71,26 @@ suite('Cloud Projects activity', () => {
 		assert.ok(texts(getCloudProjectHeaderLines(CloudProjectCondition.Ready, full, capacity)).some(t => t.startsWith('At capacity')));
 		assert.strictEqual(getCloudProjectHeaderLines(CloudProjectCondition.Stopped, free, undefined).length, 1);
 		assert.strictEqual(getCloudProjectHeaderLines(CloudProjectCondition.Ready, free, capacity).length, 1);
+	});
+
+	test('library kinds are plain words, never MIME types', () => {
+		assert.deepStrictEqual(['a.md', 'a.png', 'a.pdf', 'a.json', 'a.txt', 'a.csv', 'a.bin', 'noext'].map(name => getCloudProjectArtifactKind({ name })), ['Markdown', 'Image', 'PDF', 'JSON', 'Text', 'Text', 'File', 'File']);
+	});
+
+	test('an output without a repository takes owner/name from a strict GitHub address', () => {
+		const repo = (url: string | undefined) => getCloudProjectRepositoryFromUrl(url);
+		assert.deepStrictEqual({
+			pull: repo('https://github.com/octo/aster-editor/pull/42'),
+			issue: repo('https://github.com/octo/aster.editor/issues/7/'),
+			otherHost: repo('https://example.com/octo/aster/pull/1'),
+			lookalike: repo('https://github.com.evil.test/octo/aster/pull/1'),
+			http: repo('http://github.com/octo/aster/pull/1'),
+			notItem: repo('https://github.com/octo/aster/tree/main'),
+			extra: repo('https://github.com/octo/aster/pull/1/files'),
+			pr: parseCloudProjectOutput({ id: 'o', kind: 'pullRequest', url: 'https://github.com/octo/aster/pull/3' })?.repository,
+			withId: parseCloudProjectOutput({ id: 'o', kind: 'pullRequest', repositoryId: 5, url: 'https://github.com/octo/aster/pull/3' })?.repository,
+			artifact: parseCloudProjectOutput({ id: 'o', kind: 'artifact', url: 'https://github.com/octo/aster/pull/3' })?.repository,
+		}, { pull: 'octo/aster-editor', issue: 'octo/aster.editor', otherHost: undefined, lookalike: undefined, http: undefined, notItem: undefined, extra: undefined, pr: 'octo/aster', withId: undefined, artifact: undefined });
 	});
 
 	test('library search matches name, folder and kind', () => {

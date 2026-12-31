@@ -115,7 +115,7 @@ function getTime(value: string | undefined): number {
 /**
  * Sorts workers into sections. Needs Input and Working stay in front whatever their age; a worker that
  * has been quiet for 60 minutes, and a failure older than 72 hours or followed by a completed worker, go to
- * Ended and Older, which starts collapsed.
+ * Older, which starts collapsed unless it is the only section with rows.
  */
 export function groupCloudProjectWorkers(workers: readonly ICloudProjectSessionSummary[], now: number): ICloudProjectWorkerSection[] {
 	const buckets: Record<CloudProjectWorkerSectionId, ICloudProjectSessionSummary[]> = {
@@ -152,9 +152,17 @@ export function groupCloudProjectWorkers(workers: readonly ICloudProjectSessionS
 		{ id: CloudProjectWorkerSectionId.NeedsInput, label: localize('cloudProjects.workers.section.needsInput', "Needs Input"), collapsed: false, workers: buckets[CloudProjectWorkerSectionId.NeedsInput] },
 		{ id: CloudProjectWorkerSectionId.Failed, label: localize('cloudProjects.workers.section.failed', "Failed Runs"), collapsed: false, workers: buckets[CloudProjectWorkerSectionId.Failed] },
 		{ id: CloudProjectWorkerSectionId.Done, label: localize('cloudProjects.workers.section.done', "Done or Resting"), collapsed: false, workers: buckets[CloudProjectWorkerSectionId.Done] },
-		{ id: CloudProjectWorkerSectionId.Older, label: localize('cloudProjects.workers.section.older', "Ended and Older"), collapsed: true, workers: buckets[CloudProjectWorkerSectionId.Older] },
+		{ id: CloudProjectWorkerSectionId.Older, label: localize('cloudProjects.workers.section.older', "Older"), collapsed: true, workers: buckets[CloudProjectWorkerSectionId.Older] },
 	];
 	return sections.filter(section => section.workers.length > 0);
+}
+
+/** Whether a section is folded: the person's own choice wins, otherwise a section that starts collapsed opens when no other section has rows. */
+export function isCloudProjectWorkerSectionCollapsed(section: ICloudProjectWorkerSection, sections: readonly ICloudProjectWorkerSection[], userCollapsed: boolean | undefined): boolean {
+	if (userCollapsed !== undefined) {
+		return userCollapsed;
+	}
+	return section.collapsed && sections.some(other => other.id !== section.id);
 }
 
 /** The message after Archive All Finished, with skipped and failed workers reported separately and never as archived. */

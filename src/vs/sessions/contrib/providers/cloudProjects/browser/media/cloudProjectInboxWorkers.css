@@ -52,6 +52,9 @@
 	width: auto;
 	flex: none;
 	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	line-height: 18px;
 	white-space: nowrap;
 }
 
@@ -63,6 +66,25 @@
 
 .cloud-project-inbox .cp-select span {
 	white-space: nowrap;
+}
+
+.cloud-project-inbox .cp-select-field {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.cloud-project-inbox .cp-select-field select {
+	appearance: none;
+	padding-right: 22px;
+}
+
+.cloud-project-inbox .cp-select-arrow {
+	position: absolute;
+	right: 6px;
+	font-size: 14px;
+	pointer-events: none;
+	color: var(--vscode-input-foreground);
 }
 
 .cloud-project-inbox .cp-header-actions {
