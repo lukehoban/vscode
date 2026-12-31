@@ -23,6 +23,12 @@ export interface ICloudProjectsPagesService {
 	 */
 	openPage(project: ICloudProject, input: EditorInput): Promise<void>;
 
+	/**
+	 * Shows the coordinator chat of `project` with the tabs it last had beside it, or its Overview when there are none. As
+	 * in {@link openPage}, a chat that could send something is left alone; the Overview then says so.
+	 */
+	openProject(project: ICloudProject): Promise<void>;
+
 	/** Shows the coordinator chat of `project` with `page` still beside it, on the user's request: this may send undelivered messages. */
 	openChatBeside(project: ICloudProject, page: EditorInput): Promise<void>;
 

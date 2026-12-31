@@ -63,6 +63,15 @@
 	color: var(--vscode-badge-foreground);
 }
 
+/* The count of a project opens its Inbox. */
+.cloud-projects-view .cloud-projects-row .badge.clickable {
+	cursor: pointer;
+}
+
+.cloud-projects-view .cloud-projects-row .badge.clickable:hover {
+	text-decoration: underline;
+}
+
 /* The badge background matches the page in high contrast, so the badge gets an edge. The padding makes room for it. */
 .monaco-workbench.hc-black .cloud-projects-view .cloud-projects-row .badge,
 .monaco-workbench.hc-light .cloud-projects-view .cloud-projects-row .badge {

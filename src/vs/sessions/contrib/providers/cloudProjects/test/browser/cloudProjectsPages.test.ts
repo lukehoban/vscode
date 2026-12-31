@@ -167,7 +167,7 @@ suite('Cloud Projects pages', () => {
 		}, { switchingChats: 'open', suppressed: 'open' });
 	});
 
-	function createService(options: { mayOpeningSend: boolean; shown?: string; sidePane?: 'open' | 'closed' }) {
+	function createService(options: { mayOpeningSend: boolean; shown?: string; sidePane?: 'open' | 'closed'; hasTabs?: boolean }) {
 		const calls: string[] = [];
 		const partVisibility = store.add(new Emitter<IPartVisibilityChangeEvent>());
 		let sidePaneVisible = options.sidePane === 'open';
@@ -180,8 +180,9 @@ suite('Cloud Projects pages', () => {
 			},
 			new class extends mock<ISessionsService>() {
 				override readonly gridHost = new class extends mock<ISessionsService['gridHost']>() { override readonly session = shown; };
-				override showSession(_resource: URI, showOptions?: { preserveFocus?: boolean }): void {
+				override showSession(resource: URI, showOptions?: { preserveFocus?: boolean }): void {
 					calls.push(showOptions?.preserveFocus ? 'show chat' : 'show and focus chat');
+					shown.set(asSession(resource), undefined);
 					restoreState.set({ owner: undefined, restoring: true, applying: false }, undefined);
 					if (sidePaneVisible) {
 						sidePaneVisible = false;
@@ -208,7 +209,10 @@ suite('Cloud Projects pages', () => {
 				}
 			},
 			new class extends mock<IEditorGroupsService>() {
-				override readonly mainPart = new class extends mock<IEditorPart>() { override readonly activeGroup = new class extends mock<IEditorGroup>() { }; } as IEditorGroupsService['mainPart'];
+				override readonly mainPart = new class extends mock<IEditorPart>() {
+					override readonly groups = [];
+					override readonly activeGroup = new class extends mock<IEditorGroup>() { override readonly activeEditor = options.hasTabs ? store.add(new CloudProjectOverviewEditorInput(project('a'))) : null; };
+				} as IEditorGroupsService['mainPart'];
 			},
 			new class extends mock<IEditorService>() {
 				override async openEditor(...args: unknown[]): Promise<undefined> { calls.push(`open ${store.add(args[0] as EditorInput).getTitle()}`); }
@@ -234,6 +238,25 @@ suite('Cloud Projects pages', () => {
 		}, {
 			otherChatShown: ['show chat', 'tabs restored', 'open Overview - Project a'],
 			alreadyShown: ['open Overview - Project a'],
+			mayOpeningSend: ['open Overview - Project a'],
+			noCoordinator: ['open Overview - Project a'],
+		});
+	});
+
+	test('opening a project shows its chat with the tabs it had, or only the Overview when the chat could send', async () => {
+		const openProject = async (options: Parameters<typeof createService>[0], coordinator?: string) => {
+			const { service, calls } = createService(options);
+			await service.openProject(project('a', coordinator));
+			return calls;
+		};
+		assert.deepStrictEqual({
+			firstTime: await openProject({ mayOpeningSend: false }, 's'),
+			hasTabs: await openProject({ mayOpeningSend: false, hasTabs: true }, 's'),
+			mayOpeningSend: await openProject({ mayOpeningSend: true, shown: 'other', hasTabs: true }, 's'),
+			noCoordinator: await openProject({ mayOpeningSend: false }),
+		}, {
+			firstTime: ['show and focus chat', 'tabs restored', 'open Overview - Project a'],
+			hasTabs: ['show and focus chat', 'tabs restored'],
 			mayOpeningSend: ['open Overview - Project a'],
 			noCoordinator: ['open Overview - Project a'],
 		});

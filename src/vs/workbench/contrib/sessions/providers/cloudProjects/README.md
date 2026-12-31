@@ -6,6 +6,7 @@ Cloud Projects are named groups of GitHub repositories with a coordinator agent.
 
 - `sessions.cloudProjects.enabled` (default `false`, application scope) registers the provider, the project tree, the sections and the chat types. While it is off nothing is registered and no request is sent.
 - `sessions.cloudProjects.useMockProvider` (default `false`, hidden from the Settings editor) replaces the service with in-memory sample data for the project list, sections, automations and both chat types. It only matters when the first setting is on.
+- `sessions.cloudProjects.flatNavigation` (default `false`, experimental) is a prototype that replaces the project tree with one row per project and gives each project chat fixed tabs. See [Flat navigation](#flat-navigation).
 
 ## Running on sample data
 
@@ -25,6 +26,7 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | --- | --- |
 | Service, section registry, sessions provider | `browser/cloudProjectsService.ts`, `browser/cloudProjectsSessionsProvider.ts`, `browser/cloudProjectsProvider.contribution.ts` |
 | Project tree, create/refresh actions | `cloudProjectsView.ts`, `cloudProjects.contribution.ts` (views folder) |
+| Fixed tabs of a project chat (flat navigation) | `cloudProjectsFixedTabs.ts` (views folder) |
 | Page tabs beside the coordinator chat | `cloudProjectsPagesService.ts`, `cloudProjectPageEditor.ts` (views folder); `common/cloudProjectsPages.ts` |
 | Overview and Library | `cloudProjectOverview*.ts`, `cloudProjectLibrary*.ts`; `common/cloudProjectsOverview*.ts` |
 | Inbox and Workers | `cloudProjectInbox*.ts`, `cloudProjectWorkers*.ts`; `common/cloudProjectsInboxModel.ts`, `cloudProjectsWorkersModel.ts` |
@@ -44,6 +46,16 @@ A section opens as a tab in the side pane, and the project's coordinator chat sh
 - Opening or selecting Overview records that the user looked at the project. A tab that is restored does not.
 - The project tree selects the page in front, without taking focus or expanding a collapsed project. Tabs name the project only when pages of more than one project are open; the tooltip always does.
 - The Inbox and Automations views are kept while another tab is in front, so typed text is not lost. They implement `reveal`. Switching to another chat closes the tabs, but what was typed into an Inbox reply or answer and into the automation form stays in memory (`ICloudProjectsDraftsService`, never written to storage) and comes back when the page is shown again. It is dropped when it is sent, saved or cancelled, when the item was answered or changed in the meantime, when the project is no longer listed, and when the window closes. Unsaved project memory and built-in agent instructions in Settings are kept the same way and come back when Settings is opened again, only if the saved text they were based on is unchanged. A tab closed by hand also keeps its draft. Credentials and secrets are never kept, and neither are short fields such as the worker limit, caps and environments.
+
+## Flat navigation
+
+With `sessions.cloudProjects.flatNavigation` on, the Projects view lists each project once: pinned, then recent, then the others. Opening one goes through `ICloudProjectsPagesService.openProject`, which shows its coordinator chat and side pane. The chat is held back under the same rule as above; then only Overview opens, as an ordinary tab with the notice.
+
+- `CloudProjectsFixedTabsContribution` keeps Overview, Workers, Library and Automations as the first tabs while the coordinator chat of a listed project is shown. They are ordinary page editors that also report `EditorInputCapabilities.CannotClose`, so the tabs are saved and restored with the chat like any other.
+- Switching chats closes the outgoing tabs without force, which would keep tabs that can't be closed. So the capability is dropped as soon as another chat is shown, before its tabs are restored.
+- Missing tabs are added only while the side pane is open, so a closed one stays closed and loads nothing.
+- Inbox and Settings are ordinary tabs. Inbox opens from the count on the row, the row's context menu and the chat's notice; Settings from the context menu and the gear on the project's pages.
+- The count comes from the inbox summary and is refreshed every 30 seconds while the view is visible.
 
 ## How requests reach the service
 

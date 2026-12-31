@@ -15,7 +15,7 @@ import { AutomationSessionsListMode, ExternalSessionApplicationBadgeMode, InboxP
 import { IStringDictionary } from '../../../../base/common/collections.js';
 import product from '../../../../platform/product/common/product.js';
 import { BRANCH_PICKER_PULL_REQUESTS_SETTING, COLLAPSED_SESSION_OPTIONS_SHOW_ICONS_SETTING, ENVIRONMENT_PICKER_MANAGE_REMOTES_SETTING, ENVIRONMENT_PICKER_SETTING, NEW_SESSION_COMPOSER_OPTIONS_EXPANDED_SETTING, NEW_SESSION_CONNECTOR_RECOMMENDATIONS_SETTING, NEW_SESSION_WELCOME_GRAPHIC_SETTING, NEW_SESSION_WELCOME_GRAPHICS, NEW_SESSION_WELCOME_MESSAGES_SETTING, NEW_SESSION_WELCOME_NAME_SETTING, NEW_SESSION_WELCOME_PHRASES_SETTING, WORKSPACE_OPT_OUT_SETTING } from '../common/chatConstants.js';
-import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../common/cloudProjectsConstants.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../common/cloudProjectsConstants.js';
 
 /** The settings of the sessions list, of the sessions it opens and of its New Session composer. */
 export const sessionsListConfigurationProperties = {
@@ -245,6 +245,13 @@ export const sessionsListConfigurationProperties = {
 		scope: ConfigurationScope.APPLICATION,
 		included: false,
 		description: localize('sessions.cloudProjects.useMockProvider', "Uses local sample data for Cloud Projects, including the coordinator chat, instead of the service. Only has an effect when Cloud Projects is enabled."),
+	},
+	[CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING]: {
+		type: 'boolean',
+		default: false,
+		scope: ConfigurationScope.APPLICATION,
+		tags: ['experimental'],
+		description: localize('sessions.cloudProjects.flatNavigation', "Controls whether Cloud Projects lists each project as a single row and keeps its Overview, Workers, Library and Automations as fixed tabs beside its coordinator chat, instead of listing the pages below each project."),
 	},
 	[ENVIRONMENT_PICKER_SETTING]: {
 		type: 'boolean',
