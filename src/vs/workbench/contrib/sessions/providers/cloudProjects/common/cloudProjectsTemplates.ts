@@ -22,8 +22,26 @@ export interface ICloudProjectTemplate {
 	readonly description: string;
 	/** What the template adds, in words, as far as the service described it. */
 	readonly adds: readonly string[];
-	/** Names of the values a template asks for. They are not asked for in this version. */
-	readonly parameters: readonly string[];
+}
+
+/**
+ * Keeps the command identifiers of template requests that were not confirmed, per repository, for each template and
+ * choice of enabling. The repositories chosen are not part of the key, so choosing fewer repositories later still
+ * repeats the same request for a repository whose result was unknown.
+ */
+export class CloudProjectTemplateCommandIds {
+
+	private readonly _byTemplate = new Map<string, Map<string, string>>();
+
+	get(template: ICloudProjectTemplate, enable: boolean): Map<string, string> {
+		const key = `${template.id}|${enable}`;
+		let ids = this._byTemplate.get(key);
+		if (!ids) {
+			ids = new Map();
+			this._byTemplate.set(key, ids);
+		}
+		return ids;
+	}
 }
 
 /** What applying a template to one repository asks for. Only `enable` is always sent. */
@@ -73,7 +91,6 @@ function parseTemplate(value: unknown): ICloudProjectTemplate | undefined {
 		title: sanitizeCloudProjectsText(asString(record.title) ?? asString(record.name) ?? id, 120),
 		description: sanitizeCloudProjectsText(asString(record.description) ?? '', 600),
 		adds: collectNames(record.lanes),
-		parameters: collectNames(record.parameters),
 	};
 }
 
@@ -237,7 +254,7 @@ export class CloudProjectTemplatesMock implements ICloudProjectTemplatesProvider
 	constructor(private readonly _onApplied: (template: ICloudProjectTemplate, repository: ICloudProjectRepository, enable: boolean) => void) { }
 
 	private readonly _templates: readonly ICloudProjectTemplate[] = parseCloudProjectTemplates([
-		{ id: 'issue-triage', version: '1', title: 'Issue triage', description: 'Labels new issues and asks for missing details.', lanes: [{ title: 'Daily triage' }], parameters: [] },
+		{ id: 'issue-triage', version: '1', title: 'Issue triage', description: 'Labels new issues and asks for missing details.', lanes: [{ title: 'Daily triage' }] },
 		{ id: 'dependency-care', version: '2', title: 'Dependency care', description: 'Reviews outdated dependencies every week.', lanes: ['Weekly dependency review', 'Security alerts'] },
 		{ id: 'internal-only', version: '1', title: 'Hidden', catalog: false },
 	]);

@@ -36,7 +36,7 @@ import { classifyCloudProjectRevision, diffCloudProjectListValues, ICloudProject
 import { sanitizeCloudProjectsText } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectCondition, getCloudProjectCondition } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
 import { CloudProjectsWriteStatus, ICloudProjectsWriteUi } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
-import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
+import { applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, describeCloudProjectTemplateResults, ICloudProjectTemplate } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsTemplates.js';
 import { CloudProjectAutomationForm } from './cloudProjectAutomationForm.js';
 import { CloudProjectAutomationCredentialsPanel } from './cloudProjectAutomationCredentialsPanel.js';
 
@@ -130,7 +130,7 @@ export class CloudProjectAutomationsView extends Disposable {
 	private readonly _newButton: Button | undefined;
 	private readonly _templateButton: Button | undefined;
 	/** Identifiers of template requests that were not confirmed, so adding again sends the same request. */
-	private readonly _templateCommandIds = new Map<string, Map<string, string>>();
+	private readonly _templateCommandIds = new CloudProjectTemplateCommandIds();
 	private readonly _rowStore = this._register(new DisposableStore());
 	private readonly _form = this._register(new MutableDisposable<CloudProjectAutomationForm>());
 	private readonly _credentialsPanel = this._register(new MutableDisposable<CloudProjectAutomationCredentialsPanel>());
@@ -324,7 +324,7 @@ export class CloudProjectAutomationsView extends Disposable {
 				return;
 			}
 			const enable = confirmation.checkboxChecked === true;
-			const commandIds = this._getTemplateCommandIds(template, chosen, enable);
+			const commandIds = this._templateCommandIds.get(template, enable);
 			const ui: ICloudProjectsWriteUi = {
 				confirmRetryAfterUnknownOutcome: async actionLabel => (await this._dialogService.confirm({
 					type: 'warning',
@@ -337,9 +337,6 @@ export class CloudProjectAutomationsView extends Disposable {
 			};
 			const results = await applyCloudProjectTemplate(provider, ui, this._project.projectId, template, chosen, { enable }, commandIds);
 			const summary = describeCloudProjectTemplateResults(template, results);
-			if (results.every(result => result.status !== CloudProjectTemplateApplyStatus.Unknown)) {
-				this._templateCommandIds.delete(this._templateKey(template, chosen, enable));
-			}
 			const text = summary.lines.join('\n');
 			status(summary.lines.join(' '));
 			if (summary.needsAttention) {
@@ -347,7 +344,7 @@ export class CloudProjectAutomationsView extends Disposable {
 			} else {
 				this._notificationService.info(text);
 			}
-			if (results.some(result => result.status === CloudProjectTemplateApplyStatus.Applied)) {
+			if (results.some(result => result.status === CloudProjectTemplateApplyStatus.Applied || result.status === CloudProjectTemplateApplyStatus.AlreadyApplied || result.status === CloudProjectTemplateApplyStatus.Unknown)) {
 				await this._model.refresh();
 			}
 		} finally {
@@ -355,20 +352,6 @@ export class CloudProjectAutomationsView extends Disposable {
 				(trigger && trigger.element.isConnected ? trigger : this._templateButton ?? this._buttons.get('emptyTemplate'))?.focus();
 			}
 		}
-	}
-
-	private _templateKey(template: ICloudProjectTemplate, repositories: readonly { readonly repositoryId: string }[], enable: boolean): string {
-		return `${template.id}|${repositories.map(repository => repository.repositoryId).join(',')}|${enable}`;
-	}
-
-	private _getTemplateCommandIds(template: ICloudProjectTemplate, repositories: readonly { readonly repositoryId: string }[], enable: boolean): Map<string, string> {
-		const key = this._templateKey(template, repositories, enable);
-		let ids = this._templateCommandIds.get(key);
-		if (!ids) {
-			ids = new Map();
-			this._templateCommandIds.set(key, ids);
-		}
-		return ids;
 	}
 
 	private _openCredentials(automation: ICloudProjectAutomation): void {

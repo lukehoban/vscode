@@ -9,12 +9,12 @@ import { CloudProjectsApiClient, describeCloudProjectsPathForLog, type CloudProj
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
 import { CloudProjectAutomationsMock } from '../../common/cloudProjectsAutomationsMock.js';
 import {
-	applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplatesClient, describeCloudProjectTemplateResults,
+	applyCloudProjectTemplate, CloudProjectTemplateApplyStatus, CloudProjectTemplateCommandIds, CloudProjectTemplatesClient, describeCloudProjectTemplateResults,
 	ICloudProjectTemplate, ICloudProjectTemplateApplyRequest, ICloudProjectTemplatesProvider, parseCloudProjectTemplates,
 } from '../../common/cloudProjectsTemplates.js';
 import { ICloudProjectsWriteUi } from '../../common/cloudProjectsWriteRunner.js';
 
-const template: ICloudProjectTemplate = { id: 'issue-triage', version: '1', title: 'Issue triage', description: '', adds: [], parameters: [] };
+const template: ICloudProjectTemplate = { id: 'issue-triage', version: '1', title: 'Issue triage', description: '', adds: [] };
 const repositories = [{ repositoryId: '1', fullName: 'octo/a' }, { repositoryId: '2', fullName: 'octo/b' }];
 
 function createUi(retry = true): ICloudProjectsWriteUi & { readonly errors: string[]; retries: number } {
@@ -54,8 +54,8 @@ suite('Cloud Projects templates', () => {
 			],
 		});
 		assert.deepStrictEqual(templates, [
-			{ id: 'a', version: '3', title: 'A', description: 'Does A', adds: ['Daily', 'Weekly'], parameters: ['branch'] },
-			{ id: 'bare', version: '', title: 'bare', description: '', adds: [], parameters: [] },
+			{ id: 'a', version: '3', title: 'A', description: 'Does A', adds: ['Daily', 'Weekly'] },
+			{ id: 'bare', version: '', title: 'bare', description: '', adds: [] },
 		]);
 		assert.deepStrictEqual(parseCloudProjectTemplates('nonsense'), []);
 	});
@@ -127,6 +127,21 @@ suite('Cloud Projects templates', () => {
 			first: first.map(result => result.status), second: second.map(result => result.status),
 			sameIdentifier: provider.requests[0].commandId === provider.requests[1].commandId, kept: commandIds.size,
 		}, { first: [CloudProjectTemplateApplyStatus.Unknown], second: [CloudProjectTemplateApplyStatus.Applied], sameIdentifier: true, kept: 0 });
+	});
+
+	test('after A is applied and B is unknown, choosing only B sends B\'s same command identifier', async () => {
+		const provider = createProvider((request, attempt) => {
+			if (request.repository.repositoryId === '2' && attempt === 1) {
+				throw new CloudProjectsApiError('lost', 'http_503', 503, true);
+			}
+		});
+		const ids = new CloudProjectTemplateCommandIds();
+		const first = await applyCloudProjectTemplate(provider, createUi(false), 'p', template, repositories, { enable: false }, ids.get(template, false));
+		const second = await applyCloudProjectTemplate(provider, createUi(), 'p', template, [repositories[1]], { enable: false }, ids.get(template, false));
+		const bRequests = provider.requests.filter(request => request.repository.repositoryId === '2');
+		assert.deepStrictEqual({ first: first.map(result => result.status), second: second.map(result => result.status), sameIdentifier: bRequests[0].commandId === bRequests[1].commandId, requests: provider.requests.length }, {
+			first: [CloudProjectTemplateApplyStatus.Applied, CloudProjectTemplateApplyStatus.Unknown], second: [CloudProjectTemplateApplyStatus.Applied], sameIdentifier: true, requests: 3,
+		});
 	});
 
 	test('a sign-in that VS Code cannot give stops the remaining repositories and says so', async () => {
