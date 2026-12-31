@@ -254,7 +254,10 @@ class CloudProjectsChatContribution extends Disposable implements IWorkbenchCont
 		});
 		if (!picker) {
 			this._acceptedModels.delete(session.sessionResource);
-			this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined);
+			// The groups are shared by every open conversation, so one without models must not remove another's picker.
+			if (!this._acceptedModels.size) {
+				this._chatSessionsService.setOptionGroupsForSessionType(CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, 0, undefined);
+			}
 			return undefined;
 		}
 		const currentId = picker.values.get(MODEL_OPTION_GROUP_ID);
