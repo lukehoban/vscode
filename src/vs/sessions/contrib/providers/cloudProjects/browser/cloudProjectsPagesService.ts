@@ -25,6 +25,7 @@ import { ISessionsManagementService } from '../../../../../workbench/contrib/ses
 import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
 import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
+import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 
 export class CloudProjectsPagesService implements ICloudProjectsPagesService {
 	declare readonly _serviceBrand: undefined;
@@ -106,6 +107,7 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 		@ICloudProjectsPagesService pagesService: ICloudProjectsPagesService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
 		@IEditorService private readonly _editorService: IEditorService,
+		@ICloudProjectsDraftsService private readonly _drafts: ICloudProjectsDraftsService,
 	) {
 		super();
 		this._register(this._cloudProjectsService.onDidRequestOpenSession(request => void pagesService.openConversation(request)));
@@ -113,6 +115,7 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 		this._register(this._editorService.onDidEditorsChange(() => this._updateTabs()));
 		this._register(this._cloudProjectsService.onDidChangeEnabled(() => {
 			if (!this._cloudProjectsService.enabled) {
+				this._drafts.clear();
 				void this._editorService.closeEditors(this._editorService.getEditors(EditorsOrder.SEQUENTIAL).filter(({ editor }) => editor instanceof CloudProjectPageEditorInput));
 			}
 		}));
@@ -123,6 +126,10 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 		const pages = this._editorService.editors.filter(editor => editor instanceof CloudProjectPageEditorInput);
 		const state = this._cloudProjectsService.model.state;
 		const listed = state.kind === 'ready' ? [...state.projects, ...state.shared] : [];
+		if (state.kind === 'ready') {
+			// What was typed for a project that is gone is not kept.
+			this._drafts.retainProjects(new Set(listed.map(project => project.projectId)));
+		}
 		// The project is only named in the tabs when they would be ambiguous without it; the page itself always names it.
 		const showProjectName = new Set(pages.map(page => page.project.projectId)).size > 1;
 		for (const page of pages) {

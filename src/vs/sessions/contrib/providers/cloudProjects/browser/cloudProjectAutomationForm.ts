@@ -39,6 +39,20 @@ export interface ICloudProjectAutomationFormCallbacks {
 	cancel(): void;
 }
 
+/** What was typed into the form, for bringing it back when it is opened again. It holds no credentials: those are not part of this form. */
+export interface ICloudProjectAutomationFormDraft {
+	readonly name: string;
+	readonly prompt: string;
+	readonly schedules: readonly string[];
+	readonly eventTriggers: readonly CloudProjectAutomationTrigger[];
+	readonly otherTriggers: readonly CloudProjectAutomationTrigger[];
+	readonly repositoryId: string;
+	readonly enabled: boolean;
+	/** The chosen model, or `undefined` when none was chosen. */
+	readonly modelId: string | undefined;
+	readonly reasoningEffort: string | undefined;
+}
+
 /** The form to create or edit one automation. Everything it shows is set as text, never as markup. */
 export class CloudProjectAutomationForm extends Disposable {
 
@@ -75,11 +89,12 @@ export class CloudProjectAutomationForm extends Disposable {
 		_automation: ICloudProjectAutomation | undefined,
 		original: ICloudProjectAutomationOriginal | undefined,
 		private readonly _callbacks: ICloudProjectAutomationFormCallbacks,
+		private readonly _draft: ICloudProjectAutomationFormDraft | undefined,
 		@IContextViewService private readonly _contextViewService: IContextViewService,
 	) {
 		super();
-		this._eventTriggers = _automation?.triggers.filter(trigger => trigger.kind === 'event') ?? [];
-		this._otherTriggers = _automation?.triggers.filter(trigger => trigger.kind === 'other') ?? [];
+		this._eventTriggers = [...(_draft?.eventTriggers ?? _automation?.triggers.filter(trigger => trigger.kind === 'event') ?? [])];
+		this._otherTriggers = [...(_draft?.otherTriggers ?? _automation?.triggers.filter(trigger => trigger.kind === 'other') ?? [])];
 		this._currentModelId = original?.modelId ?? _automation?.modelId;
 		this._currentEffort = original?.reasoningEffort;
 
@@ -98,7 +113,7 @@ export class CloudProjectAutomationForm extends Disposable {
 			ariaLabel: localize('cloudProjects.automations.form.name', "Name"),
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
-		this._name.value = _automation?.name ?? '';
+		this._name.value = _draft?.name ?? _automation?.name ?? '';
 		this._nameError = nameLabel.error;
 
 		const promptLabel = this._field(localize('cloudProjects.automations.form.prompt', "Instructions"));
@@ -109,15 +124,21 @@ export class CloudProjectAutomationForm extends Disposable {
 			flexibleMaxHeight: 240,
 			inputBoxStyles: defaultInputBoxStyles,
 		}));
-		this._prompt.value = original?.prompt ?? '';
+		this._prompt.value = _draft?.prompt ?? original?.prompt ?? '';
 		this._promptError = promptLabel.error;
 
 		const schedulesSection = dom.append(this.element, dom.$('.form-section'));
 		dom.append(schedulesSection, dom.$('.form-label', undefined, localize('cloudProjects.automations.form.schedules', "Schedules")));
 		this._schedulesContainer = dom.append(schedulesSection, dom.$('.schedules'));
-		for (const trigger of _automation?.triggers ?? []) {
-			if (trigger.kind === 'schedule') {
-				this._addSchedule(trigger.cron, false, trigger);
+		if (_draft) {
+			for (const cron of _draft.schedules) {
+				this._addSchedule(cron, false, _automation?.triggers.find(trigger => trigger.kind === 'schedule' && trigger.cron === cron));
+			}
+		} else {
+			for (const trigger of _automation?.triggers ?? []) {
+				if (trigger.kind === 'schedule') {
+					this._addSchedule(trigger.cron, false, trigger);
+				}
 			}
 		}
 		this._triggerPreview = dom.append(schedulesSection, dom.$('.form-hint', { 'aria-live': 'polite' }));
@@ -145,11 +166,11 @@ export class CloudProjectAutomationForm extends Disposable {
 		for (const entry of repositories) {
 			dom.append(repository, dom.$<HTMLOptionElement>('option', { value: entry.repositoryId }, entry.fullName));
 		}
-		repository.value = _automation?.repositoryId ?? repositories[0]?.repositoryId ?? '';
+		repository.value = _automation?.repositoryId ?? (_draft && repositories.some(entry => entry.repositoryId === _draft.repositoryId) ? _draft.repositoryId : repositories[0]?.repositoryId) ?? '';
 		repository.disabled = !!_automation;
 		this._repository = repository;
 
-		this._enabled = this._register(new Checkbox(localize('cloudProjects.automations.form.enabled', "Enabled"), _automation?.enabled ?? true, defaultCheckboxStyles));
+		this._enabled = this._register(new Checkbox(localize('cloudProjects.automations.form.enabled', "Enabled"), _automation?.enabled ?? _draft?.enabled ?? true, defaultCheckboxStyles));
 		if (!_automation) {
 			const enabledRow = dom.append(this.element, dom.$('.form-section.checkbox-row'));
 			enabledRow.appendChild(this._enabled.domNode);
@@ -178,6 +199,23 @@ export class CloudProjectAutomationForm extends Disposable {
 
 	focus(): void {
 		this._name.focus();
+	}
+
+	/** What was typed so far. Triggers are as they are in the form; nothing is validated. */
+	getDraft(): ICloudProjectAutomationFormDraft {
+		const modelValue = this._modelSelect?.value;
+		const modelChosen = modelValue !== undefined && modelValue !== keepModel;
+		return {
+			name: this._name.value,
+			prompt: this._prompt.value,
+			schedules: this._schedules.map(row => row.input.value),
+			eventTriggers: this._eventTriggers,
+			otherTriggers: this._otherTriggers,
+			repositoryId: this._repository?.value ?? '',
+			enabled: this._enabled.checked,
+			modelId: this._modelSelect ? (modelChosen ? modelValue : undefined) : this._draft?.modelId,
+			reasoningEffort: this._modelSelect ? (modelChosen ? this._effortSelect?.value || undefined : undefined) : this._draft?.reasoningEffort,
+		};
 	}
 
 	private _field(label: string): { readonly field: HTMLElement; readonly error: HTMLElement } {
@@ -421,7 +459,10 @@ export class CloudProjectAutomationForm extends Disposable {
 		for (const model of models) {
 			dom.append(select, dom.$<HTMLOptionElement>('option', { value: model.id }, model.name));
 		}
-		select.value = this._currentModelId && models.some(model => model.id === this._currentModelId) ? this._currentModelId : keepModel;
+		const draftModel = this._draft?.modelId;
+		select.value = draftModel !== undefined && (draftModel === '' && isEdit || models.some(model => model.id === draftModel))
+			? draftModel
+			: this._currentModelId && models.some(model => model.id === this._currentModelId) ? this._currentModelId : keepModel;
 		const effort = dom.append(this._modelSection, dom.$<HTMLSelectElement>('select.form-select', { 'aria-label': localize('cloudProjects.automations.form.effort', "Reasoning effort") }));
 		const currentEffort = this._currentEffort;
 		const refreshEfforts = () => {
@@ -433,7 +474,9 @@ export class CloudProjectAutomationForm extends Disposable {
 			}
 			effort.style.display = efforts.length ? '' : 'none';
 			// The current effort is kept while the model supports it; otherwise it goes back to the default.
-			effort.value = currentEffort !== undefined && efforts.includes(currentEffort) && select.value === this._currentModelId ? currentEffort : '';
+			const draftEffort = this._draft?.modelId === select.value ? this._draft.reasoningEffort : undefined;
+			effort.value = draftEffort !== undefined && efforts.includes(draftEffort) ? draftEffort
+				: currentEffort !== undefined && efforts.includes(currentEffort) && select.value === this._currentModelId ? currentEffort : '';
 		};
 		this._register(dom.addDisposableListener(select, dom.EventType.CHANGE, refreshEfforts));
 		refreshEfforts();
