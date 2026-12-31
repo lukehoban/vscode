@@ -65,7 +65,6 @@ The `common` tests have no DOM or Electron dependency, so they also run bundled 
 
 ## Known gaps
 
-- The model picker of a coordinator only shows when its chat is a tab; the main chat area of the Agents window does not render the toolbar it is in.
 - Desktop only; the web build reports Cloud Projects as unavailable.
 - Views have no DOM tests; only the logic in `common/` is tested.
 - The chat option groups (model and effort) are registered per session type, so with several coordinator chats open they reflect the most recently read one; the selected values are per chat.
