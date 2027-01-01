@@ -1,0 +1,29 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* A list row with the focus and selection colors: a project color may not be readable on them, so the icon follows the text. */
+.cloud-projects-view .monaco-list:focus .monaco-list-row.selected .cloud-projects-row .icon {
+	/* Takes precedence over the inline color of the project. */
+	color: inherit !important;
+}
+
+.quick-input-list-icon.cloud-project-picker-icon {
+	background-color: currentColor;
+	mask-position: left center;
+	mask-repeat: no-repeat;
+	mask-size: 16px 16px;
+}
+
+@media (forced-colors: active) {
+	.cloud-projects-view .cloud-projects-row .icon {
+		/* Takes precedence over the inline color of the project. */
+		color: inherit !important;
+	}
+
+	.quick-input-list-icon.cloud-project-picker-icon {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
+}

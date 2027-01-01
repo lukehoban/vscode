@@ -38,7 +38,9 @@ import { CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING } from '../../../../../workbench
 import { getRecentCloudProjects, ICloudProjectsPinState, sortCloudProjectsForFlatList, sortPinnedCloudProjectsFirst } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPins.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
-import { canRemoveCloudProjectRepository, cloudProjectIcon, ICloudProjectWorkerSession, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { canRemoveCloudProjectRepository, ICloudProjectWorkerSession } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { cloudProjectIcon, ICloudProjectIcon, sanitizeCloudProjectColor } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAppearance.js';
+import { renderCloudProjectIcon } from './cloudProjectIcons.js';
 import { CloudProjectRowActionId, describeCloudProjectInboxCount, describeCloudProjectRowAction, joinCloudProjectAriaLabel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { describeCloudProjectWorkerStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
 import { CloudProjectCondition, getCloudProjectActionAvailability, getCloudProjectCondition, describeCloudProjectsRefusal, shouldOpenCloudProjectsTreeElement } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsModel.js';
@@ -169,7 +171,7 @@ class CloudProjectsRenderer implements ITreeRenderer<CloudProjectsTreeElement, F
 	renderElement(node: ITreeNode<CloudProjectsTreeElement, FuzzyScore>, _index: number, template: ITemplateData): void {
 		const element = node.element;
 		const presentation = getPresentation(element);
-		template.icon.className = `icon ${ThemeIcon.asClassName(presentation.icon)}`;
+		renderCloudProjectIcon(template.icon, presentation.icon);
 		template.icon.style.color = presentation.color ?? '';
 		// Text from the service is untrusted, so it is only ever set as text.
 		template.label.textContent = presentation.label;
@@ -197,7 +199,7 @@ class CloudProjectsRenderer implements ITreeRenderer<CloudProjectsTreeElement, F
 }
 
 interface IPresentation {
-	readonly icon: ThemeIcon;
+	readonly icon: ThemeIcon | ICloudProjectIcon;
 	readonly label: string;
 	readonly description?: string;
 	readonly badge?: string;

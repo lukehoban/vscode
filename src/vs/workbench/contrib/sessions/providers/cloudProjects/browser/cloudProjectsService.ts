@@ -13,7 +13,7 @@ import { InstantiationType, registerSingleton } from '../../../../../../platform
 import { createDecorator, IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
-import { ICloudProject } from '../common/cloudProjects.js';
+import { CloudProjectsMockProvider, cloudProjectsAppearanceSamples, ICloudProject } from '../common/cloudProjects.js';
 import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '../common/cloudProjectsApi.js';
 import { CloudProjectAutomationsClient, ICloudProjectAutomationsProvider } from '../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../common/cloudProjectsAutomationsMock.js';
@@ -165,7 +165,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 
 	get management(): ICloudProjectsManagement {
 		if (this._useMock) {
-			return this._mock ??= new CloudProjectsMockManagement();
+			return this._mock ??= new CloudProjectsMockManagement(new CloudProjectsMockProvider(cloudProjectsAppearanceSamples));
 		}
 		if (!this._client) {
 			const api = this._createApiClient();

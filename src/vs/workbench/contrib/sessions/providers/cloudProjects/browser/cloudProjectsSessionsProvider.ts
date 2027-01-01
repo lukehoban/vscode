@@ -13,6 +13,7 @@ import { ChatInteractivity, IChat, ISession, ISessionEnvironment, ISessionType, 
 import { CLOUD_PROJECTS_SESSIONS_PROVIDER_ID } from '../../../common/cloudProjectsConstants.js';
 import { IChatMovedEvent, ISessionChangeEvent, ISessionModelPickerOptions, ISessionModelsSnapshot, ISessionsProvider } from '../../../common/sessionsProvider.js';
 import { ICloudProject } from '../common/cloudProjects.js';
+import { cloudProjectCodicon } from '../common/cloudProjectsAppearance.js';
 import { CLOUD_PROJECTS_COORDINATOR_SESSION_TYPE, getCloudProjectsCoordinatorResource } from '../common/cloudProjectsChat.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
 
@@ -34,6 +35,8 @@ function getLastActivity(project: ICloudProject): Date {
 function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: string): IPublishedCoordinatorSession {
 	const resource = getCloudProjectsCoordinatorResource(coordinatorSessionId);
 	const owner = {};
+	// The list can only show a codicon, so this is the closest one.
+	let icon = cloudProjectCodicon(project.icon);
 	const title = observableValue(owner, project.name);
 	const updatedAt = observableValue(owner, getLastActivity(project));
 	const status = constObservable(SessionStatus.Completed);
@@ -73,7 +76,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 		harness: 'copilot',
 		environment: 'cloud-projects',
 		application: constObservable(getSessionApplication('vscode')),
-		icon: Codicon.project,
+		get icon() { return icon; },
 		createdAt: new Date(project.createdAt),
 		workspace,
 		groupLabel: PROVIDER_LABEL,
@@ -101,6 +104,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 				return false;
 			}
 			signature = nextSignature;
+			icon = cloudProjectCodicon(nextProject.icon);
 			title.set(nextProject.name, undefined);
 			updatedAt.set(getLastActivity(nextProject), undefined);
 			return true;

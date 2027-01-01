@@ -143,6 +143,22 @@ suite('Cloud Projects sessions provider', () => {
 		}
 	});
 
+	test('shows the closest codicon of the project and follows a change of it', async () => {
+		const store = new DisposableStore();
+		try {
+			let project: ICloudProject = { projectId: 'p', name: 'P', icon: 'Bug', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', repositories: { mode: 'selected', repositories: [] }, coordinator: { sessionId: 'c' } };
+			const { model, provider } = setup(store, async () => ({ projects: [project], writable: true }));
+			await model.refresh();
+			const [session] = provider.getSessions();
+			const before = session.icon.id;
+			project = { ...project, icon: 'Rocket' };
+			await model.refresh();
+			assert.deepStrictEqual({ before, after: session.icon.id }, { before: 'bug', after: 'rocket' });
+		} finally {
+			store.dispose();
+		}
+	});
+
 	test('reports no models and offers Auto, so the Sessions model picker stays hidden beside the coordinator chat picker', () => {
 		const store = new DisposableStore();
 		try {
