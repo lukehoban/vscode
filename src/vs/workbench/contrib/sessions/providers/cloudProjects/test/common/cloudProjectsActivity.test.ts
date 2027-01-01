@@ -16,6 +16,7 @@ import {
 	sortCloudProjectActivity,
 } from '../../common/cloudProjectsActivity.js';
 import { CloudProjectActivityNames } from '../../common/cloudProjectsActivityNames.js';
+import { CloudProjectsCoordinatorActivityReader } from '../../common/cloudProjectsCoordinatorActivity.js';
 import { CloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock.js';
 import { CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
@@ -91,6 +92,32 @@ suite('Cloud Projects activity', () => {
 		}
 		assert.deepStrictEqual({ counts, titles: [...names.workerTitles] }, { counts: [0, 1, 2, 2, 3], titles: [['a', 'Alpha']] });
 		names.dispose();
+	});
+
+	test('reads coordinators from the list of sessions, and those it leaves out on their own but not at every poll', async () => {
+		const paths: string[] = [];
+		let now = 0;
+		const api = {
+			get: async <T>(path: string): Promise<T> => {
+				paths.push(path);
+				if (path === 'sessions/c2') {
+					return { session: { sessionId: 'c2', updatedAt: 't2' } } as T;
+				}
+				if (path === 'sessions/c3') {
+					throw new Error('gone');
+				}
+				return { sessions: [{ sessionId: 'c1', updatedAt: 't1' }, { sessionId: 'worker', updatedAt: 't9' }] } as T;
+			}
+		};
+		const reader = new CloudProjectsCoordinatorActivityReader(api, () => now);
+		const first = [...await reader.read(['c1', 'c2', 'c3'])];
+		await reader.read(['c1', 'c2', 'c3']);
+		now = 10 * 60_000;
+		await reader.read(['c1', 'c2']);
+		assert.deepStrictEqual({ first, paths }, {
+			first: [['c1', 't1'], ['c2', 't2']],
+			paths: ['sessions?view=active', 'sessions/c2', 'sessions/c3', 'sessions?view=active', 'sessions?view=active', 'sessions/c2'],
+		});
 	});
 
 	test('merges pages without duplicates and sorts waiting sessions first', () => {

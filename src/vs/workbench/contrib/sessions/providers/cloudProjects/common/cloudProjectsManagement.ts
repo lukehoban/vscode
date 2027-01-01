@@ -9,7 +9,8 @@ import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { ICloudProjectSessionSummary, parseCloudProjectSettings } from './cloudProjectsDataModels.js';
 import { ICloudProjectsDataProvider, versionHeaders } from './cloudProjectsDataClient.js';
-import { CloudProjectsMockDataClient } from './cloudProjectsMockDataClient.js';
+import { CloudProjectsMockDataClient, mockCoordinatorSessionId } from './cloudProjectsMockDataClient.js';
+import { CloudProjectsCoordinatorActivityReader } from './cloudProjectsCoordinatorActivity.js';
 import { cloudProjectsPaths } from './cloudProjectsPaths.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { parseCloudProjectsCommandReceipt } from './cloudProjectsChatApi.js';
@@ -97,6 +98,8 @@ export interface ICloudProjectsManagement {
 	listSharedProjects(): Promise<ICloudProjectsSharedList>;
 	/** The workers of one project. `complete` is false when the list was cut short, so it can be shown as partial. */
 	listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }>;
+	/** When each of these coordinators was last active, as far as the service says. Never fails. */
+	getCoordinatorActivity(coordinatorSessionIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
 	getOpenInboxCount(projectId: string): Promise<number>;
 	/** Reads one page, counted from 1, of the repositories the person can add. */
 	searchRepositories(query: string, page?: number): Promise<readonly ICloudProjectRepository[]>;
@@ -203,7 +206,15 @@ async function countOpenInboxEntries(data: ICloudProjectsDataProvider, projectId
 /** Reads and writes projects over the Cloud Projects HTTP service. */
 export class CloudProjectsManagementClient implements ICloudProjectsManagement {
 
-	constructor(private readonly api: CloudProjectsApiClient, private readonly data: ICloudProjectsDataProvider) { }
+	private readonly _coordinatorActivity: CloudProjectsCoordinatorActivityReader;
+
+	constructor(private readonly api: CloudProjectsApiClient, private readonly data: ICloudProjectsDataProvider) {
+		this._coordinatorActivity = new CloudProjectsCoordinatorActivityReader(api);
+	}
+
+	getCoordinatorActivity(coordinatorSessionIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+		return this._coordinatorActivity.read(coordinatorSessionIds);
+	}
 
 	async listProjects(): Promise<ICloudProjectsIndex> {
 		const index = parseCloudProjectsIndex(await this.api.get<unknown>('projects'));
@@ -376,6 +387,7 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 
 	private _projects: ICloudProject[] | undefined;
 	private _version = 1;
+	private readonly _created = Date.now();
 	private readonly _handledCommands = new Set<string>();
 
 	constructor(
@@ -399,6 +411,10 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 	async listWorkerSessions(projectId: string, coordinatorSessionId: string): Promise<{ readonly workers: readonly ICloudProjectWorkerSession[]; readonly complete: boolean }> {
 		const { workers, complete } = await this.data.listProjectWorkers({ projectId, coordinatorSessionId });
 		return { workers: toWorkerSessions(workers), complete };
+	}
+
+	async getCoordinatorActivity(coordinatorSessionIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+		return new Map(coordinatorSessionIds.includes(mockCoordinatorSessionId) ? [[mockCoordinatorSessionId, new Date(this._created - 30 * 60_000).toISOString()]] : []);
 	}
 
 	async getOpenInboxCount(projectId: string): Promise<number> {

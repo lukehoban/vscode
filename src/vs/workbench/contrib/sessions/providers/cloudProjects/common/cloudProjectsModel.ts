@@ -107,6 +107,7 @@ export class CloudProjectsModel extends Disposable {
 	private _refreshing = false;
 	private _current: Promise<void> | undefined;
 	private readonly _projectIdByCoordinator = new Map<string, string>();
+	private readonly _activityByCoordinator = new Map<string, string>();
 
 	constructor(private readonly management: () => ICloudProjectsManagement) {
 		super();
@@ -196,11 +197,39 @@ export class CloudProjectsModel extends Disposable {
 		}
 		this._setState({
 			kind: 'ready',
-			projects: index.value.projects,
+			projects: this._withActivity(index.value.projects),
 			shared: shared.status === 'fulfilled' ? shared.value.projects : [],
 			sharedUnavailable: shared.status === 'rejected',
 			sharedTruncated: shared.status === 'fulfilled' && shared.value.truncated,
 			writable: index.value.writable,
+		});
+		// The list of projects never waits for, or fails with, the times of their coordinators.
+		void this._readActivity(generation, management, index.value.projects);
+	}
+
+	private async _readActivity(generation: number, management: ICloudProjectsManagement, projects: readonly ICloudProject[]): Promise<void> {
+		const coordinators = projects.flatMap(project => project.coordinator?.sessionId && !project.orchestrator ? [project.coordinator.sessionId] : []);
+		if (coordinators.length === 0) {
+			return;
+		}
+		let changed = false;
+		try {
+			for (const [sessionId, time] of await management.getCoordinatorActivity(coordinators)) {
+				changed = changed || this._activityByCoordinator.get(sessionId) !== time;
+				this._activityByCoordinator.set(sessionId, time);
+			}
+		} catch {
+			return;
+		}
+		if (changed && generation === this._generation && this._state.kind === 'ready' && !this._store.isDisposed) {
+			this._setState({ ...this._state, projects: this._withActivity(this._state.projects) });
+		}
+	}
+
+	private _withActivity(projects: readonly ICloudProject[]): readonly ICloudProject[] {
+		return projects.map(project => {
+			const lastActivityAt = project.coordinator?.sessionId ? this._activityByCoordinator.get(project.coordinator.sessionId) : undefined;
+			return lastActivityAt ? { ...project, coordinator: { ...project.coordinator, lastActivityAt } } : project;
 		});
 	}
 

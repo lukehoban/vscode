@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { timeout } from '../../../../../../../base/common/async.js';
 import { DisposableStore } from '../../../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
@@ -70,6 +71,33 @@ suite('Cloud Projects sessions provider', () => {
 		const provider = store.add(new CloudProjectsSessionsProvider(model));
 		return { model, provider };
 	}
+
+	test('shows when the coordinator was last active, not when the project was last changed', async () => {
+		const store = new DisposableStore();
+		try {
+			const project = (id: string): ICloudProject => ({ projectId: id, name: id, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-02T00:00:00.000Z', repositories: { mode: 'selected', repositories: [] }, coordinator: { sessionId: `c-${id}` } });
+			let times = new Map([['c-active', '2025-01-05T00:00:00.000Z'], ['c-older', '2025-01-01T12:00:00.000Z']]);
+			const management = {
+				listProjects: async () => ({ projects: [project('active'), project('older'), project('unknown')], writable: true }),
+				listSharedProjects: async () => ({ projects: [], truncated: false }), getGrantState: async () => 'granted',
+				getCoordinatorActivity: async () => times,
+			} as unknown as ICloudProjectsManagement;
+			const model = store.add(new CloudProjectsModel(() => management));
+			const provider = store.add(new CloudProjectsSessionsProvider(model));
+			const read = () => provider.getSessions().map(session => session.updatedAt.get().toISOString().slice(0, 10));
+
+			await model.refresh();
+			await timeout(0);
+			const first = read();
+			// A later read that says nothing keeps what is known.
+			times = new Map();
+			await model.refresh();
+			await timeout(0);
+			assert.deepStrictEqual([first, read()], [['2025-01-05', '2025-01-02', '2025-01-02'], ['2025-01-05', '2025-01-02', '2025-01-02']]);
+		} finally {
+			store.dispose();
+		}
+	});
 
 	test('keeps its sessions while loading or after a failed read and clears them when access is lost', async () => {
 		const store = new DisposableStore();
