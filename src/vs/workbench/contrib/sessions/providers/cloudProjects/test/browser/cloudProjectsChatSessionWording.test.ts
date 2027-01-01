@@ -12,6 +12,7 @@ import { NullLogService } from '../../../../../../../platform/log/common/log.js'
 import { IChatProgressResponseContent, Response as ChatResponse } from '../../../../../chat/common/model/chatModel.js';
 import { IChatAgentRequest } from '../../../../../chat/common/participants/chatAgents.js';
 import { CloudProjectsMockChatBackend } from '../../common/cloudProjectsChatMock.js';
+import { ICloudProjectMessage } from '../../common/cloudProjects.js';
 import { ICloudProjectChatSnapshot } from '../../common/cloudProjectsChat.js';
 import { CloudProjectsOutbox } from '../../common/cloudProjectsOutbox.js';
 import { createCloudProjectsQuestionPart } from '../../common/cloudProjectsChatHistory.js';
@@ -94,18 +95,19 @@ suite('Cloud Projects chat wording', () => {
 		assert.deepStrictEqual({ before, changes, participants: [...new Set(session.history.map(item => item.participant))] }, { before: false, changes: [true], participants: ['worker'] });
 	});
 
-	test('a reply that streams in reads the same as once it is recorded, with a paragraph per message', () => runWithFakedTimers({}, async () => {
-		const first = ['```js\nlet a', '```js\nlet a = 1;\n```\n- o', '```js\nlet a = 1;\n```\n- one\n- two'];
-		const steps: readonly (readonly string[])[] = [[], [first[0]], [first[1]], [first[2]], [first[2], 'Do'], [first[2], 'Done.']];
-		let step = 0;
+	/** Sends a message and answers reads with each step in turn, long enough for a poll to see it. Needs faked timers. Returns the reply after every update while it streamed, and as recorded. */
+	async function streamReply(steps: readonly (readonly ICloudProjectMessage[])[]) {
+		const stepDuration = 10_000;
+		let sentAt: number | undefined;
 		const backend = new class extends CloudProjectsMockChatBackend {
 			override async getSnapshot(sessionId: string): Promise<ICloudProjectChatSnapshot | undefined> {
-				const texts = steps[step];
-				const isLast = step === steps.length - 1;
-				step = step === 0 || isLast ? step : step + 1;
-				return { session: { sessionId, status: 'idle', activeTurnId: isLast || !texts.length ? undefined : 'turn', messages: texts.map((text, index) => ({ id: `message-${index}`, role: 'assistant', text, tools: [], parts: [{ kind: 'text', text }], images: [] })) }, history: {} };
+				if (sentAt === undefined) {
+					return { session: { sessionId, status: 'idle', messages: [] }, history: {} };
+				}
+				const step = Math.min(Math.floor((Date.now() - sentAt) / stepDuration), steps.length - 1);
+				return { session: { sessionId, status: 'idle', activeTurnId: step < steps.length - 1 ? 'turn' : undefined, messages: steps[step] }, history: {} };
 			}
-			override async sendCommand(): Promise<void> { step = 1; }
+			override async sendCommand(): Promise<void> { sentAt = Date.now(); }
 		};
 		const session = store.add(new CloudProjectsCoordinatorChatSession({
 			sessionResource: URI.parse('cloud-projects:/session-a'),
@@ -117,15 +119,72 @@ suite('Cloud Projects chat wording', () => {
 			logService: new NullLogService(),
 		}));
 		await session.load();
-		const text = (response: ChatResponse) => response.value.map(part => part.kind === 'markdownContent' ? part.content.value : part.kind);
-		const live = store.add(new ChatResponse([]));
+		const read = (response: ChatResponse) => response.value.map(part => part.kind === 'markdownContent' ? part.content.value : part.kind);
+		const response = store.add(new ChatResponse([]));
+		const live: string[][] = [];
 		const request: Partial<IChatAgentRequest> = { message: 'hello', variables: { variables: [] } };
-		await session.send(request as IChatAgentRequest, parts => parts.forEach(part => live.updateContent(part as IChatProgressResponseContent)), CancellationToken.None);
+		await session.send(request as IChatAgentRequest, parts => {
+			parts.forEach(part => response.updateContent(part as IChatProgressResponseContent));
+			live.push(read(response));
+		}, CancellationToken.None);
 		const recorded = store.add(new ChatResponse([]));
 		session.history.forEach(item => item.type === 'response' && item.parts.forEach(part => recorded.updateContent(part as IChatProgressResponseContent)));
+		return { live, recorded: read(recorded) };
+	}
+
+	const reply = (id: string, parts: ICloudProjectMessage['parts'], tools: ICloudProjectMessage['tools'] = []): ICloudProjectMessage => ({ id, role: 'assistant', text: parts.map(part => part.text ?? '').join(''), tools, parts, images: [] });
+	const piece = (text: string) => ({ kind: 'text', text });
+
+	test('a reply that streams in reads the same as once it is recorded, with a paragraph per message', () => runWithFakedTimers({}, async () => {
+		const first = ['```js\nlet a', '```js\nlet a = 1;\n```\n- o', '```js\nlet a = 1;\n```\n- one\n- two'];
+		const { live, recorded } = await streamReply([[first[0]], [first[1]], [first[2]], [first[2], 'Do'], [first[2], 'Done.']]
+			.map(texts => texts.map((text, index) => reply(`message-${index}`, [piece(text)]))));
 
 		const expected = [`${first[2]}\n\nDone.`];
-		assert.deepStrictEqual({ live: text(live), recorded: text(recorded) }, { live: expected, recorded: expected });
+		assert.deepStrictEqual({ live: live.at(-1), recorded }, { live: expected, recorded: expected });
+	}));
+
+	test('every piece of a message streams in once and in order, and the next message starts a paragraph', () => runWithFakedTimers({}, async () => {
+		const one = [piece('```js\nlet a')];
+		const two = [...one, piece(' = 1;\n```\n- o')];
+		const three = [...one, piece(' = 1;\n```\n- one'), piece('\n- two')];
+		assert.deepStrictEqual(await streamReply([[reply('a', one)], [reply('a', two)], [reply('a', three)], [reply('a', three), reply('b', [piece('Do'), piece('ne.')])]]), {
+			live: [
+				['```js\nlet a'],
+				['```js\nlet a = 1;\n```\n- o'],
+				['```js\nlet a = 1;\n```\n- one\n- two'],
+				['```js\nlet a = 1;\n```\n- one\n- two\n\nDone.'],
+			],
+			recorded: ['```js\nlet a = 1;\n```\n- one\n- two\n\nDone.'],
+		});
+	}));
+
+	test('pieces around a tool call stream in once and in order', () => runWithFakedTimers({}, async () => {
+		const tool = { kind: 'tool', toolId: 't' };
+		const running = [{ id: 't', name: 'view', status: 'running' }];
+		const done = [{ id: 't', name: 'view', status: 'completed' }];
+		const { live, recorded } = await streamReply([
+			[reply('a', [piece('Look')])],
+			[reply('a', [piece('Looking.'), tool], running)],
+			[reply('a', [piece('Looking.'), tool, piece('Fou')], done)],
+			[reply('a', [piece('Looking.'), tool, piece('Found'), piece(' it.')], done)],
+		]);
+		const withoutProgress = (values: readonly string[]) => values.filter(value => value !== 'progressMessage');
+		assert.deepStrictEqual({ live: live.map(withoutProgress), recorded }, {
+			live: [
+				['Look'],
+				['Looking.'],
+				['Looking.', 'toolInvocationSerialized', 'Fou'],
+				['Looking.', 'toolInvocationSerialized', 'Found it.'],
+			],
+			recorded: ['Looking.', 'toolInvocationSerialized', 'Found it.'],
+		});
+	}));
+
+	test('text split into other pieces while it streams is not shown twice', () => runWithFakedTimers({}, async () => {
+		const expected = ['One. Two. Three.'];
+		const { live, recorded } = await streamReply([[reply('a', [piece('One. Two.')])], [reply('a', [piece('One.'), piece(' Two.'), piece(' Three.')])]]);
+		assert.deepStrictEqual({ live, recorded }, { live: [['One. Two.'], expected], recorded: expected });
 	}));
 
 	test('send failures name the worker or the coordinator', () => {

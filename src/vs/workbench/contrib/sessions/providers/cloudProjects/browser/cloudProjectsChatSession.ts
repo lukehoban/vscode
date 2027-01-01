@@ -924,12 +924,16 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 				await this._refresh();
 				const fresh = this._recent.filter(message => !baseline.has(message.id) && message.role !== 'user' && !message.quiet);
 				const parts: IChatProgress[] = [];
+				// A message's text can come in several pieces, so what was shown is compared with all its text up to each piece.
+				const readText = new Map<string, string>();
 				for (const turn of groupCloudProjectMessagesIntoTurns(fresh, false)) {
 					for (const part of turn.response) {
 						if (part.kind === 'text') {
-							const { delta, rewritten } = getCloudProjectsStreamedDelta(shownText.get(part.messageId) ?? '', part.text);
+							const text = (readText.get(part.messageId) ?? '') + part.text;
+							readText.set(part.messageId, text);
+							const { delta, rewritten } = getCloudProjectsStreamedDelta(shownText.get(part.messageId) ?? '', text);
 							if (!rewritten && delta) {
-								shownText.set(part.messageId, part.text);
+								shownText.set(part.messageId, text);
 								parts.push(separateCloudProjectsMessages(lastShown, part, { kind: 'markdownContent', content: createCloudProjectsMarkdown(delta) }));
 								lastShown = part;
 							}
