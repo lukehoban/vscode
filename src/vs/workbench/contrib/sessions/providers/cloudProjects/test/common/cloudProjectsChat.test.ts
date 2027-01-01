@@ -391,6 +391,26 @@ suite('Cloud Projects chat', () => {
 			]), ['request u1:"hello"', 'response 1', 'request h1:"" hidden', 'response 1']);
 		});
 
+		test('tool rows after a run of hidden messages join the next reply, and replies with nothing to read add no row', () => {
+			const hidden = (id: string) => message(id, 'user', 'secret', { quiet: true });
+			const tool = (id: string, name = 'view') => message(id, 'assistant', '', { tools: [{ id, name, status: 'completed' }] });
+			const rows = (messages: ICloudProjectMessage[]) => groupCloudProjectMessagesIntoTurns(messages, false)
+				.map(turn => `${turn.id}: ${turn.response.map(part => part.kind === 'text' ? JSON.stringify(part.text) : part.kind === 'tool' ? part.tool.id : part.kind).join(' ')}`);
+			assert.deepStrictEqual({
+				joined: rows([
+					message('u1', 'user', 'hello'), tool('t0'),
+					hidden('h1'), tool('t1'), hidden('h2'), message('blank', 'assistant', '\n'), hidden('h3'), tool('t2'), message('a1', 'assistant', 'done'),
+					hidden('h4'), tool('t3'), message('blank2', 'assistant', '\n\n'), message('u2', 'user', 'thanks'),
+				]),
+				cardsKeepTheirTurn: rows([hidden('h1'), tool('t1', 'project_memory_set'), hidden('h2'), message('a1', 'assistant', 'done')]),
+				separatorsStay: rows([message('a1', 'assistant', '', { parts: [{ kind: 'text', text: 'one' }, { kind: 'text', text: '\n\n' }, { kind: 'text', text: 'two' }] })]),
+			}, {
+				joined: ['u1: t0', 'h1: t1 t2 "done"', 'h4: t3', 'u2: '],
+				cardsKeepTheirTurn: ['h1: t1', 'h2: "done"'],
+				separatorsStay: ['a1: "one" "\\n\\n" "two"'],
+			});
+		});
+
 		test('a hidden message with no replies adds nothing, and ids stay the same when older messages load', () => {
 			const newest = [
 				message('h2', 'user', 'secret', { quiet: true }),

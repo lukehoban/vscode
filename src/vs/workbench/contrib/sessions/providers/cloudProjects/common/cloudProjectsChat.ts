@@ -572,10 +572,24 @@ function parseTimestamp(value: string | undefined): number | undefined {
 	return Number.isFinite(time) ? time : undefined;
 }
 
+/** Leaves out text with nothing to read, which would still take up space, unless it separates two texts. */
+function withoutBlankText(parts: readonly CloudProjectsChatTurnPart[]): CloudProjectsChatTurnPart[] {
+	const result: CloudProjectsChatTurnPart[] = [];
+	parts.forEach((part, index) => {
+		const isSeparator = result[result.length - 1]?.kind === 'text' && parts[index + 1]?.kind === 'text';
+		if (part.kind !== 'text' || part.text.trim() || isSeparator) {
+			result.push(part);
+		}
+	});
+	return result;
+}
+
 /**
  * Groups the transcript into turns: each user message opens a turn and the
  * coordinator's messages that follow, until the next user message, are its
  * response. Quiet messages are bookkeeping and stay out of the transcript.
+ * Turns opened by them that hold only tool rows join the next such turn, so a
+ * run of hidden messages shows as one set of steps and not one reply each.
  */
 export function groupCloudProjectMessagesIntoTurns(messages: readonly ICloudProjectMessage[], hasActiveTurn: boolean): readonly ICloudProjectsChatTurn[] {
 	const turns: { id: string; request?: ICloudProjectsChatTurn['request']; response: CloudProjectsChatTurnPart[]; timestamp?: number; streaming: boolean }[] = [];
@@ -613,11 +627,23 @@ export function groupCloudProjectMessagesIntoTurns(messages: readonly ICloudProj
 		}
 		turn.streaming ||= message.streaming === true;
 	}
-	return turns.map((turn, index) => ({
+	const joined: typeof turns = [];
+	for (const next of turns) {
+		const turn = { ...next, response: withoutBlankText(next.response) };
+		const previous = joined[joined.length - 1];
+		if (previous && !previous.request && !turn.request && previous.response.every(part => part.kind === 'tool' && classifyCloudProjectsTool(part.tool).kind === 'ordinary')) {
+			if (turn.response.length || turn.streaming) {
+				joined[joined.length - 1] = previous.response.length ? { ...turn, id: previous.id, response: [...previous.response, ...turn.response], streaming: previous.streaming || turn.streaming } : turn;
+			}
+			continue;
+		}
+		joined.push(turn);
+	}
+	return joined.map((turn, index) => ({
 		id: turn.id,
 		request: turn.request,
 		response: turn.response,
-		responseComplete: !(turn.streaming || hasActiveTurn && index === turns.length - 1),
+		responseComplete: !(turn.streaming || hasActiveTurn && index === joined.length - 1),
 		timestamp: turn.timestamp,
 	}));
 }
