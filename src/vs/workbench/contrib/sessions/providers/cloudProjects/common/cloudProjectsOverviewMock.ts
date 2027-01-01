@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { groupBy } from '../../../../../../base/common/collections.js';
 import { CloudProjectsApiError } from './cloudProjectsApiError.js';
 import { ICloudProjectsPage } from './cloudProjectsDataModels.js';
 import { ICloudProjectActivity } from './cloudProjectsActivity.js';
@@ -21,6 +22,7 @@ import {
 	parseCloudProjectOutput,
 } from './cloudProjectsOverviewTypes.js';
 import { ICloudProjectsPageParams } from './cloudProjectsPaths.js';
+import { ICloudProjectPullRequestDetails, ICloudProjectPullRequestReader } from './cloudProjectsPullRequestStates.js';
 
 /** The sample records use the field names the service sends, and go through the same parsers. */
 function createOutputs(ago: (minutes: number) => string): readonly ICloudProjectOutput[] {
@@ -29,6 +31,10 @@ function createOutputs(ago: (minutes: number) => string): readonly ICloudProject
 		{ outputId: 'output-2', kind: 'pullRequest', action: 'opened', title: 'Improve keyboard navigation', url: 'https://github.com/octo/aster-editor/pull/42', reportedBySessionId: 'session-tests', repositoryId: '981234', reportedAt: ago(40) },
 		{ outputId: 'output-3', kind: 'issue', action: 'created', title: 'Focus is lost after closing the panel', url: 'https://github.com/octo/aster-editor/issues/7', repositoryId: '981234', reportedAt: ago(30) },
 		{ outputId: 'output-4', kind: 'artifact', action: 'created', artifact: { tag: 'review', name: 'accessibility-report.md' }, reportedBySessionId: 'session-review', repositoryId: '981235', reportedAt: ago(25) },
+		// The service does not always send a title, and does not always report that a pull request was merged.
+		{ outputId: 'output-5', kind: 'pullRequest', action: 'opened', url: 'https://github.com/octo/aster-editor/pull/43', repositoryId: '981234', reportedAt: ago(90) },
+		{ outputId: 'output-6', kind: 'pullRequest', action: 'opened', url: 'https://github.com/octo/aster-editor/pull/38', repositoryId: '981234', reportedAt: ago(180) },
+		{ outputId: 'output-7', kind: 'pullRequest', action: 'opened', url: 'https://github.com/octo/aster-docs/pull/5', repositoryId: '981235', reportedAt: ago(200) },
 	].flatMap(record => parseCloudProjectOutput(record) ?? []);
 }
 
@@ -85,7 +91,8 @@ export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 
 	async getOutputCounts(): Promise<ICloudProjectOutputCounts> {
 		// Counted from the sample outputs, which are all recent, so the numbers agree with the list.
-		return { total: this._outputs.length, byKindAction: this._outputs.map(({ kind, action }) => ({ kind, action: action ?? 'unknown', outputs: 1 })), buckets: [], partial: false };
+		const counted = groupBy(this._outputs, ({ kind, action }) => `${kind}:${action}`);
+		return { total: this._outputs.length, byKindAction: Object.values(counted).map(outputs => ({ kind: outputs![0].kind, action: outputs![0].action ?? 'unknown', outputs: outputs!.length })), buckets: [], partial: false };
 	}
 
 	async listOutputs(_projectId: string, page: ICloudProjectsPageParams = {}): Promise<ICloudProjectOutputsPage> {
@@ -112,5 +119,22 @@ export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 			throw new CloudProjectsApiError('The artifact was not found.', 'not_found', 404, false);
 		}
 		return createCloudProjectArtifactContent(new TextEncoder().encode(file.body), undefined, file.name);
+	}
+}
+
+const samplePullRequests: Readonly<Record<string, ICloudProjectPullRequestDetails>> = {
+	'octo/aster-editor#42': { state: 'open', title: 'Improve keyboard navigation' },
+	'octo/aster-editor#43': { state: 'open', title: 'Keep focus after closing the panel', isDraft: true },
+	'octo/aster-editor#38': { state: 'merged', title: 'Name the toolbar buttons' },
+};
+
+/** What GitHub would say about the sample pull requests. Those not listed can't be read. */
+export class CloudProjectPullRequestMockReader implements ICloudProjectPullRequestReader {
+	async read(owner: string, repository: string, number: number): Promise<ICloudProjectPullRequestDetails> {
+		const details = samplePullRequests[`${owner}/${repository}#${number}`];
+		if (!details) {
+			throw new Error('The pull request was not found.');
+		}
+		return details;
 	}
 }

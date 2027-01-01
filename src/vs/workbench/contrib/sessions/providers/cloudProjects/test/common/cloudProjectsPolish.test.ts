@@ -230,7 +230,7 @@ suite('Cloud Projects wording and chart', () => {
 		const page = await mock.listOutputs('p');
 		const files = await mock.listArtifacts('p');
 		assert.deepStrictEqual([page.items.map(item => item.createdAt), files.items.map(file => file.createdAt)], [
-			['2030-06-01T11:10:00.000Z', '2030-06-01T11:20:00.000Z', '2030-06-01T11:30:00.000Z', '2030-06-01T11:35:00.000Z'],
+			['2030-06-01T11:10:00.000Z', '2030-06-01T11:20:00.000Z', '2030-06-01T11:30:00.000Z', '2030-06-01T11:35:00.000Z', '2030-06-01T10:30:00.000Z', '2030-06-01T09:00:00.000Z', '2030-06-01T08:40:00.000Z'],
 			['2030-06-01T11:30:00.000Z', '2030-06-01T11:35:00.000Z', '2030-06-01T11:40:00.000Z', '2030-06-01T11:45:00.000Z'],
 		]);
 	});

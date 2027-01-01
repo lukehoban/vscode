@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { localize } from '../../../../../../nls.js';
+import { getCloudProjectSessionRepositoryName, ICloudProjectActivitySession } from './cloudProjectsActivity.js';
 import { ICloudProject } from './cloudProjects.js';
 import { ICloudProjectsInboxSummary, sanitizeGitHubUrl } from './cloudProjectsDataModels.js';
 import { getCloudProjectLinkLabel, getCloudProjectRepositoryFromUrl, ICloudProjectOutput } from './cloudProjectsOverviewTypes.js';
@@ -59,6 +60,18 @@ export interface ICloudProjectOpenPullRequest {
 	readonly number?: number;
 }
 
+/** The pull requests whose session the activity shows as merged, by address. */
+export function getCloudProjectMergedPullRequests(sessions: readonly ICloudProjectActivitySession[], repositories: readonly { readonly repositoryId: string; readonly fullName: string }[]): ReadonlySet<string> {
+	const merged = new Set<string>();
+	for (const session of sessions) {
+		const repository = getCloudProjectSessionRepositoryName(session, repositories);
+		if (repository && session.item?.number && /pull/iu.test(session.item.kind ?? '') && /^merged$/iu.test(session.item.state ?? '')) {
+			merged.add(`https://github.com/${repository}/pull/${session.item.number}`.toLowerCase());
+		}
+	}
+	return merged;
+}
+
 const pullRequestPath = /^\/[^/]+\/[^/]+\/pull\/\d+$/u;
 
 function time(value: string | undefined): number | undefined {
@@ -72,7 +85,7 @@ function isNewer(candidate: number | undefined, current: number | undefined): bo
 }
 
 /**
- * The pull requests the outputs name that are not known to be merged or closed. The outputs are listed newest
+ * The pull requests the outputs name that the outputs don't say were merged or closed, so they may be open. The outputs are listed newest
  * first, so on a tie or a missing time the output listed first wins; a dated output always beats an undated one.
  * Only https GitHub pull request links count, and a trailing slash or different letter case is the same pull
  * request. The outputs read so far may be only part of the whole.

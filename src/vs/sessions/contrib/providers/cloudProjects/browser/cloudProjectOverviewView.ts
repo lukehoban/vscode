@@ -22,9 +22,10 @@ import {
 	getCloudProjectWorkerStatus,
 	ICloudProjectActivityRow,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
-import { getCloudProjectOpenPullRequests, getCloudProjectsPartialNotice } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
+import { getCloudProjectMergedPullRequests, getCloudProjectOpenPullRequests, getCloudProjectsPartialNotice, ICloudProjectOpenPullRequest } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
+import { CloudProjectPullRequestStates } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPullRequestStates.js';
 import { CloudProjectHeaderLineKind, getCloudProjectAutomationRunningText, getCloudProjectAutomationStrip, getCloudProjectHeaderLines, getCloudProjectWaitingExplanation } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewPresentation.js';
 import { getCloudProjectChartDays, getCloudProjectCountLines, describeCloudProjectOutputAction, describeCloudProjectOutputSource, getCloudProjectLinkLabel, ICloudProjectOutputCounts, ICloudProjectOutput } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewTypes.js';
 import { CloudProjectsListStatus } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsPagedModel.js';
@@ -53,6 +54,7 @@ function statusIcon(session: { readonly status?: string; readonly state?: string
 export class CloudProjectOverviewView extends Disposable {
 
 	private readonly _model: CloudProjectsOverviewModel;
+	private readonly _pullRequests: CloudProjectPullRequestStates;
 	private readonly _root: HTMLElement;
 	private readonly _renderStore = this._register(new DisposableStore());
 	private readonly _announcedStatuses = new Map<string, string>();
@@ -69,14 +71,22 @@ export class CloudProjectOverviewView extends Disposable {
 	) {
 		super();
 		this._model = this._register(new CloudProjectsOverviewModel(this._cloudProjectsService.overview, _project, this._cloudProjectsService.automations));
+		this._pullRequests = this._register(new CloudProjectPullRequestStates(() => this._cloudProjectsService.pullRequests));
 		this._root = dom.append(_container, dom.$('.cloud-project-view.cloud-project-overview'));
 		this._root.setAttribute('role', 'region');
 		this._root.tabIndex = -1;
 		this._root.setAttribute('aria-label', localize('cloudProjects.overview.regionLabel', "Overview of {0}", singleLine(_project.name)));
 		this._register({ dispose: () => this._disposed = true });
 
-		this._register(this._model.onDidChange(() => this._render()));
-		this._register(new CloudProjectsPolling(this._root, pollIntervalMs, () => void this._model.poll()));
+		this._register(this._model.onDidChange(() => {
+			this._checkPullRequests();
+			this._render();
+		}));
+		this._register(this._pullRequests.onDidChange(() => this._render()));
+		this._register(new CloudProjectsPolling(this._root, pollIntervalMs, () => {
+			void this._model.poll();
+			this._checkPullRequests();
+		}));
 		this._render();
 		void this._refresh();
 	}
@@ -156,7 +166,10 @@ export class CloudProjectOverviewView extends Disposable {
 		dom.append(header, dom.$('h1.cloud-project-title', undefined, localize('cloudProjects.overview.title', "Overview")));
 		dom.append(header, dom.$('.cloud-project-subtitle', undefined, singleLine(this._project.name)));
 		const actions = dom.append(header, dom.$('.cloud-project-header-actions'));
-		appendRefreshButton(actions, this._renderStore, () => void this._refresh());
+		appendRefreshButton(actions, this._renderStore, () => {
+			void this._refresh();
+			this._checkPullRequests(true);
+		});
 	}
 
 	private _renderMessage(text: string, loading: boolean, retry: boolean): void {
@@ -299,36 +312,74 @@ export class CloudProjectOverviewView extends Disposable {
 		// Opening shows the conversation only; the sandbox starts when the user sends input.
 		this._renderStore.add(dom.addDisposableListener(content, dom.EventType.CLICK, () => this._cloudProjectsService.requestOpenSession({ project: this._project, sessionId: session.sessionId })));
 		for (const link of session.linkedItems) {
-			this._renderLink(item, `link:${session.sessionId}:${link.url}`, singleLine(getCloudProjectLinkLabel(link.url, link.title)), link.url);
+			this._renderLink(item, `link:${session.sessionId}:${link.url}`, this._linkLabel(link), link.url);
 		}
 	}
 
+	/** The pull requests the outputs name that may be open. Those the activity shows as merged are left out without asking GitHub. */
+	private _openPullRequestCandidates(): readonly ICloudProjectOpenPullRequest[] {
+		const merged = getCloudProjectMergedPullRequests(this._model.activity?.sessions ?? [], this._project.repositories.repositories);
+		return getCloudProjectOpenPullRequests(this._model.items).filter(pullRequest => !merged.has(pullRequest.url));
+	}
+
+	private _checkPullRequests(force = false): void {
+		void this._pullRequests.check(this._openPullRequestCandidates(), force);
+	}
+
+	/** Only pull requests GitHub confirmed as open are listed as open; those that can't be read are listed apart. */
 	private _renderOpenPullRequests(): void {
 		const section = appendSection(this._root, localize('cloudProjects.overview.openPullRequests', "Open Pull Requests"));
 		const model = this._model;
 		const notice = getCloudProjectsPartialNotice({ hasMore: model.hasMore, failed: model.loadMoreFailed });
-		const pullRequests = getCloudProjectOpenPullRequests(model.items);
-		if (pullRequests.length === 0) {
+		const { open, unreadable, checking, unchecked } = this._pullRequests.group(this._openPullRequestCandidates());
+		if (open.length > 0) {
+			this._renderPullRequests(section, localize('cloudProjects.overview.openPullRequests', "Open Pull Requests"), open);
+		} else if (!checking && !unreadable.length && !unchecked) {
 			dom.append(section, dom.$('.cloud-project-empty', undefined, notice ? localize('cloudProjects.overview.noOpenPullRequestsYet', "No open pull requests in the outputs loaded so far.") : localize('cloudProjects.overview.noOpenPullRequests', "No open pull requests in this project's outputs.")));
-		} else {
-			const list = dom.append(section, dom.$('ul.cloud-project-list'));
-			for (const pullRequest of pullRequests) {
-				const item = dom.append(list, dom.$('li.cloud-project-row'));
-				const text = dom.append(item, dom.$('span.cloud-project-row-text'));
-				dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(pullRequest.label)));
-				// An untitled pull request already reads "Pull request #N", so only the repository is added.
-				const place = pullRequest.repository ? (pullRequest.title && pullRequest.number !== undefined ? `${pullRequest.repository}#${pullRequest.number}` : pullRequest.repository) : undefined;
-				const detail = [place ? singleLine(place) : undefined, pullRequest.lastAction ? singleLine(describeCloudProjectOutputAction(pullRequest.lastAction)) : undefined, relativeTime(pullRequest.createdAt)].filter((part): part is string => !!part).join(' · ');
-				if (detail) {
-					dom.append(text, dom.$('span.cloud-project-row-detail', undefined, detail));
-				}
-				// The link button's accessible name is "Open {label} on GitHub".
-				this._renderLink(item, `pr:${pullRequest.url}`, singleLine(pullRequest.label), pullRequest.url);
-			}
 		}
-		dom.append(section, dom.$('.cloud-project-note', undefined, localize('cloudProjects.overview.openPullRequestsNote', "From this project's outputs. Some may have been merged or closed since.")));
+		if (checking > 0) {
+			this._renderInlineMessage(section, checking === 1 ? localize('cloudProjects.overview.checkingPullRequest', "Checking 1 pull request on GitHub…") : localize('cloudProjects.overview.checkingPullRequests', "Checking {0} pull requests on GitHub…", checking), false);
+		}
+		if (unreadable.length > 0) {
+			const text = localize('cloudProjects.overview.unreadablePullRequests', "Couldn't check whether these are open");
+			this._renderInlineMessage(section, text, true, () => {
+				this._checkPullRequests(true);
+				this._render();
+			});
+			this._renderPullRequests(section, text, unreadable);
+		}
+		if (unchecked > 0) {
+			this._button(section, 'pull-requests-more', localize('cloudProjects.overview.checkMorePullRequests', "Check More ({0})", unchecked), () => {
+				this._pullRequests.allowMore();
+				this._checkPullRequests();
+				this._render();
+			});
+		}
 		if (notice) {
 			dom.append(section, dom.$('.cloud-project-empty', { role: 'status' }, notice));
+		}
+	}
+
+	private _renderPullRequests(section: HTMLElement, name: string, pullRequests: ReadonlyArray<ICloudProjectOpenPullRequest & { readonly isDraft?: boolean }>): void {
+		const list = dom.append(section, dom.$('ul.cloud-project-list'));
+		list.setAttribute('aria-label', name);
+		for (const pullRequest of pullRequests) {
+			const item = dom.append(list, dom.$('li.cloud-project-row'));
+			const text = dom.append(item, dom.$('span.cloud-project-row-text'));
+			dom.append(text, dom.$('span.cloud-project-row-title', undefined, singleLine(pullRequest.label)));
+			// An untitled pull request already reads "Pull request #N", so only the repository is added.
+			const place = pullRequest.repository ? (pullRequest.title && pullRequest.number !== undefined ? `${pullRequest.repository}#${pullRequest.number}` : pullRequest.repository) : undefined;
+			const detail = [
+				place ? singleLine(place) : undefined,
+				pullRequest.isDraft ? localize('cloudProjects.overview.draftPullRequest', "Draft") : undefined,
+				pullRequest.lastAction ? singleLine(describeCloudProjectOutputAction(pullRequest.lastAction)) : undefined,
+				relativeTime(pullRequest.createdAt),
+			].filter((part): part is string => !!part).join(' · ');
+			if (detail) {
+				dom.append(text, dom.$('span.cloud-project-row-detail', undefined, detail));
+			}
+			// The link button's accessible name is "Open {label} on GitHub".
+			this._renderLink(item, `pr:${pullRequest.url}`, singleLine(pullRequest.label), pullRequest.url);
 		}
 	}
 
@@ -358,7 +409,7 @@ export class CloudProjectOverviewView extends Disposable {
 			dom.append(text, dom.$('span.cloud-project-row-detail', undefined, singleLine(detail)));
 		}
 		for (const link of output.links) {
-			this._renderLink(item, `output:${output.id}:${link.url}`, singleLine(getCloudProjectLinkLabel(link.url, link.title)), link.url);
+			this._renderLink(item, `output:${output.id}:${link.url}`, this._linkLabel(link), link.url);
 		}
 		if (output.sessionId) {
 			const sessionId = output.sessionId;
@@ -368,6 +419,11 @@ export class CloudProjectOverviewView extends Disposable {
 		if (output.text !== singleLine(output.text) && !findCloudProjectElements(item, element => element.tabIndex >= 0).length) {
 			item.tabIndex = 0;
 		}
+	}
+
+	/** The name of a link; a pull request without a title gets the one GitHub gave, when it was read. */
+	private _linkLabel(link: { readonly url: string; readonly title?: string }): string {
+		return singleLine(getCloudProjectLinkLabel(link.url, link.title || this._pullRequests.getTitle(link.url.toLowerCase())));
 	}
 
 	private _renderLink(parent: HTMLElement, key: string, label: string, url: string): void {
