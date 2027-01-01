@@ -85,6 +85,8 @@ export class CloudProjectOverviewMock implements ICloudProjectOverviewProvider {
 				{ sessionId: 'session-review', title: 'Review accessibility', status: 'working', repositoryFullName: 'octo/aster-editor', step: { label: 'Reading panels', done: 2, total: 5 }, linkedItems: [], lastActivityAt: this._ago(50), archived: false },
 				{ sessionId: 'session-tests', title: 'Add keyboard tests', status: 'needs_answer', repositoryFullName: 'octo/aster-editor', item: { kind: 'pullRequest', number: '42', title: 'Improve keyboard navigation' }, linkedItems: [{ url: 'https://github.com/octo/aster-editor/pull/42' }], lastActivityAt: this._ago(40), archived: false },
 				{ sessionId: 'session-docs', title: 'Update the docs', status: 'completed', linkedItems: [], lastActivityAt: this._ago(120), archived: false },
+				// A worker without a name is reported under its repository.
+				{ sessionId: 'session-unnamed', title: 'aster-docs', status: 'idle', repositoryFullName: 'octo/aster-docs', linkedItems: [], lastActivityAt: this._ago(180), archived: false },
 			],
 		};
 	}

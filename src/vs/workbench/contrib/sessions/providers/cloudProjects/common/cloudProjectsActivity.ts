@@ -191,9 +191,31 @@ export function sortCloudProjectActivity(sessions: readonly ICloudProjectActivit
 	return sessions.map((session, index) => ({ session, index })).sort((a, b) => rank(a.session) - rank(b.session) || a.index - b.index).map(entry => entry.session);
 }
 
-/** A label for a session, falling back to its item or status when it has no title. */
-export function getCloudProjectActivityLabel(session: ICloudProjectActivitySession): string {
-	return session.title || session.item?.title || describeCloudProjectWorkerStatus(session.status, session.state);
+/** What helps to name a worker whose activity has no name of its own. */
+export interface ICloudProjectActivityNames {
+	readonly repositories: readonly { readonly repositoryId: string; readonly fullName: string }[];
+	/** The titles the project's worker list gives, by session. */
+	readonly workerTitles?: ReadonlyMap<string, string>;
+}
+
+/** Whether a title only repeats the session's repository, which is how the service reports a worker that has no name. */
+export function isCloudProjectRepositoryTitle(title: string, session: Pick<ICloudProjectActivitySession, 'repositoryFullName' | 'repositoryId'>, repositories: ICloudProjectActivityNames['repositories']): boolean {
+	const normalized = title.trim().toLowerCase();
+	const own = getCloudProjectSessionRepositoryName(session, repositories);
+	return (own !== undefined ? [own] : repositories.map(repository => repository.fullName)).some(fullName => {
+		const name = fullName.toLowerCase();
+		return normalized === name || normalized === name.slice(name.lastIndexOf('/') + 1);
+	});
+}
+
+/** A label for a session: its name, or what it works on when it has none. Never the repository, which the row says apart. */
+export function getCloudProjectActivityLabel(session: ICloudProjectActivitySession, names: ICloudProjectActivityNames = { repositories: [] }): string {
+	const named = [session.title, names.workerTitles?.get(session.sessionId)].find(title => !!title && !isCloudProjectRepositoryTitle(title, session, names.repositories));
+	return named
+		|| session.item?.title
+		|| session.linkedItems.find(link => !!link.title)?.title
+		|| (session.groupName && /automation/iu.test(session.groupKind ?? '') ? getCloudProjectAutomationName(session.groupName) : undefined)
+		|| localize('cloudProjects.activity.unnamedWorker', "Unnamed worker");
 }
 
 /**
@@ -255,7 +277,7 @@ function hasNothingToShow(session: ICloudProjectActivitySession, openedBySession
  * The rows of the activity. `openedBySessionIds` are the sessions an output shows opened their item. Finished runs of an automation with nothing to show become one row per automation, such as
  * "Completed · name · 3 runs"; the others are one row per session. Hidden events are dropped.
  */
-export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActivitySession[], openedBySessionIds: ReadonlySet<string> = new Set()): readonly ICloudProjectActivityRow[] {
+export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActivitySession[], openedBySessionIds: ReadonlySet<string> = new Set(), names?: ICloudProjectActivityNames): readonly ICloudProjectActivityRow[] {
 	const rows: ICloudProjectActivityRow[] = [];
 	const folded = new Map<string, { row: ICloudProjectActivityRow; runs: number }>();
 	for (const session of sortCloudProjectActivity(sessions)) {
@@ -280,7 +302,7 @@ export function getCloudProjectActivityRows(sessions: readonly ICloudProjectActi
 		const number = session.item?.number ? `#${session.item.number}` : undefined;
 		const isRunning = [CloudProjectWorkerStatus.Running, CloudProjectWorkerStatus.Starting, CloudProjectWorkerStatus.WaitingForAnswer].includes(getCloudProjectWorkerStatus(session.status, session.state));
 		const detail = outcome && !isRunning ? [outcome, number].filter(Boolean).join(' · ') : [status, number].filter(Boolean).join(' · ');
-		rows.push({ key: `session:${session.sessionId}`, session, detail: outcome === localize('cloudProjects.activity.skipped', "Skipped") && automation ? `${outcome} · ${automation}` : detail, title: getCloudProjectActivityLabel(session) });
+		rows.push({ key: `session:${session.sessionId}`, session, detail: outcome === localize('cloudProjects.activity.skipped', "Skipped") && automation ? `${outcome} · ${automation}` : detail, title: getCloudProjectActivityLabel(session, names) });
 	}
 	return rows.map(row => {
 		const entry = row.session ? undefined : folded.get(row.title);

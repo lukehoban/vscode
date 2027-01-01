@@ -22,6 +22,7 @@ import {
 	getCloudProjectWorkerStatus,
 	ICloudProjectActivityRow,
 } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivity.js';
+import { CloudProjectActivityNames } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsActivityNames.js';
 import { getCloudProjectMergedPullRequests, getCloudProjectOpenPullRequests, getCloudProjectsPartialNotice, ICloudProjectOpenPullRequest } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
 import { sanitizeGitHubUrl } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsDataModels.js';
 import { CloudProjectsOverviewModel } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsOverviewModel.js';
@@ -55,6 +56,7 @@ export class CloudProjectOverviewView extends Disposable {
 
 	private readonly _model: CloudProjectsOverviewModel;
 	private readonly _pullRequests: CloudProjectPullRequestStates;
+	private readonly _names: CloudProjectActivityNames;
 	private readonly _root: HTMLElement;
 	private readonly _renderStore = this._register(new DisposableStore());
 	private readonly _announcedStatuses = new Map<string, string>();
@@ -72,6 +74,7 @@ export class CloudProjectOverviewView extends Disposable {
 		super();
 		this._model = this._register(new CloudProjectsOverviewModel(this._cloudProjectsService.overview, _project, this._cloudProjectsService.automations));
 		this._pullRequests = this._register(new CloudProjectPullRequestStates(() => this._cloudProjectsService.pullRequests));
+		this._names = this._register(new CloudProjectActivityNames(_project.repositories.repositories, () => this._cloudProjectsService.data.listProjectWorkers({ projectId: _project.projectId, coordinatorSessionId: _project.coordinator?.sessionId })));
 		this._root = dom.append(_container, dom.$('.cloud-project-view.cloud-project-overview'));
 		this._root.setAttribute('role', 'region');
 		this._root.tabIndex = -1;
@@ -80,9 +83,11 @@ export class CloudProjectOverviewView extends Disposable {
 
 		this._register(this._model.onDidChange(() => {
 			this._checkPullRequests();
+			void this._names.update(this._model.activity?.sessions ?? []);
 			this._render();
 		}));
 		this._register(this._pullRequests.onDidChange(() => this._render()));
+		this._register(this._names.onDidChange(() => this._render()));
 		this._register(new CloudProjectsPolling(this._root, pollIntervalMs, () => {
 			void this._model.poll();
 			this._checkPullRequests();
@@ -253,7 +258,7 @@ export class CloudProjectOverviewView extends Disposable {
 			this._renderInlineMessage(section, model.activityFailed ? localize('cloudProjects.overview.activityError', "Couldn't load activity.") : localize('cloudProjects.overview.activityLoading', "Loading activity…"), model.activityFailed);
 			return;
 		}
-		const rows = getCloudProjectActivityRows(activity.sessions, model.openedBySessionIds);
+		const rows = getCloudProjectActivityRows(activity.sessions, model.openedBySessionIds, this._names);
 		if (rows.length === 0) {
 			dom.append(section, dom.$('.cloud-project-empty', undefined, localize('cloudProjects.overview.noActivity', "Nothing happened in the last 24 hours.")));
 		} else {
@@ -514,7 +519,7 @@ export class CloudProjectOverviewView extends Disposable {
 			const label = describeCloudProjectWorkerStatus(session.status, session.state);
 			const previous = this._announcedStatuses.get(session.sessionId);
 			if (!firstRead && previous !== label) {
-				changes.push(localize('cloudProjects.overview.statusChanged', "{0}: {1}", singleLine(getCloudProjectActivityLabel(session)), label));
+				changes.push(localize('cloudProjects.overview.statusChanged', "{0}: {1}", singleLine(getCloudProjectActivityLabel(session, this._names)), label));
 			}
 			this._announcedStatuses.set(session.sessionId, label);
 		}
