@@ -23,9 +23,10 @@ import './cloudProjectAutomations.contribution.js';
 import './cloudProjectOverviewLibrary.contribution.js';
 import { CloudProjectsFixedTabsContribution } from './cloudProjectsFixedTabs.js';
 import { CloudProjectsInitialLoadContribution } from './cloudProjectsInitialLoad.js';
+import { CloudProjectsListVisibilityContribution } from './cloudProjectsListVisibility.js';
 import { CloudProjectsLinkHandler } from './cloudProjectsLinkHandler.js';
 import { CloudProjectsPagesContribution } from './cloudProjectsPagesService.js';
-import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
+import { CLOUD_PROJECTS_SESSIONS_CONTAINER_ID, CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from './cloudProjectsView.js';
 import { CloudProjectsAccessibilityHelp } from './cloudProjectsAccessibilityHelp.js';
 import { CloudProjectsAccessibleView } from './cloudProjectsAccessibleView.js';
 import { CloudProjectsNeedsAttentionAccessibilityHelp } from './cloudProjectNeedsAttentionAccessibilityHelp.js';
@@ -33,8 +34,7 @@ import { AccessibleViewRegistry } from '../../../../../platform/accessibility/br
 
 // The projects share the sidebar container of the Sessions list. While Cloud Projects is off, the view has no
 // entry in it, and the sessions list shows exactly as before.
-const SESSIONS_CONTAINER_ID = 'agentic.workbench.view.sessionsContainer';
-const sessionsContainer = Registry.as<IViewContainersRegistry>(ViewContainerExtensions.ViewContainersRegistry).get(SESSIONS_CONTAINER_ID);
+const sessionsContainer = Registry.as<IViewContainersRegistry>(ViewContainerExtensions.ViewContainersRegistry).get(CLOUD_PROJECTS_SESSIONS_CONTAINER_ID);
 
 if (sessionsContainer) {
 	Registry.as<IViewsRegistry>(ViewContainerExtensions.ViewsRegistry).registerViews([{
@@ -95,3 +95,4 @@ registerWorkbenchContribution2(CloudProjectsPagesContribution.ID, CloudProjectsP
 registerWorkbenchContribution2(CloudProjectsFixedTabsContribution.ID, CloudProjectsFixedTabsContribution, WorkbenchPhase.AfterRestored);
 registerWorkbenchContribution2(CloudProjectsLinkHandler.ID, CloudProjectsLinkHandler, WorkbenchPhase.AfterRestored);
 registerWorkbenchContribution2(CloudProjectsInitialLoadContribution.ID, CloudProjectsInitialLoadContribution, WorkbenchPhase.AfterRestored);
+registerWorkbenchContribution2(CloudProjectsListVisibilityContribution.ID, CloudProjectsListVisibilityContribution, WorkbenchPhase.AfterRestored);

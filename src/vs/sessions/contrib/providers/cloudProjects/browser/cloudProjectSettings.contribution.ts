@@ -66,7 +66,7 @@ registerAction2(class OpenCloudProjectSettingsAction extends Action2 {
 	constructor() {
 		super({
 			id: 'sessions.cloudProjects.openProjectSettings',
-			title: localize2('cloudProjects.settings.open', "Open Project Settings"),
+			title: localize2('cloudProjects.settings.open', "Project Settings"),
 			category: localize2('cloudProjects.category', "Cloud Projects"),
 			icon: Codicon.settingsGear,
 			f1: false,

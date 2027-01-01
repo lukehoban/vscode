@@ -26,7 +26,7 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | --- | --- |
 | Service, section registry, sessions provider | `browser/cloudProjectsService.ts`, `browser/cloudProjectsSessionsProvider.ts`, `browser/cloudProjectsProvider.contribution.ts` |
 | Project tree, create/refresh actions | `cloudProjectsView.ts`, `cloudProjects.contribution.ts` (views folder) |
-| Fixed tabs of a project chat (flat navigation) | `cloudProjectsFixedTabs.ts` (views folder) |
+| Fixed tabs of a project chat, counts and Sessions list (flat navigation) | `cloudProjectsFixedTabs.ts`, `cloudProjectsInboxCounts.ts`, `cloudProjectsListVisibility.ts` (views folder) |
 | Page tabs beside the coordinator chat | `cloudProjectsPagesService.ts`, `cloudProjectPageEditor.ts` (views folder); `common/cloudProjectsPages.ts` |
 | Overview and Library | `cloudProjectOverview*.ts`, `cloudProjectLibrary*.ts`; `common/cloudProjectsOverview*.ts` |
 | Inbox and Workers | `cloudProjectInbox*.ts`, `cloudProjectWorkers*.ts`; `common/cloudProjectsInboxModel.ts`, `cloudProjectsWorkersModel.ts` |
@@ -51,11 +51,13 @@ A section opens as a tab in the side pane, and the project's coordinator chat sh
 
 With `sessions.cloudProjects.flatNavigation` on, the Projects view lists each project once: pinned, then recent, then the others. Opening one goes through `ICloudProjectsPagesService.openProject`, which shows its coordinator chat and side pane. The chat is held back under the same rule as above; then only Overview opens, as an ordinary tab with the notice.
 
-- `CloudProjectsFixedTabsContribution` keeps Overview, Workers, Library and Automations as the first tabs while the coordinator chat of a listed project is shown. They are ordinary page editors that also report `EditorInputCapabilities.CannotClose`, so the tabs are saved and restored with the chat like any other.
+- `CloudProjectsFixedTabsContribution` keeps Overview, Inbox, Workers, Library and Automations as the first tabs while the coordinator chat of a listed project is shown. They are ordinary page editors that also report `EditorInputCapabilities.CannotClose`, so the tabs are saved and restored with the chat like any other.
 - Switching chats closes the outgoing tabs without force, which would keep tabs that can't be closed. So the capability is dropped as soon as another chat is shown, before its tabs are restored.
 - Missing tabs are added only while the side pane is open, so a closed one stays closed and loads nothing.
-- Inbox and Settings are ordinary tabs. Inbox opens from the count on the row, the row's context menu and the chat's notice; Settings from the context menu and the gear on the project's pages.
-- The count comes from the inbox summary and is refreshed every 30 seconds while the view is visible.
+- While those tabs are shown, tabs wrap onto another row (`enforcePartOptions({ wrapTabs: true })`), so a narrow side pane never scrolls one of them out of reach.
+- The count on the row, the row's context menu and the chat's notice all open the fixed Inbox tab. Settings is an ordinary tab; it opens from the gear on the row, the context menu and the gear beside the tabs.
+- The row and the Inbox tab show the same count, from `ICloudProjectsInboxCountsService`. It comes from the inbox summary, is refreshed every 30 seconds while either is visible, and follows the open Inbox at once.
+- `CloudProjectsListVisibilityContribution` leaves the coordinator chats out of the Sessions list, which would repeat every project. The sessions stay published, so opening, restoring and links are unaffected. They are listed again when the setting is off, the Projects view is hidden or the projects can't be loaded. Editor windows have no Projects view, so they always list them. Worker and shared chats are never published as sessions.
 
 ## How requests reach the service
 

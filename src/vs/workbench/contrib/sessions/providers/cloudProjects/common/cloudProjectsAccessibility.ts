@@ -70,8 +70,8 @@ function getCloudProjectsAreaHelp(area: CloudProjectsHelpArea, common: string): 
 			].join('\n\n');
 		case 'list':
 			return [
-				localize('cloudProjects.help.list', "You are in the list of Cloud Projects. Each row is a project, and says how many items need attention. Use the Up and Down Arrow keys to move and Enter to open the project's coordinator chat. Its Overview, Workers, Library and Automations are tabs beside the chat."),
-				localize('cloudProjects.help.listActions', "Press Shift+F10 or the Context Menu key on a project to open its actions, such as Open Inbox and Settings. A row with a button, such as Retry or Sign In, can be activated with Enter."),
+				localize('cloudProjects.help.list', "You are in the list of Cloud Projects. Each row is a project, and says how many items need attention. Use the Up and Down Arrow keys to move and Enter to open the project's coordinator chat. Its Overview, Inbox, Workers, Library and Automations are tabs beside the chat."),
+				localize('cloudProjects.help.listActions', "Press Shift+F10 or the Context Menu key on a project to open its actions, such as Open Inbox and Project Settings. Tab moves to the Project Settings button of the focused project. A row with a button, such as Retry or Sign In, can be activated with Enter."),
 				common,
 			].join('\n\n');
 		case 'inbox':

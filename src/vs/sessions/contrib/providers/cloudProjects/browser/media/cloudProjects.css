@@ -72,6 +72,26 @@
 	text-decoration: underline;
 }
 
+/* The space is always kept, so the count doesn't move when the gear shows up. */
+.cloud-projects-view .cloud-projects-row .monaco-action-bar {
+	flex-shrink: 0;
+	visibility: hidden;
+}
+
+.cloud-projects-view .cloud-projects-row .monaco-action-bar .action-item {
+	margin-left: 4px;
+}
+
+.cloud-projects-view .monaco-list-row:hover .cloud-projects-row .monaco-action-bar,
+.cloud-projects-view .monaco-list-row.selected .cloud-projects-row .monaco-action-bar,
+.cloud-projects-view .monaco-list-row.focused .cloud-projects-row .monaco-action-bar {
+	visibility: visible;
+}
+
+.cloud-projects-view .monaco-list:focus .monaco-list-row.selected .cloud-projects-row .monaco-action-bar .action-label {
+	color: inherit;
+}
+
 /* The badge background matches the page in high contrast, so the badge gets an edge. The padding makes room for it. */
 .monaco-workbench.hc-black .cloud-projects-view .cloud-projects-row .badge,
 .monaco-workbench.hc-light .cloud-projects-view .cloud-projects-row .badge {

@@ -251,7 +251,7 @@ export const sessionsListConfigurationProperties = {
 		default: false,
 		scope: ConfigurationScope.APPLICATION,
 		tags: ['experimental'],
-		description: localize('sessions.cloudProjects.flatNavigation', "Controls whether Cloud Projects lists each project as a single row and keeps its Overview, Workers, Library and Automations as fixed tabs beside its coordinator chat, instead of listing the pages below each project."),
+		description: localize('sessions.cloudProjects.flatNavigation', "Controls whether Cloud Projects lists each project as a single row and keeps its Overview, Inbox, Workers, Library and Automations as fixed tabs beside its coordinator chat, instead of listing the pages below each project. The coordinator chats are then left out of the Sessions list."),
 	},
 	[ENVIRONMENT_PICKER_SETTING]: {
 		type: 'boolean',

@@ -8,6 +8,8 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { RunOnceScheduler } from '../../../../../base/common/async.js';
 import { Event } from '../../../../../base/common/event.js';
 import { IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
+import { ActionBar } from '../../../../../base/browser/ui/actionbar/actionbar.js';
+import { createInstantHoverDelegate } from '../../../../../base/browser/ui/hover/hoverDelegateFactory.js';
 import { IAsyncDataSource, ITreeContextMenuEvent, ITreeNode, ITreeRenderer } from '../../../../../base/browser/ui/tree/tree.js';
 import { IAction, toAction, Separator } from '../../../../../base/common/actions.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
@@ -15,8 +17,8 @@ import { guardModalBackdropAfterOpen } from './cloudProjectViewUtils.js';
 import { FuzzyScore } from '../../../../../base/common/filters.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
-import { IDisposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
-import { autorun } from '../../../../../base/common/observable.js';
+import { DisposableStore, IDisposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
+import { autorun, runOnChange } from '../../../../../base/common/observable.js';
 import { isEqual } from '../../../../../base/common/resources.js';
 import { localize } from '../../../../../nls.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -46,9 +48,12 @@ import { IEditorService } from '../../../../../workbench/services/editor/common/
 import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
+import { ICloudProjectsInboxCountsService } from './cloudProjectsInboxCounts.js';
 import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 import { ICloudProjectsActionsService } from './cloudProjectsActionsService.js';
 
+/** The sidebar container that holds the projects and the Sessions list. */
+export const CLOUD_PROJECTS_SESSIONS_CONTAINER_ID = 'agentic.workbench.view.sessionsContainer';
 export const CLOUD_PROJECTS_VIEW_ID = 'sessions.cloudProjects.view';
 const POLL_INTERVAL_MS = 30_000;
 /** The section whose open handler the Inbox row uses; the Inbox contribution registers it. The row itself shows the count. */
@@ -133,6 +138,7 @@ interface ITemplateData {
 	readonly label: HTMLElement;
 	readonly description: HTMLElement;
 	readonly badge: HTMLElement;
+	readonly toolbar: ActionBar;
 	readonly action: HTMLElement;
 	readonly disposables: IDisposable;
 }
@@ -142,18 +148,21 @@ class CloudProjectsRenderer implements ITreeRenderer<CloudProjectsTreeElement, F
 	static readonly ID = 'cloudProjects';
 	readonly templateId = CloudProjectsRenderer.ID;
 
-	constructor(private readonly hoverService: IHoverService) { }
+	constructor(private readonly hoverService: IHoverService, private readonly openSettings: (project: ICloudProject) => void) { }
 
 	renderTemplate(container: HTMLElement): ITemplateData {
 		const row = dom.append(container, dom.$('.cloud-projects-row'));
 		const badge = dom.$('.badge');
+		const disposables = new DisposableStore();
+		disposables.add(this.hoverService.setupDelayedHover(badge, () => ({ content: badge.classList.contains('clickable') ? localize('cloudProjects.openInbox', "Open Inbox") : '' })));
 		return {
 			icon: dom.append(row, dom.$('.icon')),
 			label: dom.append(row, dom.$('.label')),
 			description: dom.append(row, dom.$('.description')),
 			badge: dom.append(row, badge),
+			toolbar: disposables.add(new ActionBar(row, { hoverDelegate: disposables.add(createInstantHoverDelegate()) })),
 			action: dom.append(row, dom.$('a.action', { role: 'button', tabIndex: -1 })),
-			disposables: this.hoverService.setupDelayedHover(badge, () => ({ content: badge.classList.contains('clickable') ? localize('cloudProjects.openInbox', "Open Inbox") : '' })),
+			disposables,
 		};
 	}
 
@@ -168,6 +177,15 @@ class CloudProjectsRenderer implements ITreeRenderer<CloudProjectsTreeElement, F
 		template.badge.textContent = presentation.badge ?? '';
 		template.badge.style.display = presentation.badge ? '' : 'none';
 		template.badge.classList.toggle('clickable', element.type === 'project');
+		template.toolbar.clear();
+		if (element.type === 'project' && element.flat) {
+			template.toolbar.push(toAction({
+				id: 'cloudProjects.row.settings',
+				label: localize('cloudProjects.action.settings', "Project Settings"),
+				class: ThemeIcon.asClassName(Codicon.settingsGear),
+				run: () => this.openSettings(element.project),
+			}), { icon: true, label: false });
+		}
 		template.action.textContent = element.type === 'message' ? element.action?.label ?? '' : '';
 		template.action.style.display = element.type === 'message' && element.action ? '' : 'none';
 		template.label.classList.toggle('dimmed', presentation.dimmed === true);
@@ -365,7 +383,6 @@ export class CloudProjectsViewPane extends ViewPane {
 	/** Whether the row of the page in front was selected; a later selection by the user is then kept. */
 	private _activePageRevealed = false;
 	private _recentProjects: readonly string[] = [];
-	private _inboxCounts: ReadonlyMap<string, number> = new Map();
 
 	constructor(
 		options: IViewPaneOptions,
@@ -383,6 +400,7 @@ export class CloudProjectsViewPane extends ViewPane {
 		@IEditorService private readonly editorService: IEditorService,
 		@ISessionsService private readonly sessionsService: ISessionsService,
 		@ICloudProjectsPagesService private readonly pagesService: ICloudProjectsPagesService,
+		@ICloudProjectsInboxCountsService private readonly inboxCountsService: ICloudProjectsInboxCountsService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 	}
@@ -401,7 +419,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			'CloudProjects',
 			treeContainer,
 			new CloudProjectsDelegate(),
-			[new CloudProjectsRenderer(this.hoverService)],
+			[new CloudProjectsRenderer(this.hoverService, project => this._openSection(project, CLOUD_PROJECTS_SETTINGS_SECTION_ID))],
 			new CloudProjectsDataSource(this.cloudProjectsService, () => void this.refresh(true), () => void this.actionsService.createProject(), () => this.actionsService.getPinState(), this._createFlatList()),
 			{
 				identityProvider: { getId: element => element.id },
@@ -435,9 +453,10 @@ export class CloudProjectsViewPane extends ViewPane {
 			if (e.affectsConfiguration(CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING)) {
 				this._recentProjects = this.actionsService.getPinState().recent;
 				void this._update();
-				void this._updateInboxCounts();
+				void this.inboxCountsService.refresh();
 			}
 		}));
+		this._register(runOnChange(this.inboxCountsService.counts, () => void this._update()));
 		this._register(this.cloudProjectsService.model.onDidChange(() => void this._update()));
 		this._register(this.cloudProjectsService.onDidChangeSections(() => void this._update()));
 		this._register(this.actionsService.onDidChangePins(() => void this._update()));
@@ -448,7 +467,7 @@ export class CloudProjectsViewPane extends ViewPane {
 				// Polling only lists data, so it never wakes a sandbox. It stops as soon as the view is hidden.
 				this._poll.value = new CloudProjectsPolling(container, POLL_INTERVAL_MS, () => {
 					void this.cloudProjectsService.model.refresh({ background: true });
-					void this._updateInboxCounts();
+					void this.inboxCountsService.refresh();
 				});
 			} else {
 				this._poll.clear();
@@ -459,34 +478,19 @@ export class CloudProjectsViewPane extends ViewPane {
 	/** Reloads the projects. */
 	async refresh(showLoading = false): Promise<void> {
 		this._loaded = true;
-		void this._updateInboxCounts();
+		void this.inboxCountsService.refresh(true);
 		await this.cloudProjectsService.model.refresh({ showLoading });
 	}
 
 	private _createFlatList(): IFlatList {
 		const isEnabled = () => this._isFlat;
 		const getRecent = () => this._recentProjects;
-		const getInboxCounts = () => this._inboxCounts;
+		const getInboxCounts = () => this.inboxCountsService.counts.get();
 		return {
 			get enabled() { return isEnabled(); },
 			get recent() { return getRecent(); },
 			get inboxCounts() { return getInboxCounts(); },
 		};
-	}
-
-	/** Reads how many items need attention in each project. One request answers for all of them. */
-	private async _updateInboxCounts(): Promise<void> {
-		if (!this._isFlat) {
-			return;
-		}
-		try {
-			const { projects } = await this.cloudProjectsService.data.getInboxSummary();
-			this._inboxCounts = new Map(projects.map(({ projectId, open }) => [projectId, open]));
-		} catch {
-			// The list is still useful without counts, and a count that may be outdated is not shown.
-			this._inboxCounts = new Map();
-		}
-		await this._update();
 	}
 
 	private async _update(): Promise<void> {
@@ -636,7 +640,7 @@ export class CloudProjectsViewPane extends ViewPane {
 			] : []),
 			action('cloudProjects.rename', localize('cloudProjects.action.rename', "Rename…"), () => this.actionsService.renameProject(project)),
 			action('cloudProjects.appearance', localize('cloudProjects.action.appearance', "Change Icon and Color…"), () => this.actionsService.changeAppearance(project)),
-			...(element.flat ? [toAction({ id: 'cloudProjects.settings', label: localize('cloudProjects.action.settings', "Settings"), run: () => this._openSection(project, CLOUD_PROJECTS_SETTINGS_SECTION_ID) })] : []),
+			...(element.flat ? [toAction({ id: 'cloudProjects.settings', label: localize('cloudProjects.action.settings', "Project Settings"), run: () => this._openSection(project, CLOUD_PROJECTS_SETTINGS_SECTION_ID) })] : []),
 			new Separator(),
 			action('cloudProjects.addRepositories', localize('cloudProjects.action.addRepositories', "Add Repositories…"), () => this.actionsService.addRepositories(project)),
 			action('cloudProjects.removeRepository', localize('cloudProjects.action.removeRepository', "Remove Repository…"), () => this.actionsService.removeRepository(project), canChange && canRemoveCloudProjectRepository(project)),

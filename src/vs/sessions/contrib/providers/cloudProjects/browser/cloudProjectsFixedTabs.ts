@@ -7,7 +7,7 @@ import { mainWindow } from '../../../../../base/browser/window.js';
 import { RunOnceScheduler } from '../../../../../base/common/async.js';
 import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { Event } from '../../../../../base/common/event.js';
-import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, MutableDisposable } from '../../../../../base/common/lifecycle.js';
 import { autorun } from '../../../../../base/common/observable.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { observableConfigValue } from '../../../../../platform/observable/common/platformObservableUtils.js';
@@ -23,13 +23,15 @@ import { Parts } from '../../../../../workbench/services/layout/browser/layoutSe
 import { IAgentWorkbenchLayoutService } from '../../../../browser/workbench.js';
 import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
 import { CloudProjectAutomationsEditorInput } from './cloudProjectAutomationsEditor.js';
+import { CloudProjectInboxEditorInput } from './cloudProjectInboxEditor.js';
 import { CloudProjectLibraryEditorInput } from './cloudProjectLibraryEditor.js';
 import { CloudProjectOverviewEditorInput } from './cloudProjectOverviewEditor.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
 import { CloudProjectWorkersEditorInput } from './cloudProjectWorkersEditor.js';
+import { ICloudProjectsInboxCountsService } from './cloudProjectsInboxCounts.js';
 
 /** The pages every project chat has, in tab order. */
-const FIXED_PAGES = [CloudProjectOverviewEditorInput, CloudProjectWorkersEditorInput, CloudProjectLibraryEditorInput, CloudProjectAutomationsEditorInput] as const;
+const FIXED_PAGES = [CloudProjectOverviewEditorInput, CloudProjectInboxEditorInput, CloudProjectWorkersEditorInput, CloudProjectLibraryEditorInput, CloudProjectAutomationsEditorInput] as const;
 
 /**
  * With flat navigation, keeps the pages of the project whose coordinator chat is shown as the first tabs of the side pane,
@@ -39,6 +41,11 @@ const FIXED_PAGES = [CloudProjectOverviewEditorInput, CloudProjectWorkersEditorI
 export class CloudProjectsFixedTabsContribution extends Disposable implements IWorkbenchContribution {
 	static readonly ID = 'sessions.contrib.cloudProjectsFixedTabs';
 
+	/** Every fixed tab must stay within reach in a narrow side pane, so they wrap onto another row instead of scrolling out of view. */
+	private readonly _wrapTabs = this._register(new MutableDisposable());
+	/** The sidebar reads the count too, but it can be hidden. */
+	private readonly _countPolling = this._register(new MutableDisposable());
+
 	constructor(
 		@IConfigurationService configurationService: IConfigurationService,
 		@ICloudProjectsService private readonly _cloudProjectsService: ICloudProjectsService,
@@ -47,6 +54,7 @@ export class CloudProjectsFixedTabsContribution extends Disposable implements IW
 		@IEditorGroupsService private readonly _editorGroupsService: IEditorGroupsService,
 		@IEditorService editorService: IEditorService,
 		@IAgentWorkbenchLayoutService private readonly _layoutService: IAgentWorkbenchLayoutService,
+		@ICloudProjectsInboxCountsService private readonly _inboxCountsService: ICloudProjectsInboxCountsService,
 	) {
 		super();
 		const enabled = observableConfigValue(CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING, false, configurationService);
@@ -62,6 +70,9 @@ export class CloudProjectsFixedTabsContribution extends Disposable implements IW
 			if (!this._editorWorkingSetService.restoreState.read(reader).restoring) {
 				update.schedule();
 			}
+		}));
+		this._register(autorun(reader => {
+			this._updateInboxCounts(enabled.read(reader), this._inboxCountsService.counts.read(reader));
 		}));
 		this._register(Event.any<unknown>(
 			this._cloudProjectsService.model.onDidChange,
@@ -96,6 +107,14 @@ export class CloudProjectsFixedTabsContribution extends Disposable implements IW
 		}
 	}
 
+	private _updateInboxCounts(enabled: boolean, counts: ReadonlyMap<string, number>): void {
+		for (const { page } of this._getPages()) {
+			if (page instanceof CloudProjectInboxEditorInput) {
+				page.setWaitingCount(enabled ? counts.get(page.projectId) ?? 0 : 0);
+			}
+		}
+	}
+
 	private _update(enabled: boolean): void {
 		if (this._editorWorkingSetService.restoreState.get().restoring) {
 			return;
@@ -104,8 +123,13 @@ export class CloudProjectsFixedTabsContribution extends Disposable implements IW
 		this._release(project);
 		// A closed side pane stays closed. Its tabs are completed when it opens, so nothing loads before that.
 		if (!project || !this._layoutService.isVisible(Parts.EDITOR_PART, mainWindow)) {
+			this._wrapTabs.clear();
+			this._countPolling.clear();
+			this._updateInboxCounts(enabled, this._inboxCountsService.counts.get());
 			return;
 		}
+		this._wrapTabs.value ??= this._editorGroupsService.mainPart.enforcePartOptions({ wrapTabs: true });
+		this._countPolling.value ??= this._inboxCountsService.keepFresh(this._layoutService.mainContainer);
 		const group = this._editorGroupsService.mainPart.groups[0];
 		const suppression = this._layoutService.suppressEditorPartAutoVisibility();
 		try {
@@ -131,5 +155,6 @@ export class CloudProjectsFixedTabsContribution extends Disposable implements IW
 		} finally {
 			suppression.dispose();
 		}
+		this._updateInboxCounts(enabled, this._inboxCountsService.counts.get());
 	}
 }

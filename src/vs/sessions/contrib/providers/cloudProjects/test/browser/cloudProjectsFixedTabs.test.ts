@@ -4,16 +4,17 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { mainWindow } from '../../../../../../base/browser/window.js';
 import { timeout } from '../../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
-import { Disposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { mock } from '../../../../../../base/test/common/mock.js';
 import { runWithFakedTimers } from '../../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
-import { EditorInputCapabilities } from '../../../../../../workbench/common/editor.js';
+import { EditorInputCapabilities, IEditorPartOptions } from '../../../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../../../workbench/common/editor/editorInput.js';
 import { ISessionsService } from '../../../../../../workbench/contrib/sessions/browser/sessionsService.js';
 import { CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING } from '../../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
@@ -29,6 +30,7 @@ import { ISessionEditorWorkingSetRestoreState, ISessionEditorWorkingSetService }
 import { CloudProjectInboxEditorInput } from '../../browser/cloudProjectInboxEditor.js';
 import { CloudProjectLibraryEditorInput } from '../../browser/cloudProjectLibraryEditor.js';
 import { CloudProjectsFixedTabsContribution } from '../../browser/cloudProjectsFixedTabs.js';
+import { ICloudProjectsInboxCountsService } from '../../browser/cloudProjectsInboxCounts.js';
 
 suite('Cloud Projects fixed tabs', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -43,6 +45,8 @@ suite('Cloud Projects fixed tabs', () => {
 		const shown = observableValue<ISession | undefined>('shown', undefined);
 		const restoreState = observableValue<ISessionEditorWorkingSetRestoreState>('restore', { owner: undefined, restoring: false, applying: false });
 		const partVisibility = store.add(new Emitter<IPartVisibilityChangeEvent>());
+		const counts = observableValue<ReadonlyMap<string, number>>('counts', new Map());
+		let wrapped = false;
 		let sidePaneVisible = !options.sidePaneClosed;
 		store.add(new CloudProjectsFixedTabsContribution(
 			new TestConfigurationService({ [CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING]: options.flat ?? true }),
@@ -60,6 +64,10 @@ suite('Cloud Projects fixed tabs', () => {
 			new class extends mock<ISessionEditorWorkingSetService>() { override readonly restoreState = restoreState; },
 			new class extends mock<IEditorGroupsService>() {
 				override readonly mainPart = new class extends mock<IEditorPart>() {
+					override enforcePartOptions(partOptions: IEditorPartOptions) {
+						wrapped = partOptions.wrapTabs === true;
+						return toDisposable(() => wrapped = false);
+					}
 					override readonly groups = [new class extends mock<IEditorGroup>() {
 						override readonly editors = editors;
 						override getIndexOfEditor(editor: EditorInput) { return editors.indexOf(editor); }
@@ -78,12 +86,19 @@ suite('Cloud Projects fixed tabs', () => {
 			new class extends mock<IEditorService>() { override readonly onDidEditorsChange = Event.None; },
 			new class extends mock<IAgentWorkbenchLayoutService>() {
 				override readonly onDidChangePartVisibility = partVisibility.event;
+				override readonly mainContainer = mainWindow.document.createElement('div');
 				override isVisible() { return sidePaneVisible; }
 				override suppressEditorPartAutoVisibility() { return Disposable.None; }
+			},
+			new class extends mock<ICloudProjectsInboxCountsService>() {
+				override readonly counts = counts;
+				override keepFresh() { return Disposable.None; }
 			},
 		));
 		return {
 			editors,
+			counts,
+			isWrapped: () => wrapped,
 			tabs: () => editors.map(editor => `${editor.getTitle()}${editor.hasCapability(EditorInputCapabilities.CannotClose) ? ' (fixed)' : ''}`),
 			show: async (chat: string | undefined) => {
 				shown.set(chat ? session(getCloudProjectsCoordinatorResource(chat)) : undefined, undefined);
@@ -98,13 +113,13 @@ suite('Cloud Projects fixed tabs', () => {
 		};
 	}
 
-	const fixedTabsOfA = ['Overview - Project a (fixed)', 'Workers - Project a (fixed)', 'Library - Project a (fixed)', 'Automations - Project a (fixed)'];
+	const fixedTabsOfA = ['Overview - Project a (fixed)', 'Inbox - Project a (fixed)', 'Workers - Project a (fixed)', 'Library - Project a (fixed)', 'Automations - Project a (fixed)'];
 
 	test('a project chat gets its pages first, in order and not closable, reusing the ones that were restored', () => runWithFakedTimers({}, async () => {
 		const { editors, tabs, show } = create();
 		editors.push(store.add(new CloudProjectInboxEditorInput(project('a'))), store.add(new CloudProjectLibraryEditorInput(project('a'))));
 		await show('chat-a');
-		assert.deepStrictEqual(tabs(), [...fixedTabsOfA, 'Inbox - Project a']);
+		assert.deepStrictEqual(tabs(), fixedTabsOfA);
 	}));
 
 	test('tabs can be replaced as soon as another chat is shown, and other chats get none', () => runWithFakedTimers({}, async () => {
@@ -115,6 +130,27 @@ suite('Cloud Projects fixed tabs', () => {
 		editors.length = 0;
 		await show('worker-of-a');
 		assert.deepStrictEqual({ left, otherChat: tabs() }, { left: fixedTabsOfA.map(tab => tab.replace(' (fixed)', '')), otherChat: [] });
+	}));
+
+	test('the Inbox tab shows and speaks how many items wait, and only when there are some', () => runWithFakedTimers({}, async () => {
+		const { editors, counts, show } = create();
+		counts.set(new Map([['a', 3], ['b', 7]]), undefined);
+		await show('chat-a');
+		const waiting = [editors[1].getName(), editors[1].getAriaLabel()];
+		counts.set(new Map(), undefined);
+		assert.deepStrictEqual({ waiting, none: [editors[1].getName(), editors[1].getAriaLabel()] }, {
+			waiting: ['Inbox (3)', 'Inbox - Project a, 3 items need attention'],
+			none: ['Inbox', 'Inbox - Project a'],
+		});
+	}));
+
+	test('tabs wrap only while a project chat is shown', () => runWithFakedTimers({}, async () => {
+		const { isWrapped, show } = create();
+		const before = isWrapped();
+		await show('chat-a');
+		const shown = isWrapped();
+		await show('worker-of-a');
+		assert.deepStrictEqual({ before, shown, after: isWrapped() }, { before: false, shown: true, after: false });
 	}));
 
 	test('nothing is opened while the side pane is closed or the setting is off', () => runWithFakedTimers({}, async () => {
