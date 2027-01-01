@@ -358,7 +358,7 @@ const mockProject: ICloudProject = {
 	createdAt: '2025-01-14T09:00:00Z',
 	updatedAt: '2025-01-18T16:30:00Z',
 	color: 'violet',
-	icon: 'Code2',
+	icon: 'CodeXml',
 	repositories: {
 		mode: 'selected',
 		repositories: [
@@ -377,6 +377,31 @@ const mockOrchestratorProject: ICloudProject = {
 	orchestrator: true,
 	repositories: { mode: 'selected', repositories: [] },
 };
+
+function createSampleProject(id: string, name: string, icon?: string, color?: string): ICloudProject {
+	return {
+		projectId: `project-${id}`,
+		name,
+		createdAt: '2025-01-10T09:00:00Z',
+		updatedAt: '2025-01-15T12:00:00Z',
+		icon,
+		color,
+		repositories: { mode: 'selected', repositories: [{ repositoryId: '981236', fullName: `octo/${id}` }] },
+		coordinator: { sessionId: `session-${id}` },
+	};
+}
+
+/** More sample projects, which show different icons and colors. The last one has neither. */
+export const cloudProjectsAppearanceSamples: readonly ICloudProject[] = [
+	createSampleProject('docs', 'Docs site', 'BookOpen', 'green'),
+	createSampleProject('design', 'Design refresh', 'Palette', 'pink'),
+	createSampleProject('release', 'Release train', 'Rocket', 'orange'),
+	createSampleProject('garden', 'Garden planner', 'Sprout', 'yellow'),
+	createSampleProject('flaky', 'Flaky tests', 'Bug', 'red'),
+	createSampleProject('pipeline', 'Data pipeline', 'Database', 'neutral'),
+	createSampleProject('weather', 'Weather station', 'CloudSun', 'blue'),
+	createSampleProject('idea', 'New idea'),
+];
 
 const mockSession: ICloudProjectSession = {
 	sessionId: 'session-coordinator',
@@ -502,16 +527,18 @@ class CloudProjectsFallbackProvider implements ICloudProjectsProvider {
 
 /** A deterministic provider for developing and testing project views without a service connection. */
 export class CloudProjectsMockProvider implements ICloudProjectsProvider {
+	constructor(private readonly moreProjects: readonly ICloudProject[] = []) { }
+
 	async getProjectIndex(): Promise<ICloudProjectsIndex> {
 		return { projects: await this.listProjects(), writable: true };
 	}
 
 	async listProjects(): Promise<readonly ICloudProject[]> {
-		return filterVisibleCloudProjects([mockProject, mockOrchestratorProject]);
+		return filterVisibleCloudProjects([mockProject, mockOrchestratorProject, ...this.moreProjects]);
 	}
 
 	async getProject(projectId: string): Promise<ICloudProject | undefined> {
-		return filterVisibleCloudProjects([mockProject, mockOrchestratorProject]).find(project => project.projectId === projectId);
+		return (await this.listProjects()).find(project => project.projectId === projectId);
 	}
 
 	async listWorkers(projectId: string): Promise<readonly ICloudProjectWorker[]> {

@@ -4,14 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { Codicon } from '../../../../../../../base/common/codicons.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
 import type { ICloudProject } from '../../common/cloudProjects.js';
 import { getRecentCloudProjects, parseCloudProjectIdList, recordOpenedCloudProject, sortPinnedCloudProjectsFirst, togglePinnedCloudProject } from '../../common/cloudProjectsPins.js';
 import { CloudProjectsMockDataClient } from '../../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsApiClient, type CloudProjectsFetch } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
-import { CloudProjectAutonomy, canRemoveCloudProjectRepository, cloudProjectFallbackIcon, cloudProjectIcon, CloudProjectsManagementClient, CloudProjectsMockManagement, parseCloudProjectRepositorySearchPage, sanitizeCloudProjectColor } from '../../common/cloudProjectsManagement.js';
+import { cloudProjectFallbackIcon, cloudProjectIcon, sanitizeCloudProjectColor } from '../../common/cloudProjectsAppearance.js';
+import { CloudProjectAutonomy, canRemoveCloudProjectRepository, CloudProjectsManagementClient, CloudProjectsMockManagement, parseCloudProjectRepositorySearchPage } from '../../common/cloudProjectsManagement.js';
 import { getCloudProjectDefaultAutonomy } from '../../common/cloudProjectsAutonomy.js';
 import { CloudProjectsMockSharedClient, CloudProjectsSharedChatBackend, parseCloudProjectsSharedProject } from '../../common/cloudProjectsShared.js';
 import { describeCloudProjectCreateError } from '../../common/cloudProjectsCreateFlow.js';
@@ -76,6 +76,7 @@ suite('Cloud Projects project management', () => {
 		await client.createProject({ commandId: 'c1', name: 'New', mode: 'selected', repositoryIds: ['1'], autonomy: CloudProjectAutonomy.L3 });
 		await client.renameProject('p/1', 'Renamed', 'c2');
 		await client.setAppearance('p1', { icon: 'Bug', color: '#ffffff' }, 'c3');
+		await client.setAppearance('p1', { icon: null, color: 'violet' }, 'c8');
 		await client.removeRepository('p1', '2', 'v2', 'c4');
 		await client.removeRepository('p1', '3', '"v3"', 'c6');
 		await client.removeRepository('p1', '4', '', 'c7');
@@ -85,6 +86,7 @@ suite('Cloud Projects project management', () => {
 			{ method: 'POST', path: '/projects', body: { commandId: 'c1', name: 'New', mode: 'selected', repositoryIds: ['1'], autonomy: 'L3' }, ifMatch: null },
 			{ method: 'PATCH', path: '/projects/p%2F1', body: { commandId: 'c2', name: 'Renamed' }, ifMatch: null },
 			{ method: 'PUT', path: '/projects/p1/appearance', body: { commandId: 'c3', icon: 'Bug', color: '#ffffff' }, ifMatch: null },
+			{ method: 'PUT', path: '/projects/p1/appearance', body: { commandId: 'c8', icon: null, color: 'violet' }, ifMatch: null },
 			{ method: 'DELETE', path: '/projects/p1/repositories/2', body: { commandId: 'c4' }, ifMatch: '"v2"' },
 			{ method: 'DELETE', path: '/projects/p1/repositories/3', body: { commandId: 'c6' }, ifMatch: '"v3"' },
 			{ method: 'DELETE', path: '/projects/p1/repositories/4', body: { commandId: 'c7' }, ifMatch: null },
@@ -99,23 +101,22 @@ suite('Cloud Projects project management', () => {
 		assert.deepStrictEqual(await client.listRepositories('p1'), { repositories: [{ repositoryId: '1', fullName: 'octo/a' }], etag: '"abc"' });
 	});
 
-	test('maps icons and rejects colors that are not plain hex', () => {
+	test('maps icons and rejects colors that are neither named nor plain hex', () => {
+		const blue = 'var(--vscode-cloudProjects-iconBlue)';
 		assert.deepStrictEqual({
 			known: cloudProjectIcon('Bug').id,
-			unknown: cloudProjectIcon('NotAnIcon') === cloudProjectFallbackIcon,
-			missing: cloudProjectIcon(undefined) === cloudProjectFallbackIcon,
-			fallbackIsProject: cloudProjectFallbackIcon === Codicon.project,
-			color: sanitizeCloudProjectColor('#aabbcc'),
-			shortColor: sanitizeCloudProjectColor('#abc'),
-			injected: sanitizeCloudProjectColor('red; background: url(x)'),
+			fallback: cloudProjectFallbackIcon.id,
+			fallbacks: [undefined, '', 'bug', 'NotAnIcon', 'constructor', '__proto__'].map(icon => cloudProjectIcon(icon) === cloudProjectFallbackIcon),
+			named: ['neutral', 'green', 'blue', 'violet', 'pink', 'red', 'orange', 'yellow'].map(color => sanitizeCloudProjectColor(color)),
+			hex: ['#aabbcc', '#ABC'].map(color => sanitizeCloudProjectColor(color)),
+			rejected: [undefined, '', 'Blue', 'purple', 'constructor', '#aabbccd', '#abc\n', 'var(--x)', 'red; background: url(x)', '#fff; background: url(x)'].map(color => sanitizeCloudProjectColor(color)),
 		}, {
-			known: Codicon.bug.id,
-			unknown: true,
-			missing: true,
-			fallbackIsProject: true,
-			color: '#aabbcc',
-			shortColor: '#abc',
-			injected: undefined,
+			known: 'Bug',
+			fallback: 'Layers',
+			fallbacks: [true, true, true, true, true, true],
+			named: ['Gray', 'Green', 'Blue', 'Purple', 'Pink', 'Red', 'Orange', 'Yellow'].map(name => `var(--vscode-cloudProjects-icon${name})`),
+			hex: ['#aabbcc', '#ABC'],
+			rejected: [blue, blue, blue, blue, blue, blue, blue, blue, blue, blue],
 		});
 	});
 

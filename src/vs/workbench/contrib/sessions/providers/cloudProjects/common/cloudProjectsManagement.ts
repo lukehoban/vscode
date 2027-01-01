@@ -4,8 +4,6 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { localize } from '../../../../../../nls.js';
-import { Codicon } from '../../../../../../base/common/codicons.js';
-import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { CloudProjectsApiClient } from './cloudProjectsApi.js';
 import { ICloudProjectSessionSummary, parseCloudProjectSettings } from './cloudProjectsDataModels.js';
 import { ICloudProjectsDataProvider, versionHeaders } from './cloudProjectsDataClient.js';
@@ -48,9 +46,10 @@ export function buildCloudProjectCreateRequest(input: { readonly commandId: stri
 		: { commandId: input.commandId, name: input.name, mode: 'selected', repositoryIds: input.repositoryIds };
 }
 
+/** The whole appearance of a project: a write replaces both values, and `null` resets one to its default. */
 export interface ICloudProjectAppearance {
-	readonly icon?: string;
-	readonly color?: string;
+	readonly icon: string | null;
+	readonly color: string | null;
 }
 
 /** A worker session listed under a project. */
@@ -484,7 +483,7 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 	}
 
 	setAppearance(projectId: string, appearance: ICloudProjectAppearance, commandId: string): Promise<void> {
-		return this._update(projectId, commandId, project => ({ ...project, icon: appearance.icon, color: appearance.color }));
+		return this._update(projectId, commandId, project => ({ ...project, icon: appearance.icon ?? undefined, color: appearance.color ?? undefined }));
 	}
 
 	async deleteProject(projectId: string, commandId: string): Promise<void> {
@@ -523,65 +522,6 @@ export class CloudProjectsMockManagement implements ICloudProjectsManagement {
 			repositories: { ...project.repositories, repositories: project.repositories.repositories.filter(repository => repository.repositoryId !== repositoryId) },
 		}));
 	}
-}
-
-const iconNames: ReadonlyMap<string, ThemeIcon> = new Map([
-	['Folder', Codicon.folder],
-	['FolderGit', Codicon.repo],
-	['FolderGit2', Codicon.repo],
-	['GitBranch', Codicon.gitBranch],
-	['GitPullRequest', Codicon.gitPullRequest],
-	['GitMerge', Codicon.gitMerge],
-	['Bug', Codicon.bug],
-	['Rocket', Codicon.rocket],
-	['Flask', Codicon.beaker],
-	['FlaskConical', Codicon.beaker],
-	['Globe', Codicon.globe],
-	['Code', Codicon.code],
-	['Code2', Codicon.code],
-	['Terminal', Codicon.terminal],
-	['Database', Codicon.database],
-	['Server', Codicon.server],
-	['Cloud', Codicon.cloud],
-	['Package', Codicon.package],
-	['Book', Codicon.book],
-	['BookOpen', Codicon.book],
-	['Shield', Codicon.shield],
-	['ShieldCheck', Codicon.shield],
-	['Zap', Codicon.zap],
-	['Star', Codicon.star],
-	['Heart', Codicon.heart],
-	['Lightbulb', Codicon.lightbulb],
-	['Settings', Codicon.settingsGear],
-	['Wrench', Codicon.tools],
-	['Hammer', Codicon.tools],
-	['Bot', Codicon.robot],
-	['Users', Codicon.organization],
-	['Mail', Codicon.mail],
-	['Bell', Codicon.bell],
-	['Lock', Codicon.lock],
-	['Key', Codicon.key],
-	['Layers', Codicon.layers],
-	['Box', Codicon.package],
-	['Cpu', Codicon.chip],
-]);
-
-/** The icon shown for a project whose service-provided icon has no counterpart. */
-export const cloudProjectFallbackIcon: ThemeIcon = Codicon.project;
-
-/** Maps a Lucide icon name from the service to the nearest codicon; unknown names get {@link cloudProjectFallbackIcon}. */
-export function cloudProjectIcon(name: string | undefined): ThemeIcon {
-	return (name ? iconNames.get(name) : undefined) ?? cloudProjectFallbackIcon;
-}
-
-/** The icon names a user can choose from, in display order. */
-export function getCloudProjectIconChoices(): readonly string[] {
-	return [...iconNames.keys()];
-}
-
-/** Returns the color only when it is a plain hex color, because the service value is untrusted and ends up in styles. */
-export function sanitizeCloudProjectColor(color: string | undefined): string | undefined {
-	return color !== undefined && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(color) ? color : undefined;
 }
 
 export const enum CloudProjectErrorKind {
