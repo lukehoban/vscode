@@ -6,6 +6,7 @@ Cloud Projects are named groups of GitHub repositories with a coordinator agent.
 
 - `sessions.cloudProjects.enabled` (default `false`, application scope) registers the provider, the project tree, the sections and the chat types. While it is off nothing is registered and no request is sent.
 - `sessions.cloudProjects.useMockProvider` (default `false`, hidden from the Settings editor) replaces the service with in-memory sample data for the project list, sections, automations and both chat types. It only matters when the first setting is on.
+- `sessions.cloudProjects.flatNavigation` (default `false`, experimental) is a prototype that replaces the project tree with one row per project and gives each project chat fixed tabs. See [Flat navigation](#flat-navigation).
 
 ## Running on sample data
 
@@ -25,6 +26,7 @@ Data, models and presentation logic are in `common/` (no DOM, covered by tests).
 | --- | --- |
 | Service, section registry, sessions provider | `browser/cloudProjectsService.ts`, `browser/cloudProjectsSessionsProvider.ts`, `browser/cloudProjectsProvider.contribution.ts` |
 | Project tree, create/refresh actions | `cloudProjectsView.ts`, `cloudProjects.contribution.ts` (views folder) |
+| Fixed tabs of a project chat, counts and Sessions list (flat navigation) | `cloudProjectsFixedTabs.ts`, `cloudProjectsInboxCounts.ts`, `cloudProjectsListVisibility.ts` (views folder) |
 | Page tabs beside the coordinator chat | `cloudProjectsPagesService.ts`, `cloudProjectPageEditor.ts` (views folder); `common/cloudProjectsPages.ts` |
 | Overview and Library | `cloudProjectOverview*.ts`, `cloudProjectLibrary*.ts`; `common/cloudProjectsOverview*.ts` |
 | Inbox and Workers | `cloudProjectInbox*.ts`, `cloudProjectWorkers*.ts`; `common/cloudProjectsInboxModel.ts`, `cloudProjectsWorkersModel.ts` |
@@ -42,8 +44,22 @@ A section opens as a tab in the side pane, and the project's coordinator chat sh
 - The tabs belong to the chat they were opened beside: they come back when that chat is shown again and after a reload. Settings is not restored.
 - Closing the last tab closes the side pane, unless it still shows something else or several sessions are open side by side. Tabs replaced by switching chats don't close it.
 - Opening or selecting Overview records that the user looked at the project. A tab that is restored does not.
+- Overview lists a pull request as open only when GitHub says so, because the outputs of a project do not always report a merge. `CloudProjectPullRequestStates` reads them with the signed-in GitHub account, a few at a time and a limited number until the user asks for more. Those that can't be read are listed apart. On sample data nothing is read from GitHub.
+- A coordinator chat is dated by its session's last activity, because a conversation does not change the project's own time. `CloudProjectsCoordinatorActivityReader` reads it after the project list, which never waits for it.
 - The project tree selects the page in front, without taking focus or expanding a collapsed project. Tabs name the project only when pages of more than one project are open; the tooltip always does.
 - The Inbox and Automations views are kept while another tab is in front, so typed text is not lost. They implement `reveal`. Switching to another chat closes the tabs, but what was typed into an Inbox reply or answer and into the automation form stays in memory (`ICloudProjectsDraftsService`, never written to storage) and comes back when the page is shown again. It is dropped when it is sent, saved or cancelled, when the item was answered or changed in the meantime, when the project is no longer listed, and when the window closes. Unsaved project memory and built-in agent instructions in Settings are kept the same way and come back when Settings is opened again, only if the saved text they were based on is unchanged. A tab closed by hand also keeps its draft. Credentials and secrets are never kept, and neither are short fields such as the worker limit, caps and environments.
+
+## Flat navigation
+
+With `sessions.cloudProjects.flatNavigation` on, the Projects view lists each project once: pinned, then recent, then the others. Opening one goes through `ICloudProjectsPagesService.openProject`, which shows its coordinator chat and side pane. The chat is held back under the same rule as above; then only Overview opens, as an ordinary tab with the notice.
+
+- `CloudProjectsFixedTabsContribution` keeps Overview, Inbox, Workers, Library and Automations as the first tabs while the coordinator chat of a listed project is shown. They are ordinary page editors that also report `EditorInputCapabilities.CannotClose`, so the tabs are saved and restored with the chat like any other.
+- Switching chats closes the outgoing tabs without force, which would keep tabs that can't be closed. So the capability is dropped as soon as another chat is shown, before its tabs are restored.
+- Missing tabs are added only while the side pane is open, so a closed one stays closed and loads nothing.
+- While those tabs are shown, tabs wrap onto another row (`enforcePartOptions({ wrapTabs: true })`), so a narrow side pane never scrolls one of them out of reach.
+- The count on the row, the row's context menu and the chat's notice all open the fixed Inbox tab. Settings is an ordinary tab; it opens from the gear on the row, the context menu and the gear beside the tabs.
+- The row and the Inbox tab show the same count, from `ICloudProjectsInboxCountsService`. It comes from the inbox summary, is refreshed every 30 seconds while either is visible, and follows the open Inbox at once.
+- `CloudProjectsListVisibilityContribution` leaves the coordinator chats out of the Sessions list, which would repeat every project. The sessions stay published, so opening, restoring and links are unaffected. They are listed again when the setting is off, the Projects view is hidden or the projects can't be loaded. Editor windows have no Projects view, so they always list them. Worker and shared chats are never published as sessions.
 
 ## How requests reach the service
 

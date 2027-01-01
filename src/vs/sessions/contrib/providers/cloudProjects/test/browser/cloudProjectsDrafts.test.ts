@@ -27,6 +27,7 @@ import { CloudProjectAutomationForm } from '../../browser/cloudProjectAutomation
 import { CloudProjectAutomationsView } from '../../browser/cloudProjectAutomationsView.js';
 import { CloudProjectInboxView } from '../../browser/cloudProjectInboxView.js';
 import { CloudProjectsDraftsService, ICloudProjectsDraftsService } from '../../browser/cloudProjectsDraftsService.js';
+import { ICloudProjectsInboxCountsService } from '../../browser/cloudProjectsInboxCounts.js';
 import { findCloudProjectElements } from '../../browser/cloudProjectViewUtils.js';
 
 const project: ICloudProject = {
@@ -89,7 +90,7 @@ suite('Cloud Projects drafts', () => {
 				override readonly data = provider;
 				override readonly model = new class extends mock<ICloudProjectsService['model']>() { override async refresh() { } };
 			};
-			return store.add(new CloudProjectInboxView(container, project, service, new class extends mock<IOpenerService>() { }, new class extends mock<INotificationService>() { override info() { return undefined!; } }, drafts));
+			return store.add(new CloudProjectInboxView(container, project, service, new class extends mock<IOpenerService>() { }, new class extends mock<INotificationService>() { override info() { return undefined!; } }, drafts, new class extends mock<ICloudProjectsInboxCountsService>() { override report() { } }));
 		}
 
 		function findReply(container: HTMLElement): HTMLTextAreaElement | undefined {

@@ -163,4 +163,16 @@ suite('Cloud Projects chat contribution', () => {
 			worker: 'worker-model',
 		});
 	});
+
+	test('opening a chat whose model can\'t be changed says nothing until a different choice is made', async () => {
+		const { chatSessionsService, open, pickers, warnings } = createContribution();
+		const worker = await open('session-review');
+
+		// The chat sessions service reports a conversation's own values as an options change when it opens.
+		chatSessionsService.updateSessionOptions(worker.sessionResource, worker.options!);
+		const afterOpening = [...warnings];
+		chatSessionsService.setSessionOption(worker.sessionResource, pickers(worker)[1].id, 'high');
+
+		assert.deepStrictEqual({ reported: worker.options!.size, afterOpening, afterChoosing: warnings.length }, { reported: 2, afterOpening: [], afterChoosing: 1 });
+	});
 });

@@ -20,7 +20,7 @@ export const CLOUD_PROJECTS_INBOX_TABS: readonly CloudProjectsInboxTab[] = ['ope
 export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 	private _tab: CloudProjectsInboxTab = 'open';
 	private _items: readonly ICloudProjectInboxEntry[] = [];
-	private _openCount = 0;
+	private _openCount: number | undefined;
 	private _nextCursor: string | undefined;
 	private _version: string | undefined;
 	private _wakeAt: number | undefined;
@@ -42,7 +42,12 @@ export class CloudProjectsInboxModel extends CloudProjectsViewModelBase {
 
 	/** The number of open items, for the badge in the project tree. */
 	get openCount(): number {
-		return this._openCount;
+		return this._openCount ?? 0;
+	}
+
+	/** Whether the number of open items was read at least once. */
+	get isOpenCountKnown(): boolean {
+		return this._openCount !== undefined;
 	}
 
 	get hasMore(): boolean {

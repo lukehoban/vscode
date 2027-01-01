@@ -33,6 +33,7 @@ import {
 	isCloudProjectsMessageTooLong,
 	classifyCloudProjectsSendFailure,
 	CloudProjectsChatState,
+	CloudProjectsChatTurnPart,
 	CloudProjectsCommandKind,
 	CloudProjectsSendFailure,
 	deriveCloudProjectsChatState,
@@ -57,6 +58,7 @@ import {
 	getCloudProjectsToolProgress,
 	isCloudProjectsPermissionConfirmationData,
 	isCloudProjectsQuestionConfirmationData,
+	separateCloudProjectsMessages,
 } from '../common/cloudProjectsChatHistory.js';
 import type { ICloudProjectsTabVisibility } from './cloudProjectsChatTabVisibility.js';
 import { CloudProjectsMessageRestorer, getCloudProjectsPollDelay } from '../common/cloudProjectsChatPolling.js';
@@ -913,6 +915,7 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 	private async _follow(baseline: ReadonlySet<string>, progress: (parts: IChatProgress[]) => void, token: CancellationToken): Promise<IChatAgentResult> {
 		const shownText = new Map<string, string>();
 		const shownTools = new Map<string, string>();
+		let lastShown: CloudProjectsChatTurnPart | undefined;
 		const startedAt = Date.now();
 		let sawActivity = false;
 		this._streamingSends++;
@@ -921,16 +924,25 @@ export class CloudProjectsCoordinatorChatSession extends Disposable implements I
 				await this._refresh();
 				const fresh = this._recent.filter(message => !baseline.has(message.id) && message.role !== 'user' && !message.quiet);
 				const parts: IChatProgress[] = [];
+				// A message's text can come in several pieces, so what was shown is compared with all its text up to each piece.
+				const readText = new Map<string, string>();
 				for (const turn of groupCloudProjectMessagesIntoTurns(fresh, false)) {
 					for (const part of turn.response) {
 						if (part.kind === 'text') {
-							const { delta, rewritten } = getCloudProjectsStreamedDelta(shownText.get(part.messageId) ?? '', part.text);
+							const text = (readText.get(part.messageId) ?? '') + part.text;
+							readText.set(part.messageId, text);
+							const { delta, rewritten } = getCloudProjectsStreamedDelta(shownText.get(part.messageId) ?? '', text);
 							if (!rewritten && delta) {
-								shownText.set(part.messageId, part.text);
-								parts.push({ kind: 'markdownContent', content: createCloudProjectsMarkdown(delta) });
+								shownText.set(part.messageId, text);
+								parts.push(separateCloudProjectsMessages(lastShown, part, { kind: 'markdownContent', content: createCloudProjectsMarkdown(delta) }));
+								lastShown = part;
 							}
 						} else if (part.kind === 'tool') {
-							parts.push(...getCloudProjectsToolProgress(shownTools, part.tool, { projectName: this._options.getCoordinatorInfo?.()?.projectName, coordinatorSessionId: this._options.sessionId }));
+							const toolProgress = getCloudProjectsToolProgress(shownTools, part.tool, { projectName: this._options.getCoordinatorInfo?.()?.projectName, coordinatorSessionId: this._options.sessionId });
+							if (toolProgress.length) {
+								parts.push(...toolProgress);
+								lastShown = part;
+							}
 						}
 					}
 				}

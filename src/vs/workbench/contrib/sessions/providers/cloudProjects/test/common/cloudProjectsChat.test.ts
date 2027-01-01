@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { runWithFakedTimers } from '../../../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+import { IChatProgressResponseContent, Response as ChatResponse } from '../../../../../chat/common/model/chatModel.js';
 import { ICloudProjectMessage, ICloudProjectSession } from '../../common/cloudProjects.js';
 import { CloudProjectsApiClient } from '../../common/cloudProjectsApi.js';
 import { CloudProjectsApiError } from '../../common/cloudProjectsApiError.js';
@@ -389,6 +390,55 @@ suite('Cloud Projects chat', () => {
 				message('h1', 'user', 'secret', { quiet: true }),
 				message('a2', 'assistant', 'woke', { parts: [{ kind: 'text', text: 'woke' }] }),
 			]), ['request u1:"hello"', 'response 1', 'request h1:"" hidden', 'response 1']);
+		});
+
+		test('tool rows after a run of hidden messages join the next reply, and replies with nothing to read add no row', () => {
+			const hidden = (id: string) => message(id, 'user', 'secret', { quiet: true });
+			const tool = (id: string, name = 'view') => message(id, 'assistant', '', { tools: [{ id, name, status: 'completed' }] });
+			const rows = (messages: ICloudProjectMessage[]) => groupCloudProjectMessagesIntoTurns(messages, false)
+				.map(turn => `${turn.id}: ${turn.response.map(part => part.kind === 'text' ? JSON.stringify(part.text) : part.kind === 'tool' ? part.tool.id : part.kind).join(' ')}`);
+			assert.deepStrictEqual({
+				joined: rows([
+					message('u1', 'user', 'hello'), tool('t0'),
+					hidden('h1'), tool('t1'), hidden('h2'), message('blank', 'assistant', '\n'), hidden('h3'), tool('t2'), message('a1', 'assistant', 'done'),
+					hidden('h4'), tool('t3'), message('blank2', 'assistant', '\n\n'), message('u2', 'user', 'thanks'),
+				]),
+				cardsKeepTheirTurn: rows([hidden('h1'), tool('t1', 'project_memory_set'), hidden('h2'), message('a1', 'assistant', 'done')]),
+				separatorsStay: rows([message('a1', 'assistant', '', { parts: [{ kind: 'text', text: 'one' }, { kind: 'text', text: '\n\n' }, { kind: 'text', text: 'two' }] })]),
+			}, {
+				joined: ['u1: t0', 'h1: t1 t2 "done"', 'h4: t3', 'u2: '],
+				cardsKeepTheirTurn: ['h1: t1', 'h2: "done"'],
+				separatorsStay: ['a1: "one" "\\n\\n" "two"'],
+			});
+		});
+
+		test('messages in a row read as separate paragraphs, while the pieces of one message join as they are', () => {
+			const texts = (...values: string[]) => ({ parts: values.map(text => ({ kind: 'text', text })) });
+			const shown = (messages: ICloudProjectMessage[]) => createCloudProjectsHistory(groupCloudProjectMessagesIntoTurns([message('u1', 'user', 'hello'), ...messages], false), { participant: 'p' })
+				.flatMap(item => {
+					if (item.type === 'request') {
+						return [];
+					}
+					const response = new ChatResponse([]);
+					item.parts.forEach(part => response.updateContent(part as IChatProgressResponseContent));
+					const values = response.value.map(part => part.kind === 'markdownContent' ? part.content.value : part.kind);
+					response.dispose();
+					return values;
+				});
+			const image = { contentType: 'image/png', data: 'AAAA' };
+			assert.deepStrictEqual({
+				messages: shown([message('a1', 'assistant', 'One.'), message('a2', 'assistant', 'Two.')]),
+				pieces: shown([message('a1', 'assistant', '', texts('```js\nlet a', ' = 1;\n```\n- o', 'ne\n- two')), message('a2', 'assistant', '', texts('Do', 'ne.'))]),
+				hiddenToolBetween: shown([message('a1', 'assistant', 'One.'), message('t', 'assistant', '', { tools: [{ id: 't', name: 'project_memory_get', status: 'completed' }] }), message('a2', 'assistant', 'Two.')]),
+				toolBetween: shown([message('a1', 'assistant', 'One.'), message('t', 'assistant', '', { tools: [{ id: 't', name: 'view', status: 'completed' }] }), message('a2', 'assistant', 'Two.')]),
+				images: shown([message('a1', 'assistant', 'One.'), message('a2', 'assistant', '', { images: [image] }), message('a3', 'assistant', 'Two.')]),
+			}, {
+				messages: ['One.\n\nTwo.'],
+				pieces: ['```js\nlet a = 1;\n```\n- one\n- two\n\nDone.'],
+				hiddenToolBetween: ['One.\n\nTwo.'],
+				toolBetween: ['One.', 'toolInvocationSerialized', 'Two.'],
+				images: ['One.\n\n![](data:image/png;base64,AAAA)\n\nTwo.'],
+			});
 		});
 
 		test('a hidden message with no replies adds nothing, and ids stay the same when older messages load', () => {

@@ -21,12 +21,13 @@ import { ICloudProject } from '../../../../../workbench/contrib/sessions/provide
 import { getCloudProjectsCoordinatorResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsChat.js';
 import { getCloudProjectsSharedResource } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsShared.js';
 import { getCloudProjectSessionTabTitle } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWorkersPresentation.js';
-import { IEditorGroupsService } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
+import { IEditorGroup, IEditorGroupsService } from '../../../../../workbench/services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { IWorkbenchLayoutService, Parts } from '../../../../../workbench/services/layout/browser/layoutService.js';
 import { ISessionsManagementService } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { IAgentWorkbenchLayoutService } from '../../../../browser/workbench.js';
 import { ISessionEditorWorkingSetService } from '../../../layout/common/sessionEditorWorkingSet.js';
+import { CloudProjectOverviewEditorInput } from './cloudProjectOverviewEditor.js';
 import { CloudProjectPageEditorInput } from './cloudProjectPageEditor.js';
 import { CloudProjectSettingsEditorInput } from './cloudProjectSettingsEditorInput.js';
 import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
@@ -62,7 +63,30 @@ export class CloudProjectsPagesService extends Disposable implements ICloudProje
 			input.dispose();
 			return;
 		}
-		await this._editorService.openEditor(input, { pinned: true }, this._editorGroupsService.mainPart.activeGroup);
+		await this._editorService.openEditor(input, { pinned: true }, this._groupFor(input));
+	}
+
+	async openProject(project: ICloudProject): Promise<void> {
+		if (!await this._showCoordinatorBeside(project, false, true)) {
+			return;
+		}
+		const isChatShown = this._isCoordinatorShown(project);
+		// The restored tabs include the one that was last in front, which is where the user left off.
+		if (!isChatShown || !this._editorGroupsService.mainPart.activeGroup.activeEditor) {
+			const overview = new CloudProjectOverviewEditorInput(project);
+			await this._editorService.openEditor(overview, { pinned: true, preserveFocus: isChatShown }, this._groupFor(overview));
+		}
+	}
+
+	/** A fixed tab stays in its group; anything else opens where the user is. */
+	private _groupFor(input: EditorInput): IEditorGroup {
+		const { groups, activeGroup } = this._editorGroupsService.mainPart;
+		return groups.find(group => group.editors.some(editor => editor instanceof CloudProjectPageEditorInput && editor.isFixed && editor.matches(input))) ?? activeGroup;
+	}
+
+	private _isCoordinatorShown(project: ICloudProject): boolean {
+		const sessionId = project.coordinator?.sessionId;
+		return !!sessionId && isEqual(this._sessionsService.gridHost.session.get()?.resource, getCloudProjectsCoordinatorResource(sessionId));
 	}
 
 	async openChatBeside(project: ICloudProject, page: EditorInput): Promise<void> {
@@ -88,8 +112,8 @@ export class CloudProjectsPagesService extends Disposable implements ICloudProje
 		}
 	}
 
-	/** Prepares the side pane. Returns `false` when something else was opened in the meantime. Only a `requested` chat may send something or take focus. */
-	private async _showCoordinatorBeside(project: ICloudProject, requested = false): Promise<boolean> {
+	/** Prepares the side pane. Returns `false` when something else was opened in the meantime. Only a `requested` chat may send something. */
+	private async _showCoordinatorBeside(project: ICloudProject, requested = false, focusChat = requested): Promise<boolean> {
 		const open = ++this._lastOpen;
 		const sessionId = project.coordinator?.sessionId;
 		const resource = sessionId ? getCloudProjectsCoordinatorResource(sessionId) : undefined;
@@ -100,11 +124,11 @@ export class CloudProjectsPagesService extends Disposable implements ICloudProje
 		});
 		try {
 			if (sessionId && resource
-				&& !isEqual(this._sessionsService.gridHost.session.get()?.resource, resource)
+				&& (focusChat || !this._isCoordinatorShown(project))
 				&& this._sessionsManagementService.getSession(resource)
 				&& (requested || !this._cloudProjectsService.mayOpeningSend(sessionId))
 			) {
-				this._sessionsService.showSession(resource, { preserveFocus: !requested });
+				this._sessionsService.showSession(resource, { preserveFocus: !focusChat });
 			}
 			// Switching chats restores the tabs that chat had, which replaces every open tab, so the new one has to wait for that.
 			await timeout(0);
@@ -169,6 +193,7 @@ export class CloudProjectsPagesContribution extends Disposable implements IWorkb
 		this._register(this._cloudProjectsService.onDidChangeEnabled(() => {
 			if (!this._cloudProjectsService.enabled) {
 				this._drafts.clear();
+				this._editorService.editors.forEach(editor => editor instanceof CloudProjectPageEditorInput && editor.setFixed(false));
 				void this._editorService.closeEditors(this._editorService.getEditors(EditorsOrder.SEQUENTIAL).filter(({ editor }) => editor instanceof CloudProjectPageEditorInput));
 			}
 		}));

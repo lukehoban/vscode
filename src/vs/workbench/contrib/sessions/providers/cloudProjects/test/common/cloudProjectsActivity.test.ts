@@ -8,12 +8,15 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../ba
 import { ICloudProject } from '../../common/cloudProjects.js';
 import {
 	describeCloudProjectWorkerStatus,
+	getCloudProjectActivityLabel,
 	getCloudProjectWorkerStatus,
 	CloudProjectWorkerStatus,
 	mergeCloudProjectActivity,
 	parseCloudProjectActivity,
 	sortCloudProjectActivity,
 } from '../../common/cloudProjectsActivity.js';
+import { CloudProjectActivityNames } from '../../common/cloudProjectsActivityNames.js';
+import { CloudProjectsCoordinatorActivityReader } from '../../common/cloudProjectsCoordinatorActivity.js';
 import { CloudProjectCondition } from '../../common/cloudProjectsModel.js';
 import { CloudProjectOverviewMock } from '../../common/cloudProjectsOverviewMock.js';
 import { CloudProjectsOverviewModel } from '../../common/cloudProjectsOverviewModel.js';
@@ -53,6 +56,68 @@ suite('Cloud Projects activity', () => {
 			['provisioning', 'running', 'waiting_input', 'completed', 'failed', 'stopped', 'ready', 'weird'].map(map),
 			[CloudProjectWorkerStatus.Starting, CloudProjectWorkerStatus.Running, CloudProjectWorkerStatus.WaitingForAnswer, CloudProjectWorkerStatus.Completed, CloudProjectWorkerStatus.Failed, CloudProjectWorkerStatus.Stopped, CloudProjectWorkerStatus.Idle, CloudProjectWorkerStatus.Other]);
 		assert.notStrictEqual(describeCloudProjectWorkerStatus('weird'), describeCloudProjectWorkerStatus('failed'));
+	});
+
+	test('names a worker without a name and never repeats the repository as its title', () => {
+		const repositories = [{ repositoryId: '7', fullName: 'octo/docs' }];
+		const { sessions } = parseCloudProjectActivity({
+			sessions: [
+				{ sessionId: 'named', title: 'Check docs', repositoryId: 7 },
+				{ sessionId: 'listed', title: 'octo/docs', repositoryId: 7 },
+				{ sessionId: 'item', title: 'Docs', repositoryId: 7, item: { kind: 'issue', number: '3', title: 'Broken link' } },
+				{ sessionId: 'listed-as-repository', title: 'octo/docs', repositoryFullName: 'octo/docs' },
+				{ sessionId: 'untitled', repositoryId: 7 },
+				// The name of another repository is a name.
+				{ sessionId: 'other', title: 'website', repositoryId: 7 },
+			],
+		});
+		const workerTitles = new Map([['listed', 'Fix the links'], ['listed-as-repository', 'octo/docs']]);
+		assert.deepStrictEqual(sessions.map(session => getCloudProjectActivityLabel(session, { repositories, workerTitles })),
+			['Check docs', 'Fix the links', 'Broken link', 'Unnamed worker', 'Unnamed worker', 'website']);
+	});
+
+	test('reads the worker list only for workers without a name, and again only for new ones or after a failure', async () => {
+		let reads = 0;
+		const names = new CloudProjectActivityNames([], async () => {
+			if (++reads === 1) {
+				throw new Error('network');
+			}
+			return { workers: [{ sessionId: 'a', title: 'Alpha' }], complete: true };
+		});
+		const activity = (...ids: string[]) => parseCloudProjectActivity({ sessions: ids.map(sessionId => ({ sessionId, title: sessionId === 'named' ? 'Name' : 'octo/docs', repositoryFullName: 'octo/docs' })) }).sessions;
+		const counts: number[] = [];
+		for (const sessions of [activity('named'), activity('a'), activity('a'), activity('a'), activity('a', 'b')]) {
+			await names.update(sessions);
+			counts.push(reads);
+		}
+		assert.deepStrictEqual({ counts, titles: [...names.workerTitles] }, { counts: [0, 1, 2, 2, 3], titles: [['a', 'Alpha']] });
+		names.dispose();
+	});
+
+	test('reads coordinators from the list of sessions, and those it leaves out on their own but not at every poll', async () => {
+		const paths: string[] = [];
+		let now = 0;
+		const api = {
+			get: async <T>(path: string): Promise<T> => {
+				paths.push(path);
+				if (path === 'sessions/c2') {
+					return { session: { sessionId: 'c2', updatedAt: 't2' } } as T;
+				}
+				if (path === 'sessions/c3') {
+					throw new Error('gone');
+				}
+				return { sessions: [{ sessionId: 'c1', updatedAt: 't1' }, { sessionId: 'worker', updatedAt: 't9' }] } as T;
+			}
+		};
+		const reader = new CloudProjectsCoordinatorActivityReader(api, () => now);
+		const first = [...await reader.read(['c1', 'c2', 'c3'])];
+		await reader.read(['c1', 'c2', 'c3']);
+		now = 10 * 60_000;
+		await reader.read(['c1', 'c2']);
+		assert.deepStrictEqual({ first, paths }, {
+			first: [['c1', 't1'], ['c2', 't2']],
+			paths: ['sessions?view=active', 'sessions/c2', 'sessions/c3', 'sessions?view=active', 'sessions?view=active', 'sessions/c2'],
+		});
 	});
 
 	test('merges pages without duplicates and sorts waiting sessions first', () => {
@@ -108,7 +173,7 @@ suite('Cloud Projects activity', () => {
 		const model = new CloudProjectsOverviewModel(mock, project());
 		try {
 			await model.refresh();
-			assert.deepStrictEqual({ count: model.activity?.sessions.length, failed: model.activityFailed }, { count: 3, failed: false });
+			assert.deepStrictEqual({ count: model.activity?.sessions.length, failed: model.activityFailed }, { count: 4, failed: false });
 		} finally {
 			model.dispose();
 		}

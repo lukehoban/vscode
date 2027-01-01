@@ -6,10 +6,12 @@
 import * as dom from '../../../../../base/browser/dom.js';
 import { AccessibleContentProvider, AccessibleViewProviderId, AccessibleViewType } from '../../../../../platform/accessibility/browser/accessibleView.js';
 import { IAccessibleViewImplementation } from '../../../../../platform/accessibility/browser/accessibleViewRegistry.js';
+import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { ActiveEditorContext, FocusedViewContext } from '../../../../../workbench/common/contextkeys.js';
 import { AccessibilityVerbositySettingId } from '../../../../../workbench/contrib/accessibility/browser/accessibilityConfiguration.js';
+import { CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { chooseCloudProjectsHelpArea, CloudProjectsHelpArea, getCloudProjectsAccessibilityHelp } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsAccessibility.js';
 import { IEditorService } from '../../../../../workbench/services/editor/common/editorService.js';
 import { CloudProjectAutomationsEditor } from './cloudProjectAutomationsEditor.js';
@@ -47,7 +49,8 @@ export class CloudProjectsAccessibilityHelp implements IAccessibleViewImplementa
 		// The focused group is the active group, so its pane is the one that holds focus when focus is inside an editor.
 		const focusInEditor = dom.isHTMLElement(focused) && !!dom.findParentWithClass(focused, 'editor-instance');
 		const pageArea = editor && focusInEditor ? editorAreas.get(editor.getId()) : undefined;
-		const area = chooseCloudProjectsHelpArea(focusInTree, pageArea);
+		const chosen = chooseCloudProjectsHelpArea(focusInTree, pageArea);
+		const area = chosen === 'tree' && accessor.get(IConfigurationService).getValue<boolean>(CLOUD_PROJECTS_FLAT_NAVIGATION_SETTING) ? 'list' : chosen;
 		// Returning undefined lets the next help implementation answer; see AccesibleViewContributions.
 		if (!area) {
 			return undefined;

@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { timeout } from '../../../../../../base/common/async.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
+import { constObservable } from '../../../../../../base/common/observable.js';
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { IConstructorSignature } from '../../../../../../platform/instantiation/common/instantiation.js';
@@ -19,6 +20,7 @@ import { workbenchInstantiationService } from '../../../../../../workbench/test/
 import { findCloudProjectElements } from '../../browser/cloudProjectViewUtils.js';
 import { ICloudProjectsActionsService } from '../../browser/cloudProjectsActionsService.js';
 import { CloudProjectsInitialLoadContribution } from '../../browser/cloudProjectsInitialLoad.js';
+import { ICloudProjectsInboxCountsService } from '../../browser/cloudProjectsInboxCounts.js';
 import { CLOUD_PROJECTS_VIEW_ID, CloudProjectsViewPane } from '../../browser/cloudProjectsView.js';
 
 suite('CloudProjectsInitialLoadContribution', () => {
@@ -70,6 +72,8 @@ suite('CloudProjectsViewPane', () => {
 			onDidChangeSections: Event.None,
 		}));
 		instantiationService.stub(ICloudProjectsActionsService, upcastPartial<ICloudProjectsActionsService>({ onDidChangePins: Event.None, getPinState: () => ({ pinned: [], recent: [] }) }));
+
+		instantiationService.stub(ICloudProjectsInboxCountsService, upcastPartial<ICloudProjectsInboxCountsService>({ counts: constObservable(new Map()), refresh: async () => { } }));
 
 		const pane = store.add(instantiationService.createInstance(
 			CloudProjectsViewPane as IConstructorSignature<CloudProjectsViewPane, [IViewPaneOptions]>,

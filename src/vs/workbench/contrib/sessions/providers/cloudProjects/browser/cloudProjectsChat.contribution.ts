@@ -64,6 +64,8 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 	private readonly _onDidChangeSessions = this._register(new Emitter<void>());
 	/** The model each open conversation last accepted, to restore the picker when a change is refused. */
 	private readonly _acceptedModels = new ResourceMap<string>();
+	/** The value each picker of a conversation shows, or that was last asked for. */
+	private readonly _shownOptions = new ResourceMap<Map<string, string>>();
 	/** The pickers of each open conversation that has models. */
 	private readonly _optionGroups = new ResourceMap<readonly IChatSessionProviderOptionGroup[]>();
 	/** Tells the option groups of the conversations apart; a number stays with its conversation, because the chat surface remembers values by group. */
@@ -296,6 +298,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 			this._optionGroups.set(resource, groups);
 		} else {
 			this._acceptedModels.delete(resource);
+			this._shownOptions.delete(resource);
 			if (!this._optionGroups.delete(resource)) {
 				return;
 			}
@@ -325,6 +328,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 		}
 		const currentId = picker.values.get(MODEL_OPTION_GROUP_ID);
 		this._acceptedModels.set(session.sessionResource, currentId ?? '');
+		this._shownOptions.set(session.sessionResource, new Map(picker.values));
 		const groups: IChatSessionProviderOptionGroup[] = picker.groups.map(group => {
 			const items: IChatSessionProviderOptionItem[] = group.items.map(item => ({ ...item }));
 			return { id: this._getOptionGroupId(session.sessionResource, group.id), name: group.name, description: group.description, items, selected: items.find(item => item.id === picker.values.get(group.id)) };
@@ -349,6 +353,11 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 	private async _applyModel(session: CloudProjectsCoordinatorChatSession, groupId: string, value: string): Promise<void> {
 		const resource = session.sessionResource;
 		const selection = session.modelSelection;
+		const shown = this._shownOptions.get(resource);
+		// Opening a conversation reports its values as if they were chosen. Only a different value is a request.
+		if (shown?.get(groupId) === value) {
+			return;
+		}
 		const blocked = getCloudProjectModelChangeBlock({ selection, sessionStatus: session.sessionStatus, writable: this._cloudProjectsService.model.writable, isWorker: session.isWorker });
 		if (blocked) {
 			this._publishModels(session);
@@ -366,6 +375,7 @@ export class CloudProjectsChatContribution extends Disposable implements IWorkbe
 			this._notificationService.notify({ severity: Severity.Warning, message: choice.unavailableReason ?? describeFailure({ kind: 'modelUnavailable' }, session.isWorker) });
 			return;
 		}
+		shown?.set(groupId, value);
 		const reasoningEffort = groupId === EFFORT_OPTION_GROUP_ID ? value : undefined;
 		const failure = await session.setModel(modelId, { reasoningEffort });
 		if (!failure) {

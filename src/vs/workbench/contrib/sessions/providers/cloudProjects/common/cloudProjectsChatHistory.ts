@@ -161,6 +161,17 @@ export function createCloudProjectsResponsePart(part: CloudProjectsChatTurnPart,
 	}
 }
 
+/**
+ * Starts a paragraph when a part continues the words or images of another message. The chat joins neighbouring
+ * markdown as it is, which is right for pieces of one message but would run two messages together.
+ */
+export function separateCloudProjectsMessages(previous: CloudProjectsChatTurnPart | undefined, next: CloudProjectsChatTurnPart, progress: IChatProgress): IChatProgress {
+	if (!previous || previous.kind === 'tool' || next.kind === 'tool' || previous.messageId === next.messageId || progress.kind !== 'markdownContent') {
+		return progress;
+	}
+	return { ...progress, content: { ...progress.content, value: `\n\n${progress.content.value}` } };
+}
+
 export function createCloudProjectsQuestionPart(input: ICloudProjectPendingInput, isWorker = false): IChatProgress {
 	const lines = [input.question];
 	if (input.choices.length) {
@@ -218,7 +229,7 @@ export function createCloudProjectsHistory(turns: readonly ICloudProjectsChatTur
 	const history: IChatSessionHistoryItem[] = [];
 	turns.forEach((turn, index) => {
 		const isLast = index === turns.length - 1;
-		const parts = turn.response.map(part => createCloudProjectsResponsePart(part, options.context));
+		const parts = turn.response.map((part, partIndex) => separateCloudProjectsMessages(turn.response[partIndex - 1], part, createCloudProjectsResponsePart(part, options.context)));
 		if (isLast) {
 			if (options.pendingInput) {
 				parts.push(createCloudProjectsQuestionPart(options.pendingInput, options.isWorker));

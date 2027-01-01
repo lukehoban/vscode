@@ -19,7 +19,7 @@ import { ITelemetryService } from '../../../../../platform/telemetry/common/tele
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../../workbench/browser/editor.js';
 import { EditorPane } from '../../../../../workbench/browser/parts/editor/editorPane.js';
-import { EditorExtensions, IEditorFactoryRegistry, IEditorOpenContext, IEditorSerializer, IUntypedEditorInput } from '../../../../../workbench/common/editor.js';
+import { EditorExtensions, EditorInputCapabilities, IEditorFactoryRegistry, IEditorOpenContext, IEditorSerializer, IUntypedEditorInput } from '../../../../../workbench/common/editor.js';
 import { EditorInput } from '../../../../../workbench/common/editor/editorInput.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/cloudProjectsConstants.js';
 import { ICloudProject } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjects.js';
@@ -32,6 +32,7 @@ import { ICloudProjectsPagesService } from './cloudProjectsPages.js';
 export abstract class CloudProjectPageEditorInput extends EditorInput implements ICloudProjectPage {
 	readonly resource = undefined;
 	private _showProjectName = false;
+	private _fixed = false;
 
 	private readonly _onDidChangeCoordinator = this._register(new Emitter<void>());
 	/** Fires when the project got a coordinator after the tab was opened. */
@@ -48,6 +49,20 @@ export abstract class CloudProjectPageEditorInput extends EditorInput implements
 
 	/** The section of the project tree that opens this page. */
 	abstract readonly sectionId: string;
+
+	/** Whether the tab is one of the fixed tabs of the project whose chat is shown, which can't be closed. */
+	get isFixed(): boolean { return this._fixed; }
+
+	setFixed(fixed: boolean): void {
+		if (fixed !== this._fixed) {
+			this._fixed = fixed;
+			this._onDidChangeCapabilities.fire();
+		}
+	}
+
+	override get capabilities(): EditorInputCapabilities {
+		return this._fixed ? super.capabilities | EditorInputCapabilities.CannotClose : super.capabilities;
+	}
 
 	/** What the page shows, such as "Overview". */
 	protected abstract readonly pageName: string;

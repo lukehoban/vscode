@@ -10,7 +10,7 @@ import { ILogService } from '../../../../../../platform/log/common/log.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { InstantiationType, registerSingleton } from '../../../../../../platform/instantiation/common/extensions.js';
-import { createDecorator } from '../../../../../../platform/instantiation/common/instantiation.js';
+import { createDecorator, IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../../../common/cloudProjectsConstants.js';
 import { CloudProjectsMockProvider, cloudProjectsAppearanceSamples, ICloudProject } from '../common/cloudProjects.js';
@@ -18,12 +18,14 @@ import { CloudProjectsApiClient, createCloudProjectsAccessTokenProvider } from '
 import { CloudProjectAutomationsClient, ICloudProjectAutomationsProvider } from '../common/cloudProjectsAutomationsClient.js';
 import { CloudProjectAutomationsMock } from '../common/cloudProjectsAutomationsMock.js';
 import { CloudProjectOverviewClient, ICloudProjectOverviewProvider } from '../common/cloudProjectsOverviewClient.js';
-import { CloudProjectOverviewMock } from '../common/cloudProjectsOverviewMock.js';
+import { CloudProjectOverviewMock, CloudProjectPullRequestMockReader } from '../common/cloudProjectsOverviewMock.js';
 import { CloudProjectsDataClient, ICloudProjectsDataProvider } from '../common/cloudProjectsDataClient.js';
 import { CloudProjectsMockDataClient } from '../common/cloudProjectsMockDataClient.js';
 import { CloudProjectsManagementClient, CloudProjectsMockManagement, ICloudProjectsManagement } from '../common/cloudProjectsManagement.js';
 import { CloudProjectsModel } from '../common/cloudProjectsModel.js';
+import { ICloudProjectPullRequestReader } from '../common/cloudProjectsPullRequestStates.js';
 import { ICloudProjectsRequestService } from '../common/cloudProjectsRequestService.js';
+import { CloudProjectPullRequestGitHubReader } from './cloudProjectsPullRequestReader.js';
 
 /**
  * An entry shown under every project in the project tree. Project views such as the Overview, Library,
@@ -66,6 +68,8 @@ export interface ICloudProjectsService {
 	readonly automations: ICloudProjectAutomationsProvider;
 	/** The Overview and Library reads of projects, from the service or the local sample data. */
 	readonly overview: ICloudProjectOverviewProvider;
+	/** Reads the pull requests outputs name, from GitHub or the local sample data. */
+	readonly pullRequests: ICloudProjectPullRequestReader;
 
 	readonly sections: readonly ICloudProjectSection[];
 	readonly onDidChangeSections: Event<void>;
@@ -118,6 +122,8 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 	private _mockAutomations: ICloudProjectAutomationsProvider | undefined;
 	private _overviewClient: ICloudProjectOverviewProvider | undefined;
 	private _mockOverview: ICloudProjectOverviewProvider | undefined;
+	private _pullRequestReader: ICloudProjectPullRequestReader | undefined;
+	private _mockPullRequests: ICloudProjectPullRequestReader | undefined;
 
 	constructor(
 		@IConfigurationService private readonly configurationService: IConfigurationService,
@@ -125,6 +131,7 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
 		@ICloudProjectsRequestService private readonly requestService: ICloudProjectsRequestService,
 		@ILogService private readonly logService: ILogService,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
 	) {
 		super();
 		this._enabled = this.configurationService.getValue<boolean>(CLOUD_PROJECTS_ENABLED_SETTING) === true;
@@ -186,6 +193,13 @@ class CloudProjectsService extends Disposable implements ICloudProjectsService {
 			return this._mockOverview ??= new CloudProjectOverviewMock();
 		}
 		return this._overviewClient ??= new CloudProjectOverviewClient(this._createApiClient());
+	}
+
+	get pullRequests(): ICloudProjectPullRequestReader {
+		if (this._useMock) {
+			return this._mockPullRequests ??= new CloudProjectPullRequestMockReader();
+		}
+		return this._pullRequestReader ??= this._register(this.instantiationService.createInstance(CloudProjectPullRequestGitHubReader));
 	}
 
 	private _createApiClient(): CloudProjectsApiClient {

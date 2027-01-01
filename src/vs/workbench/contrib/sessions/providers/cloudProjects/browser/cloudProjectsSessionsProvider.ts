@@ -25,13 +25,20 @@ interface IPublishedCoordinatorSession {
 	setReadState(isRead: boolean): boolean;
 }
 
+/** The later of the coordinator's last activity and the last change of the project, whose time a conversation does not move. */
+function getLastActivity(project: ICloudProject): Date {
+	const activity = Date.parse(project.coordinator?.lastActivityAt ?? '');
+	const updated = Date.parse(project.updatedAt);
+	return new Date(Number.isNaN(activity) ? updated : Number.isNaN(updated) ? activity : Math.max(activity, updated));
+}
+
 function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: string): IPublishedCoordinatorSession {
 	const resource = getCloudProjectsCoordinatorResource(coordinatorSessionId);
 	const owner = {};
 	// The list can only show a codicon, so this is the closest one.
 	let icon = cloudProjectCodicon(project.icon);
 	const title = observableValue(owner, project.name);
-	const updatedAt = observableValue(owner, new Date(project.updatedAt));
+	const updatedAt = observableValue(owner, getLastActivity(project));
 	const status = constObservable(SessionStatus.Completed);
 	const workspace = constObservable(undefined);
 	// The service reports no read state, so a conversation is never shown as unread without a reason.
@@ -99,7 +106,7 @@ function createCoordinatorSession(project: ICloudProject, coordinatorSessionId: 
 			signature = nextSignature;
 			icon = cloudProjectCodicon(nextProject.icon);
 			title.set(nextProject.name, undefined);
-			updatedAt.set(new Date(nextProject.updatedAt), undefined);
+			updatedAt.set(getLastActivity(nextProject), undefined);
 			return true;
 		},
 		setReadState(isRead) {

@@ -42,6 +42,11 @@ export function sortPinnedCloudProjectsFirst(projects: readonly ICloudProject[],
 	return projects.map((project, index) => ({ project, index })).sort((a, b) => rank(a.project) - rank(b.project) || a.index - b.index).map(entry => entry.project);
 }
 
+/** Lists every project once: the pinned ones first, then the recently opened ones, then the others in their given order. */
+export function sortCloudProjectsForFlatList(projects: readonly ICloudProject[], { pinned, recent }: ICloudProjectsPinState): readonly ICloudProject[] {
+	return sortPinnedCloudProjectsFirst(projects, [...pinned, ...recent.filter(id => !pinned.includes(id))]);
+}
+
 /** The recently opened projects that are still listed, newest first. */
 export function getRecentCloudProjects(projects: readonly ICloudProject[], recent: readonly string[]): readonly ICloudProject[] {
 	return recent.map(id => projects.find(project => project.projectId === id)).filter((project): project is ICloudProject => !!project);

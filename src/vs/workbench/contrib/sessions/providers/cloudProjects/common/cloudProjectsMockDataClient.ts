@@ -37,7 +37,7 @@ import {
 } from './cloudProjectsDataModels.js';
 
 const mockProjectId = 'project-aster';
-const mockCoordinatorSessionId = 'session-coordinator';
+export const mockCoordinatorSessionId = 'session-coordinator';
 
 /** An ISO time the given number of minutes before `now`, so sample data always reads as recent. */
 function minutesAgo(now: number, minutes: number): string {

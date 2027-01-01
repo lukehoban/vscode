@@ -32,6 +32,8 @@ export interface ICloudProject {
 	readonly coordinator?: {
 		readonly sessionId?: string;
 		readonly hold?: { readonly resetAt?: string };
+		/** When the coordinator's session was last active. Read apart from the project, which does not say it. */
+		readonly lastActivityAt?: string;
 	} | null;
 }
 

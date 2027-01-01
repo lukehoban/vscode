@@ -46,7 +46,7 @@ export function describeCloudProjectFilesLoaded(previous: number | undefined, cu
 }
 
 /** The Cloud Projects surfaces that have their own accessibility help. */
-export type CloudProjectsHelpArea = 'tree' | 'inbox' | 'workers' | 'overview' | 'library' | 'automations' | 'settings';
+export type CloudProjectsHelpArea = 'tree' | 'list' | 'inbox' | 'workers' | 'overview' | 'library' | 'automations' | 'settings';
 
 /** Focus decides which help is shown: the tree when focus is in it, else the page that contains focus, else none. */
 export function chooseCloudProjectsHelpArea(focusInTree: boolean, focusedPageArea: CloudProjectsHelpArea | undefined): CloudProjectsHelpArea | undefined {
@@ -66,6 +66,12 @@ function getCloudProjectsAreaHelp(area: CloudProjectsHelpArea, common: string): 
 			return [
 				localize('cloudProjects.help.tree', "You are in the Cloud Projects tree. Each project lists its Inbox, its sessions and its other pages. Use the Up and Down Arrow keys to move, the Right and Left Arrow keys to expand or collapse, and Enter to open the focused item."),
 				localize('cloudProjects.help.treeActions', "Press Shift+F10 or the Context Menu key on a row to open its actions. A row with a button, such as Retry or Sign In, can be activated with Enter."),
+				common,
+			].join('\n\n');
+		case 'list':
+			return [
+				localize('cloudProjects.help.list', "You are in the list of Cloud Projects. Each row is a project, and says how many items need attention. Use the Up and Down Arrow keys to move and Enter to open the project's coordinator chat. Its Overview, Inbox, Workers, Library and Automations are tabs beside the chat."),
+				localize('cloudProjects.help.listActions', "Press Shift+F10 or the Context Menu key on a project to open its actions, such as Open Inbox and Project Settings. Tab moves to the Project Settings button of the focused project. A row with a button, such as Retry or Sign In, can be activated with Enter."),
 				common,
 			].join('\n\n');
 		case 'inbox':

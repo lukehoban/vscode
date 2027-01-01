@@ -11,6 +11,7 @@ import { buildCloudProjectAccessibleText, describeCloudProjectQuestionText } fro
 import { setCloudProjectAccessibleText } from './cloudProjectsAccessibleText.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { CloudProjectsPolling } from './cloudProjectsPolling.js';
+import { ICloudProjectsInboxCountsService } from './cloudProjectsInboxCounts.js';
 import { ICloudProjectsDraftsService } from './cloudProjectsDraftsService.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { getCloudProjectsPartialNotice } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsNeedsAttention.js';
@@ -64,6 +65,7 @@ export class CloudProjectInboxView extends Disposable {
 		@IOpenerService private readonly _openerService: IOpenerService,
 		@INotificationService private readonly _notificationService: INotificationService,
 		@ICloudProjectsDraftsService private readonly _drafts: ICloudProjectsDraftsService,
+		@ICloudProjectsInboxCountsService inboxCountsService: ICloudProjectsInboxCountsService,
 	) {
 		super();
 		const provider = this._cloudProjectsService.data;
@@ -88,6 +90,11 @@ export class CloudProjectInboxView extends Disposable {
 		for (const model of [this._open, this._snoozed, this._history]) {
 			this._register(model.onDidChange(() => this._render()));
 		}
+		this._register(this._open.onDidChange(() => {
+			if (this._open.isOpenCountKnown) {
+				inboxCountsService.report(_project.projectId, this._open.openCount);
+			}
+		}));
 		this._register(new CloudProjectsPolling(this._root, summaryRefreshMs, () => void this._refreshIfChanged()));
 		this._render();
 		void this._refresh();
