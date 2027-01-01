@@ -508,7 +508,9 @@ import './contrib/providers/agentHost/browser/agentHostPolicyContinuationPresent
 import './contrib/providers/agentHost/browser/agentHostForkActions.js';
 import './contrib/chat/browser/customizationsDebugLog.contribution.js';
 import './contrib/providers/copilotChatSessions/browser/copilotChatSessions.contribution.js';
+import './contrib/providers/cloudProjects/browser/cloudProjectsChat.contribution.js';
 import './contrib/sessions/browser/sessions.contribution.js';
+import './contrib/providers/cloudProjects/browser/cloudProjects.contribution.js';
 import '../workbench/contrib/sessions/browser/workspaceEditor/sessionWorkspaceEditor.contribution.js';
 import '../workbench/contrib/sessions/browser/openOn/sessionOpenOn.contribution.js';
 import './contrib/canvases/browser/pinnedCanvases.contribution.js';

@@ -1,0 +1,230 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-settings-host {
+	display: flex;
+	flex-direction: column;
+}
+
+.cloud-project-settings {
+	container: cloud-project-page / inline-size;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	box-sizing: border-box;
+}
+
+/* The page only takes focus when it opens; Tab moves to its controls, which show their own focus. */
+.monaco-workbench .cloud-project-settings[tabindex="-1"]:focus {
+	outline: none;
+}
+
+.cloud-project-settings ul {
+	list-style: none;
+	margin: 4px 0;
+	padding: 0;
+}
+
+.cloud-project-settings li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 4px 0;
+}
+
+.cloud-project-settings li.toggle {
+	gap: 4px;
+}
+
+.cloud-project-settings li .name {
+	min-width: 0;
+}
+
+.cloud-project-settings .section h3 {
+	margin: 8px 0 4px;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.cloud-project-settings .row.toggle {
+	margin: 4px 0 8px;
+	gap: 4px;
+}
+
+.cloud-project-settings .toggle > .monaco-custom-toggle {
+	margin: 0;
+}
+
+.cloud-project-settings .responsibilities li .name {
+	flex: 1;
+}
+
+.cloud-project-settings .responsibilities li .value {
+	font-weight: 600;
+	text-align: right;
+}
+
+.cloud-project-settings .select .monaco-select-box {
+	padding: 2px 24px 2px 8px;
+	text-overflow: ellipsis;
+	box-sizing: border-box;
+	max-width: 100%;
+}
+
+.cloud-project-settings .cloud-project-settings-page {
+	max-width: 720px;
+	padding: 16px 24px 32px;
+}
+
+@container cloud-project-page (max-width: 600px) {
+	.cloud-project-settings .cloud-project-settings-page {
+		padding: 12px 16px 32px;
+	}
+}
+
+.cloud-project-settings .header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-settings .header h1 {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+
+/* Takes the free space: a long name is shortened to about a dozen letters before the buttons wrap, and wrapped buttons start at the left. */
+.cloud-project-settings .header .project {
+	flex: 1 1 0;
+	min-width: 80px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-settings .header .monaco-button:not(.codicon) {
+	flex: none;
+	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	font-size: 12px;
+}
+
+.cloud-project-settings .status {
+	margin: 12px 0;
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-settings .status:empty {
+	margin-top: 0;
+}
+
+.cloud-project-settings .section {
+	margin-bottom: 20px;
+	padding-bottom: 20px;
+	border-bottom: 1px solid var(--vscode-widget-border);
+}
+
+.cloud-project-settings .section:last-child {
+	margin-bottom: 0;
+	padding-bottom: 0;
+	border-bottom: none;
+}
+
+.cloud-project-settings .section h2 {
+	margin: 0 0 4px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.cloud-project-settings .section.danger h2 {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-settings p {
+	margin: 4px 0 8px;
+}
+
+.cloud-project-settings .muted {
+	color: var(--vscode-descriptionForeground);
+}
+
+.cloud-project-settings .error {
+	color: var(--vscode-errorForeground);
+}
+
+.cloud-project-settings .row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0;
+}
+
+.cloud-project-settings .row .name {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* All as wide as the longest value, so their left edges line up. */
+.cloud-project-settings .row .select {
+	flex: none;
+	width: 55%;
+	max-width: 256px;
+}
+
+/* Linux fonts are wider than those of macOS and Windows. */
+.monaco-workbench.linux .cloud-project-settings .row .select {
+	max-width: 272px;
+}
+
+.cloud-project-settings .monaco-button {
+	width: auto;
+	padding: 4px 12px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	line-height: 18px;
+}
+
+/* Text buttons use the UI font; the icon inside a label keeps its own codicon font. */
+.cloud-project-settings .monaco-button:not(.codicon) {
+	font-family: inherit;
+	font-size: inherit;
+}
+
+.cloud-project-settings .section .monaco-inputbox {
+	flex: 1;
+}
+
+.cloud-project-settings .notice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 8px 0;
+	padding: 6px 10px;
+	background: var(--vscode-editorWidget-background);
+	border: 1px solid var(--vscode-widget-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.cloud-project-settings .state {
+	margin: 24px 0;
+}
+
+/* A section ends with its padding alone, whatever comes last in it, so every divider has the same space above it. */
+.cloud-project-settings .section > :last-child,
+.cloud-project-settings .section > ul:last-child > li:last-child {
+	margin-bottom: 0;
+}
+
+/* The place of an error that isn't there yet; this takes back the margin of the row before it. */
+.cloud-project-settings .section > .error:empty:last-child {
+	margin-top: -6px;
+}

@@ -1,0 +1,103 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-projects-view,
+.cloud-projects-view .tree-container {
+	height: 100%;
+}
+
+.cloud-projects-view .cloud-projects-row {
+	display: flex;
+	align-items: center;
+	height: 22px;
+	line-height: 22px;
+	padding-right: 8px;
+}
+
+.cloud-projects-view .cloud-projects-row .icon {
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	margin-right: 6px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.cloud-projects-view .cloud-projects-row .label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cloud-projects-view .cloud-projects-row .label.dimmed,
+.cloud-projects-view .cloud-projects-row .description {
+	color: var(--vscode-descriptionForeground);
+}
+
+/* The description color is too faint on the selection. */
+.cloud-projects-view .monaco-list-row.selected .cloud-projects-row .label.dimmed,
+.cloud-projects-view .monaco-list-row.selected .cloud-projects-row .description {
+	color: inherit;
+}
+
+.cloud-projects-view .cloud-projects-row .description {
+	flex: 1;
+	min-width: 0;
+	margin-left: 6px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 0.9em;
+}
+
+.cloud-projects-view .cloud-projects-row .badge {
+	margin-left: auto;
+	padding: 0 6px;
+	border-radius: 10px;
+	font-size: 11px;
+	line-height: 16px;
+	background-color: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+}
+
+/* The badge background matches the page in high contrast, so the badge gets an edge. The padding makes room for it. */
+.monaco-workbench.hc-black .cloud-projects-view .cloud-projects-row .badge,
+.monaco-workbench.hc-light .cloud-projects-view .cloud-projects-row .badge {
+	padding: 0 5px;
+	border: 1px solid var(--vscode-contrastBorder);
+}
+
+.cloud-projects-view .cloud-projects-row .action {
+	margin-left: 8px;
+	flex-shrink: 0;
+	cursor: pointer;
+	color: var(--vscode-textLink-foreground);
+}
+
+.cloud-projects-view .cloud-projects-row .action {
+	text-decoration: underline;
+}
+
+/* The tree shows a spinning icon while it loads; the text beside it still says so. */
+.monaco-reduce-motion .cloud-projects-view .codicon-modifier-spin {
+	animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cloud-projects-view .codicon-modifier-spin {
+		animation: none;
+	}
+}
+
+@media (forced-colors: active) {
+	.cloud-projects-view .cloud-projects-row .badge {
+		border: 1px solid CanvasText;
+	}
+
+	.cloud-projects-view .cloud-projects-row .action {
+		color: LinkText;
+	}
+}

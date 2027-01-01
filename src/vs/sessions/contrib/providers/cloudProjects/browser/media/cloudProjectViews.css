@@ -1,0 +1,312 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.cloud-project-view-editor {
+	height: 100%;
+	overflow: auto;
+}
+
+.cloud-project-view {
+	padding: 16px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.cloud-project-view .cloud-project-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.cloud-project-view .cloud-project-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+
+.cloud-project-view .cloud-project-subtitle,
+.cloud-project-view .cloud-project-row-detail,
+.cloud-project-view .cloud-project-note {
+	color: var(--vscode-descriptionForeground);
+}
+
+/* Takes the free space: a long name is shortened to about a dozen letters before the buttons wrap, and wrapped buttons start at the left. */
+.cloud-project-view .cloud-project-header > .cloud-project-subtitle {
+	flex: 1 1 0;
+	min-width: 80px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cloud-project-view .cloud-project-list + .cloud-project-note {
+	margin-top: 8px;
+}
+
+.cloud-project-view .cloud-project-section h2 {
+	margin: 0 0 6px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.cloud-project-view .cloud-project-message,
+.cloud-project-view .cloud-project-summary-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.cloud-project-view .cloud-project-message {
+	padding: 8px 12px;
+	color: var(--vscode-descriptionForeground);
+	border: 1px solid var(--vscode-widget-border, transparent);
+	border-radius: 4px;
+}
+
+.cloud-project-view .cloud-project-summary,
+.cloud-project-view .cloud-project-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.cloud-project-view .cloud-project-empty-title {
+	font-weight: 600;
+}
+
+.cloud-project-view .cloud-project-button,
+.cloud-project-view .cloud-project-link-button {
+	font: inherit;
+	cursor: pointer;
+	border-radius: 2px;
+}
+
+.cloud-project-view .cloud-project-button {
+	font-size: 12px;
+	border-radius: var(--vscode-cornerRadius-small);
+	padding: 3px 10px;
+	box-sizing: border-box;
+	height: 26px;
+	line-height: 18px;
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+	border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-button-border, transparent));
+	align-self: flex-start;
+}
+
+.cloud-project-view .cloud-project-button:hover {
+	background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.cloud-project-view .cloud-project-link-button {
+	padding: 0 4px;
+	color: var(--vscode-textLink-foreground);
+	background: none;
+	border: none;
+	text-decoration: underline;
+}
+
+.cloud-project-view .cloud-project-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.cloud-project-view .cloud-project-link-button {
+	line-height: inherit;
+	white-space: nowrap;
+}
+
+/* The only content of its line, so it wraps in a narrow page rather than being cut off. */
+.cloud-project-view .cloud-project-summary-line .cloud-project-link-button {
+	min-width: 0;
+	padding-left: 0;
+	text-align: left;
+	white-space: normal;
+}
+
+/* A row without a button (an output) takes the same box, so its text and links line up with the rows of the Activity. */
+.cloud-project-view .cloud-project-row > .cloud-project-row-text {
+	flex: 1;
+	padding: 4px 8px;
+	border: 1px solid transparent;
+}
+
+.cloud-project-view .cloud-project-row-button {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 8px;
+	font: inherit;
+	text-align: left;
+	color: var(--vscode-foreground);
+	background: none;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.cloud-project-view .cloud-project-row-button:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.cloud-project-view .cloud-project-row-button.selected {
+	background: var(--vscode-list-activeSelectionBackground);
+	color: var(--vscode-list-activeSelectionForeground);
+	border-color: var(--vscode-focusBorder);
+}
+
+/* The description color is too faint on the selection. */
+.cloud-project-view .cloud-project-row-button.selected .cloud-project-row-detail {
+	color: inherit;
+}
+
+.cloud-project-view .cloud-project-row-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-view button:focus-visible,
+.cloud-project-view input:focus-visible,
+.cloud-project-view select:focus-visible,
+.cloud-project-view a:focus-visible,
+.cloud-project-view pre:focus-visible,
+.cloud-project-view [tabindex]:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+/* Outside the border, so that focus is told apart from it. */
+.cloud-project-view .cloud-project-button:focus-visible {
+	outline-offset: 1px;
+}
+
+.cloud-project-view .cloud-project-search {
+	padding: 4px 8px;
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border: 1px solid var(--vscode-input-border, transparent);
+}
+
+.cloud-project-view .cloud-project-library-body {
+	display: grid;
+	/* One column when the view is narrow, with the preview under the list. */
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+	gap: 16px;
+}
+
+.cloud-project-view .cloud-project-library-body > * {
+	min-width: 0;
+}
+
+.cloud-project-view .cloud-project-preview-text {
+	margin: 0;
+	padding: 8px;
+	max-height: 480px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background: var(--vscode-textCodeBlock-background);
+}
+
+.cloud-project-view .cloud-project-preview-image {
+	max-width: 100%;
+	max-height: 480px;
+	object-fit: contain;
+}
+
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-message,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-message,
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-row-button,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button {
+	border: 1px solid var(--vscode-contrastBorder);
+}
+
+/* The selection has little or no background in high contrast, so it gets the dotted edge of a selected row in a list. */
+.monaco-workbench.hc-black .cloud-project-view .cloud-project-row-button.selected,
+.monaco-workbench.hc-light .cloud-project-view .cloud-project-row-button.selected {
+	border: 1px dotted var(--vscode-contrastActiveBorder);
+}
+
+/* Inside the edge of the selection, so that focus is told apart from it. */
+.cloud-project-view .cloud-project-row-button.selected:focus-visible {
+	outline-offset: -3px;
+}
+
+.cloud-project-view .cloud-project-chart {
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+	height: 80px;
+	border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, currentColor));
+}
+
+.cloud-project-view .cloud-project-chart-bar {
+	flex: 1;
+	min-height: 2px;
+	max-width: 32px;
+	background: var(--vscode-charts-blue);
+	border: 1px solid var(--vscode-contrastBorder, transparent);
+}
+
+/* The list repeats the bars for screen readers. */
+.cloud-project-view .cloud-project-chart-text {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.cloud-project-view .cloud-project-markdown {
+	padding: 8px;
+	max-height: 480px;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.cloud-project-view .cloud-project-preview-toggle {
+	display: flex;
+	gap: 6px;
+}
+
+.cloud-project-view[tabindex='-1']:focus {
+	outline: none;
+}
+
+/* Spinning icons stop when the workbench or the system asks for less motion; the text beside them still says the state. */
+.monaco-reduce-motion .cloud-project-view .codicon-modifier-spin {
+	animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cloud-project-view .codicon-modifier-spin {
+		animation: none;
+	}
+}
+
+/* Forced colours drop backgrounds, so the bars and the selected row keep a visible edge. */
+@media (forced-colors: active) {
+	.cloud-project-view .cloud-project-chart-bar {
+		background: Highlight;
+		border-color: CanvasText;
+	}
+
+	.cloud-project-view .cloud-project-row-button.selected {
+		border: 2px solid Highlight;
+	}
+}

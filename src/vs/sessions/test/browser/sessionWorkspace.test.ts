@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { Codicon } from '../../../base/common/codicons.js';
 import { DisposableStore } from '../../../base/common/lifecycle.js';
-import { autorun, constObservable, derived } from '../../../base/common/observable.js';
+import { autorun, constObservable, derived, observableValue } from '../../../base/common/observable.js';
 import { basename } from '../../../base/common/resources.js';
 import { URI } from '../../../base/common/uri.js';
 import { upcastPartial } from '../../../base/test/common/mock.js';
@@ -66,6 +66,25 @@ suite('Session Workspace Display Info', () => {
 			branch: undefined,
 			worktreePending: false,
 		});
+	});
+
+	test('shows the title of a session without a workspace only when its provider names its group', () => {
+		const title = observableValue('title', 'Aster editor');
+		const chat = upcastPartial<IChat>({ workspace: constObservable(undefined) });
+		const session = upcastPartial<ITestSessionWithChat>({ workspace: constObservable(undefined), title, icon: Codicon.project });
+		const store = new DisposableStore();
+		const named: object[] = [];
+		const unnamed: (object | undefined)[] = [];
+		store.add(autorun(reader => {
+			const info = getSessionWorkspaceDisplayInfo({ ...session, groupLabel: 'Projects' }, chat, reader);
+			named.push({ ...info, icon: info?.icon.id });
+		}));
+		store.add(autorun(reader => { unnamed.push(getSessionWorkspaceDisplayInfo(session, chat, reader)); }));
+		title.set('Renamed', undefined);
+		store.dispose();
+
+		const expected = { icon: Codicon.project.id, workingDirectoryPath: undefined, branch: undefined, worktreePending: false };
+		assert.deepStrictEqual({ named, unnamed }, { named: [{ label: 'Aster editor', ...expected }, { label: 'Renamed', ...expected }], unnamed: [undefined] });
 	});
 
 	suite('title of a session in a workspace', () => {

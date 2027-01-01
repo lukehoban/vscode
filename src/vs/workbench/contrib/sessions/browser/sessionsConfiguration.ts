@@ -15,6 +15,7 @@ import { AutomationSessionsListMode, ExternalSessionApplicationBadgeMode, InboxP
 import { IStringDictionary } from '../../../../base/common/collections.js';
 import product from '../../../../platform/product/common/product.js';
 import { BRANCH_PICKER_PULL_REQUESTS_SETTING, COLLAPSED_SESSION_OPTIONS_SHOW_ICONS_SETTING, ENVIRONMENT_PICKER_MANAGE_REMOTES_SETTING, ENVIRONMENT_PICKER_SETTING, NEW_SESSION_COMPOSER_OPTIONS_EXPANDED_SETTING, NEW_SESSION_CONNECTOR_RECOMMENDATIONS_SETTING, NEW_SESSION_WELCOME_GRAPHIC_SETTING, NEW_SESSION_WELCOME_GRAPHICS, NEW_SESSION_WELCOME_MESSAGES_SETTING, NEW_SESSION_WELCOME_NAME_SETTING, NEW_SESSION_WELCOME_PHRASES_SETTING, WORKSPACE_OPT_OUT_SETTING } from '../common/chatConstants.js';
+import { CLOUD_PROJECTS_ENABLED_SETTING, CLOUD_PROJECTS_USE_MOCK_SETTING } from '../common/cloudProjectsConstants.js';
 
 /** The settings of the sessions list, of the sessions it opens and of its New Session composer. */
 export const sessionsListConfigurationProperties = {
@@ -230,6 +231,20 @@ export const sessionsListConfigurationProperties = {
 		tags: ['experimental'],
 		experiment: { mode: 'auto' },
 		description: localize('sessions.workspaces.enabled', "Controls whether the Agents window offers workspaces: named sets of folders, saved as workspace files, that sessions start in together. Working in several folders in a session does not need workspaces."),
+	},
+	[CLOUD_PROJECTS_ENABLED_SETTING]: {
+		type: 'boolean',
+		default: false,
+		scope: ConfigurationScope.APPLICATION,
+		tags: ['experimental'],
+		description: localize('sessions.cloudProjects.enabled', "Controls whether Cloud Projects, named groups of repositories worked on by a coordinator agent, are available in the Agents window. Cloud Projects needs VS Code for desktop and a signed-in GitHub account."),
+	},
+	[CLOUD_PROJECTS_USE_MOCK_SETTING]: {
+		type: 'boolean',
+		default: false,
+		scope: ConfigurationScope.APPLICATION,
+		included: false,
+		description: localize('sessions.cloudProjects.useMockProvider', "Uses local sample data for Cloud Projects, including the coordinator chat, instead of the service. Only has an effect when Cloud Projects is enabled."),
 	},
 	[ENVIRONMENT_PICKER_SETTING]: {
 		type: 'boolean',

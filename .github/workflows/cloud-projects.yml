@@ -1,0 +1,203 @@
+name: Cloud Projects CI
+
+on:
+  pull_request:
+    branches:
+      - cloud-projects
+  push:
+    branches:
+      - cloud-projects
+      - cloud-projects-full-tests
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-projects-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: Client Typecheck
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbfile-dev libkrb5-dev
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Typecheck client
+        run: pnpm run typecheck-client
+
+  layers:
+    name: Valid Layers
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbfile-dev libkrb5-dev
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Check layers
+        run: pnpm run valid-layers-check
+
+  lint:
+    name: Changed-File Hygiene and Lint
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies
+        run: sudo apt-get update -y && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbfile-dev libkrb5-dev
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Hygiene and Oxlint
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          BASE_SHA="$EVENT_BASE_SHA"
+          # A push run compares with main, not the previous push, so an earlier failure stays in view.
+          if [[ "$EVENT_NAME" == "push" || -z "$BASE_SHA" ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "Comparing with the merge base of origin/main."
+            git fetch --no-tags origin main
+            BASE_SHA="$(git merge-base HEAD origin/main)"
+          fi
+
+          pnpm run gulp hygiene --changed-since "$BASE_SHA"
+          pnpm run oxlint --changed-since "$BASE_SHA"
+
+  unit-tests:
+    name: Cloud Projects Electron Unit Tests
+    if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/cloud-projects-full-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev xvfb
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Download Electron
+        run: pnpm exec npm-run-all2 -l 'electron x64'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Configure Electron sandbox
+        run: sudo chown root .build/electron/chrome-sandbox && sudo chmod 4755 .build/electron/chrome-sandbox
+      - name: Transpile sources
+        run: pnpm run transpile-client
+      - name: Run Cloud Projects unit tests
+        run: |
+          set -o pipefail
+          log_file="$RUNNER_TEMP/cloud-projects-tests.log"
+          xvfb-run -a ./scripts/test.sh --reporter dot \
+            --runGlob 'vs/{{workbench/contrib/sessions/providers,sessions/contrib/providers}/cloudProjects/test/**/*,sessions/test/browser/{workbench,sessionWorkspace},sessions/contrib/layout/test/browser/sessions.layout.contribution,sessions/contrib/sessions/test/browser/{sessionsList,sessionsListWorkspaces},sessions/services/sessions/test/browser/sessionsManagementService}.test.js' \
+            2>&1 | tee "$log_file"
+          if ! grep -Eq '[1-9][0-9]* passing' "$log_file"; then
+            echo "Cloud Projects test selection completed without reporting any passing tests." >&2
+            exit 1
+          fi
+
+  full-unit-tests:
+    name: Full Electron Unit Tests (manual)
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/cloud-projects-full-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+      - name: Install build tools
+        run: sudo apt-get update -y && sudo apt-get install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev xvfb
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Install build dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: build
+      - name: Download Electron
+        run: pnpm exec npm-run-all2 -l 'electron x64'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Configure Electron sandbox
+        run: sudo chown root .build/electron/chrome-sandbox && sudo chmod 4755 .build/electron/chrome-sandbox
+      - name: Transpile sources
+        run: pnpm run transpile-client
+      - name: Run all unit tests
+        run: xvfb-run -a ./scripts/test.sh --reporter dot

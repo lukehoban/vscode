@@ -296,6 +296,8 @@ import '../workbench/services/policies/browser/managedSettingsUpdate.contributio
 
 // Providers: Copilot chat sessions
 import './contrib/providers/copilotChatSessions/browser/copilotChatSessions.contribution.js';
+import './contrib/providers/cloudProjects/browser/cloudProjectsChat.contribution.js';
+import './contrib/providers/cloudProjects/browser/cloudProjectsRequestService.web.contribution.js';
 
 // Providers: agent host (mode/model configuration, debug log export, subagents)
 import './contrib/providers/agentHost/browser/agentHostSessionConfigPicker.contribution.js';

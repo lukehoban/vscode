@@ -6,7 +6,7 @@
 import { net } from 'electron';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { IRequestContext, IRequestOptions } from '../../../base/parts/request/common/request.js';
-import { IRawRequestFunction, RequestService as NodeRequestService } from '../node/requestService.js';
+import { IRawRequestFunction, NodeRequestOptions, RequestService as NodeRequestService } from '../node/requestService.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
 import { INativeEnvironmentService } from '../../environment/common/environment.js';
 import { ILogService } from '../../log/common/log.js';
@@ -26,7 +26,7 @@ export class RequestService extends NodeRequestService {
 		super('local', configurationService, environmentService, logService);
 	}
 
-	override request(options: IRequestOptions, token: CancellationToken): Promise<IRequestContext> {
+	override request(options: NodeRequestOptions, token: CancellationToken): Promise<IRequestContext> {
 		return super.request({ ...(options || {}), getRawRequest, isChromiumNetwork: true }, token);
 	}
 }

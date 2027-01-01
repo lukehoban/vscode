@@ -137,6 +137,7 @@ import { SharedProcessRawConnection, SharedProcessLifecycle } from '../../../pla
 import { getOSReleaseInfo } from '../../../base/node/osReleaseInfo.js';
 import { getDesktopEnvironment } from '../../../base/common/desktopEnvironmentInfo.js';
 import { getCodeDisplayProtocol, getDisplayProtocol } from '../../../base/node/osDisplayProtocolInfo.js';
+import { CLOUD_PROJECTS_REQUEST_CHANNEL, CloudProjectsRequestChannel } from '../../../platform/cloudProjects/common/cloudProjectsRequestIpc.js';
 import { RequestService } from '../../../platform/request/electron-utility/requestService.js';
 import { DefaultExtensionsInitializer } from './contrib/defaultExtensionsInitializer.js';
 import { AllowedExtensionsService } from '../../../platform/extensionManagement/common/allowedExtensionsService.js';
@@ -564,6 +565,9 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 		// Cloud Sandbox Port Relay
 		const cloudSandboxPortRelayChannel = ProxyChannel.fromService(accessor.get(ICloudSandboxPortRelayService), this._store);
 		this.server.registerChannel(CLOUD_SANDBOX_PORT_RELAY_CHANNEL, cloudSandboxPortRelayChannel);
+
+		// Cloud Projects
+		this.server.registerChannel(CLOUD_PROJECTS_REQUEST_CHANNEL, new CloudProjectsRequestChannel(accessor.get(IRequestService)));
 
 	}
 

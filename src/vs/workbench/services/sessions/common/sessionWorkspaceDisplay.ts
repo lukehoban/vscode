@@ -22,11 +22,14 @@ export interface ISessionWorkspaceDisplayInfo {
  * pill, for the active chat's workspace, which may differ from the session's.
  * While `workspaces` are enabled, a workspace created in a workspace file is
  * labeled with the workspace's name, as the sessions list groups it.
+ * A session that never has a workspace but names its group shows its title.
  */
 export function getSessionWorkspaceDisplayInfo(session: ISession | undefined, chat: IChat | undefined, reader: IReader, workspaces?: Pick<ISessionWorkspacesService, 'enabled' | 'workspaces' | 'getWorkspace'>): ISessionWorkspaceDisplayInfo | undefined {
 	const workspace = chat?.workspace.read(reader);
 	if (!workspace?.label) {
-		return undefined;
+		return session?.groupLabel
+			? { label: session.title.read(reader), icon: session.icon, workingDirectoryPath: undefined, branch: undefined, worktreePending: false }
+			: undefined;
 	}
 
 	let label = workspace.label;

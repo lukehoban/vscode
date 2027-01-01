@@ -7,6 +7,7 @@ import assert from 'assert';
 import { X509Certificate } from 'crypto';
 import type * as http from 'http';
 import type * as https from 'https';
+import type { AddressInfo } from 'net';
 import type { Duplex } from 'stream';
 import { streamToBuffer } from '../../../../base/common/buffer.js';
 import { DeferredPromise } from '../../../../base/common/async.js';
@@ -117,6 +118,32 @@ suite('Request Service', () => {
 		}
 
 		assert.ok(attemptCount > 1, 'GET request should have been retried');
+	});
+
+	test('sends a binary body unchanged', async () => {
+		const http = await import('http');
+		const received = new DeferredPromise<Buffer>();
+		const server = http.createServer((req, res) => {
+			const chunks: Buffer[] = [];
+			req.on('data', chunk => chunks.push(chunk));
+			req.on('end', () => {
+				received.complete(Buffer.concat(chunks));
+				res.end();
+			});
+		});
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+		try {
+			await nodeRequest({
+				url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+				type: 'POST',
+				binaryData: new Uint8Array([9, 0, 255, 128, 9]).subarray(1, 4),
+				callSite: 'requestService.test.binaryBody'
+			}, CancellationToken.None);
+			assert.deepStrictEqual([...await received.p], [0, 255, 128]);
+		} finally {
+			server.closeAllConnections();
+			server.close();
+		}
 	});
 
 	test('should NOT retry POST requests', async () => {

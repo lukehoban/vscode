@@ -12,7 +12,7 @@ import { IHoverService } from '../../../../../../platform/hover/browser/hover.js
 import { NullHoverService } from '../../../../../../platform/hover/test/browser/nullHoverService.js';
 import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { IOpenerService } from '../../../../../../platform/opener/common/opener.js';
-import { ChatReadOnlyBanner } from '../../../browser/widget/chatReadOnlyBanner.js';
+import { ChatReadOnlyBanner, isChatReadOnlyBannerVisible } from '../../../browser/widget/chatReadOnlyBanner.js';
 
 suite('ChatReadOnlyBanner', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -27,6 +27,18 @@ suite('ChatReadOnlyBanner', () => {
 		banner.setVisible(true);
 		return banner;
 	}
+
+	test('a status shows in a chat that can be written to only when it asks to always be shown', () => {
+		const status = { kind: 'live' as const, message: 'Needs you' };
+		assert.deepStrictEqual({
+			writable: isChatReadOnlyBannerVisible(false, false, status),
+			writableAlwaysShown: isChatReadOnlyBannerVisible(false, false, { ...status, alwaysShown: true }),
+			writableNoStatus: isChatReadOnlyBannerVisible(false, false, undefined),
+			readOnly: isChatReadOnlyBannerVisible(true, false, undefined),
+			blockedInputWithStatus: isChatReadOnlyBannerVisible(true, true, status),
+			blockedInputNoStatus: isChatReadOnlyBannerVisible(true, true, undefined),
+		}, { writable: false, writableAlwaysShown: true, writableNoStatus: false, readOnly: true, blockedInputWithStatus: true, blockedInputNoStatus: false });
+	});
 
 	test('a pending refresh cannot block or re-enable another action after switching chats', async () => {
 		const banner = createBanner();
