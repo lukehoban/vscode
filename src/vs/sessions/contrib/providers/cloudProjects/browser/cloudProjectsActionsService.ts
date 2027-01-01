@@ -19,7 +19,7 @@ import { getCloudProjectAutonomyOptions, getCloudProjectDefaultAutonomy } from '
 import { CLOUD_PROJECT_MAX_REPOSITORIES, getCloudProjectRepositoryOwner, canEditCloudProjectRepositories, canRemoveCloudProjectRepository, CloudProjectRepositoryAddProblem, getCloudProjectRepositoryAddProblem } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsRepositoryRules.js';
 import { CloudProjectsApiError } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsApiError.js';
 import { CloudProjectCreateOutcome, createCloudProjectCreatePlan, describeCloudProjectCreateError, describeCloudProjectRepositorySearchError, getCloudProjectNameFromMessage, ICloudProjectCreatePlan, runCloudProjectCreate, validateCloudProjectName } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsCreateFlow.js';
-import { cloudProjectIcon, getCloudProjectIconChoices, ICloudProjectsManagement, ICloudProjectRepositorySearchPage, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
+import { ICloudProjectsManagement, ICloudProjectRepositorySearchPage, classifyCloudProjectsError, CloudProjectErrorKind } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsManagement.js';
 import { IProductService } from '../../../../../platform/product/common/productService.js';
 import { createCloudProjectsLink } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsLinks.js';
 import { IClipboardService } from '../../../../../platform/clipboard/common/clipboardService.js';
@@ -27,12 +27,12 @@ import { ICloudProjectsPinState, parseCloudProjectIdList, recordOpenedCloudProje
 import { ICloudProjectsWriteUi, runCloudProjectsWrite } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/common/cloudProjectsWriteRunner.js';
 import { ICloudProjectsService } from '../../../../../workbench/contrib/sessions/providers/cloudProjects/browser/cloudProjectsService.js';
 import { createCloudProjectsWriteUi } from './cloudProjectsWriteUi.js';
+import { pickCloudProjectAppearanceChange } from './cloudProjectIcons.js';
 
 const MAX_PROJECT_NAME_LENGTH = 100;
 const PINNED_STORAGE_KEY = 'cloudProjects.pinned';
 const RECENT_STORAGE_KEY = 'cloudProjects.recent';
 const CREATE_PLAN_STORAGE_KEY = 'cloudProjects.pendingCreate';
-const colorChoices: readonly string[] = ['#e5534b', '#e0823d', '#c69026', '#57ab5a', '#39c5cf', '#539bf5', '#986ee2', '#e275ad'];
 
 export const ICloudProjectsActionsService = createDecorator<ICloudProjectsActionsService>('cloudProjectsActionsService');
 
@@ -314,21 +314,17 @@ class CloudProjectsActionsService extends Disposable implements ICloudProjectsAc
 		if (!this._canWrite()) {
 			return;
 		}
-		const icon = await this.quickInputService.pick<IQuickPickItem & { value: string | undefined }>(
-			getCloudProjectIconChoices().map(choice => ({ label: `$(${cloudProjectIcon(choice).id}) ${choice}`, value: choice })),
-			{ title: localize('cloudProjects.appearance.icon', "Select an Icon"), placeHolder: localize('cloudProjects.appearance.icon.placeholder', "Select an icon for the project") },
-		);
-		if (!icon) {
+		const readLatest = () => {
+			const state = this.cloudProjectsService.model.state;
+			return (state.kind === 'ready' ? state.projects.find(candidate => candidate.projectId === project.projectId) : undefined) ?? project;
+		};
+		const change = await pickCloudProjectAppearanceChange(this.quickInputService, readLatest());
+		if (!change) {
 			return;
 		}
-		const color = await this.quickInputService.pick<IQuickPickItem & { value: string | undefined }>([
-			{ label: localize('cloudProjects.appearance.noColor', "No Color"), value: undefined },
-			...colorChoices.map(value => ({ label: value, value })),
-		], { title: localize('cloudProjects.appearance.color', "Select a Color") });
-		if (!color) {
-			return;
-		}
-		await this._write(localize('cloudProjects.appearance.label', "Changing the appearance"), commandId => this._management.setAppearance(project.projectId, { icon: icon.value, color: color.value }, commandId));
+		// The service replaces both values, so the one that stays is sent along.
+		const { icon = null, color = null } = readLatest();
+		await this._write(localize('cloudProjects.appearance.label', "Changing the appearance"), commandId => this._management.setAppearance(project.projectId, { icon, color, ...change }, commandId));
 	}
 
 	/** Deleting stays available when the account can't change projects. */
